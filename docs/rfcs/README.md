@@ -1,11 +1,8 @@
-# RFC 流程
+# RFC Process / RFC 流程
 
-凡涉及以下内容的变更须提交 RFC：`interface.yaml`、`charter.yaml`、经验/偏好文件格式、标准能力词表、插件清单、安全语义。
+Required for changes to: `interface.yaml`, `charter.yaml`, experience/memory formats, the capability vocabulary, plugin manifests, or safety semantics.
+以下变更须提交 RFC：接口、宪章、经验/记忆格式、能力词表、插件清单、安全语义。
 
-1. 复制 `0000-template.md` 为 `NNNN-简短标题.md`
-2. 提交 PR，讨论期至少 7 天
-3. 被接受后合并，并提供**旧版本数据迁移方案**
-
-## 模板要点
-
-- 动机 · 详细设计 · 兼容性与迁移 · 安全与隐私影响 · 备选方案
+1. Copy [0000-template.md](0000-template.md) to `NNNN-short-title.md`
+2. Open a PR; discussion period ≥ 7 days
+3. On acceptance, merge with a **migration plan** for existing data

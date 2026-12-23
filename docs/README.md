@@ -1,8 +1,7 @@
-# 文档索引
+# Documentation / 文档
 
-| 目录 | 内容 |
-| :-- | :-- |
-| [plan/](plan/) | 企划书、MVP 计划、总体方向与系统架构、生态全景设计 |
-| [architecture/](architecture/) | 各模块详细设计 |
-| [specs/](specs/) | 格式与协议规范（interface / charter / experience / vault） |
-| [rfcs/](rfcs/) | 规范变更提案 |
+| | English (canonical) | 简体中文 |
+| :-- | :-- | :-- |
+| Architecture / 架构 | [en/architecture](en/architecture/README.md) | [zh-CN/architecture](zh-CN/architecture/README.md) |
+| Specs / 规范 | [en/specs](en/specs/README.md) | [zh-CN/specs](zh-CN/specs/README.md) |
+| RFCs | [rfcs](rfcs/README.md) | — |

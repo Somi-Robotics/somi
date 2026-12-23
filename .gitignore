@@ -39,3 +39,6 @@ outputs/
 # MuJoCo
 MUJOCO_LOG.TXT
 *.mjb
+
+# Internal planning docs (not published)
+docs/plan/

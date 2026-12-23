@@ -10,6 +10,15 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [{ name = "Somi Robotics Contributors" }]
+keywords = ["robotics", "embodied-ai", "llm", "mujoco", "ros2", "plugin"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3.10",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Robotics",
+  "Typing :: Typed",
+]
 dependencies = [
   "mujoco>=3.1",
   "numpy>=1.24",
@@ -20,20 +29,46 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.8"]
+dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
 llm = ["openai>=1.0", "mcp>=1.0"]
 
 [project.scripts]
 somi = "somi.cli.main:app"
 
+[project.urls]
+Homepage = "https://github.com/somi-robotics/somi"
+Issues = "https://github.com/somi-robotics/somi/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+somi = ["py.typed", "i18n/locales/*.json"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+extend-exclude = ["docs/plan"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # allow CJK punctuation in strings/comments
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/somi"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["mujoco.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# 系统 source 了 ROS 2 时, 避免自动加载 ROS 的 pytest 插件
+# Disable ROS 2 pytest plugins when ROS is sourced on the host
 addopts = "-p no:launch_testing -p no:launch_ros -p no:ament_copyright -p no:ament_flake8 -p no:ament_pep257 -p no:ament_lint -p no:ament_xmllint"
+
+[tool.coverage.run]
+source = ["somi"]
+branch = true

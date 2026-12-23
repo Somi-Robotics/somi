@@ -1,9 +1,12 @@
 # Changelog
 
-格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
+All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
 ### Added
-- 仓库骨架、目录规范、Apache-2.0 许可证
-- 规划文档：企划书、MVP 计划、总体方向与系统架构、生态全景设计
+- Project skeleton, Apache-2.0 license, governance files (CoC, security, contributing)
+- Bilingual documentation (English canonical, Simplified Chinese)
+- CI (lint, type check, tests on Python 3.10–3.12), pre-commit, Makefile
+- Core foundations: error hierarchy, versioned schema base, units, config, logging, i18n
+- CLI with `--lang` switch (`en`, `zh-CN`)
