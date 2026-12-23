@@ -1,0 +1,10 @@
+{
+  "cli.help": "Somi Robotics command-line interface.",
+  "cli.lang.help": "Interface language (en, zh-CN). Env: SOMI_LANG.",
+  "cli.log_level.help": "Log level (DEBUG, INFO, WARNING, ERROR). Env: SOMI_LOG_LEVEL.",
+  "cli.version.help": "Show version information.",
+  "cli.version.output": "somi {version}",
+  "cli.info.help": "Show environment information.",
+  "cli.info.title": "Somi environment",
+  "error.prefix": "Error"
+}

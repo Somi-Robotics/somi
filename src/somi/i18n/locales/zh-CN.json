@@ -1,0 +1,10 @@
+{
+  "cli.help": "Somi Robotics 命令行工具。",
+  "cli.lang.help": "界面语言（en、zh-CN），环境变量 SOMI_LANG。",
+  "cli.log_level.help": "日志级别（DEBUG、INFO、WARNING、ERROR），环境变量 SOMI_LOG_LEVEL。",
+  "cli.version.help": "显示版本信息。",
+  "cli.version.output": "somi {version}",
+  "cli.info.help": "显示环境信息。",
+  "cli.info.title": "Somi 运行环境",
+  "error.prefix": "错误"
+}

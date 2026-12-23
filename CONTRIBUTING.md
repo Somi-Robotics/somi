@@ -1,33 +1,42 @@
-# 参与贡献
+# Contributing to Somi
 
-感谢你对 Somi 的兴趣！
+**English** | [简体中文](CONTRIBUTING.zh-CN.md)
 
-## 开发流程
+Thanks for your interest in Somi!
 
-1. Fork 并创建分支：`feat/xxx`、`fix/xxx`、`docs/xxx`
-2. 安装开发环境：`conda env create -f environment.yml && pip install -e ".[dev]"`
-3. 提交前运行：`ruff check . && pytest`
-4. 提交 Pull Request，说明动机与影响范围
+## Development workflow
 
-## 提交信息规范（Conventional Commits）
+1. Fork and branch: `feat/…`, `fix/…`, `docs/…`
+2. Set up: `conda env create -f environment.yml && conda activate somi && make install`
+3. Before pushing: `make check`
+4. Open a pull request and fill in the template
+
+## Commit messages (Conventional Commits)
 
 ```text
-feat(guard): 支持工作空间禁区校验
-fix(hal): 修复 MuJoCo 夹爪力反馈单位
-docs(spec): 更新 interface.yaml v1 字段说明
+feat(guard): support workspace forbidden zones
+fix(hal): correct MuJoCo gripper force units
+docs(spec): clarify interface.yaml v1 fields
 ```
 
-## 核心原则（Review 时会检查）
+## Core principles (checked in review)
 
-- **单一出口**：任何动作必须经 Guard → 仲裁，禁止插件直接操作后端。
-- **物理量带单位与坐标系**：禁止裸数字参数。
-- **文件格式带 schema 版本**：`schema: somi.xxx/v1`。
-- **安全层不依赖模型**：Guard 代码中不得调用 LLM。
+- **Single exit** — every action goes through Guard → Arbiter. Plugins never touch backends directly.
+- **Units and frames** — no bare numbers for physical quantities.
+- **Versioned formats** — every file carries `schema: somi.<kind>/v<N>`.
+- **Safety never calls a model** — no LLM calls inside `somi.guard` or `somi.arbiter`.
+- **Typed code** — `mypy --strict` must pass for `src/somi`.
 
-## 格式 / 协议变更
+## Documentation & i18n
 
-`interface.yaml`、`charter.yaml`、经验文件等格式变更需先提交 RFC，见 [docs/rfcs/README.md](docs/rfcs/README.md)。
+- English is canonical; Chinese is maintained in `*.zh-CN.md` and `docs/zh-CN/`.
+- Changes to English docs should update the Chinese counterpart or open a `docs-i18n` issue.
+- CLI strings live in `src/somi/i18n/locales/*.json`; add keys to `en.json` first.
 
-## 许可
+## Spec / format changes
 
-贡献即表示你同意以 Apache-2.0 许可发布你的代码。
+Changes to `interface.yaml`, `charter.yaml`, experience files or the capability vocabulary require an [RFC](docs/rfcs/README.md).
+
+## License
+
+By contributing you agree your contributions are licensed under Apache-2.0.

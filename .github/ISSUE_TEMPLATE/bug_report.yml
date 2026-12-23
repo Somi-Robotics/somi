@@ -1,0 +1,29 @@
+name: Bug report / 问题报告
+description: Report a reproducible bug / 报告可复现的问题
+labels: [bug, triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 发生了什么？
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce / 复现步骤
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Somi version / 版本 (`somi version`)
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend / 后端
+      options: [mujoco, ros2, real-hardware, other]
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety / 安全
+      options:
+        - label: This bug may cause unsafe physical motion (please also see SECURITY.md) / 该问题可能导致不安全的物理动作

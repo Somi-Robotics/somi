@@ -1,0 +1,4 @@
+# Safety-critical paths require maintainer review
+/src/somi/guard/    @somi-robotics/maintainers
+/src/somi/arbiter/  @somi-robotics/maintainers
+/docs/en/specs/     @somi-robotics/maintainers
