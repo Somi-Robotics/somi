@@ -2,7 +2,7 @@
 
 # Somi Robotics
 
-**Soma (body) + Mind** — let any capable brain safely inhabit any body.
+Let any capable brain safely inhabit any body.
 
 **English** | [简体中文](README.zh-CN.md)
 
