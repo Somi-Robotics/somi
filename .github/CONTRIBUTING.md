@@ -1,6 +1,6 @@
 # Contributing to Somi
 
-**English** | [简体中文](../docs/zh-CN/CONTRIBUTING.md)
+**English** | [简体中文](https://github.com/Somi-Robotics/somi/blob/main/docs/zh-CN/CONTRIBUTING.md)
 
 Thanks for your interest in Somi!
 
@@ -35,7 +35,7 @@ docs(spec): clarify interface.yaml v1 fields
 
 ## Spec / format changes
 
-Changes to `interface.yaml`, `charter.yaml`, experience files or the capability vocabulary require an [RFC](../docs/rfcs/README.md).
+Changes to `interface.yaml`, `charter.yaml`, experience files or the capability vocabulary require an [RFC](https://github.com/Somi-Robotics/somi/blob/main/docs/rfcs/README.md).
 
 ## License
 
