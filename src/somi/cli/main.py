@@ -166,7 +166,8 @@ def run(
     mode_label = "pure-vision RGB-D" if vision else "standard"
     console.print(f"[bold]Somi Interactive Session[/bold] ({config.model} · {mode_label})")
     console.print(
-        "[dim]Commands: /takeover | /nudge dx dy dz | /release | /approve | /quit[/dim]\n"
+        "[dim]Commands: Ctrl+C (pause/takeover mid-motion) | "
+        "/takeover | /nudge dx dy dz | /release | /approve | /quit[/dim]\n"
     )
 
     last_note_path: Path | None = None
@@ -221,23 +222,31 @@ def run(
                     )
                 continue
 
-            # 1. Try same-body reviewed cache first (0 LLM calls!)
-            replay = try_replay_cached(
-                user_input,
-                embodiment_id=backend.embodiment_id,
-                space_dir=space,
-                arbiter=arbiter,
-            )
-            if replay.hit:
+            try:
+                # 1. Try same-body reviewed cache first (0 LLM calls!)
+                replay = try_replay_cached(
+                    user_input,
+                    embodiment_id=backend.embodiment_id,
+                    space_dir=space,
+                    arbiter=arbiter,
+                )
+                if replay.hit:
+                    console.print(
+                        f"[bold green]⚡ Cache hit![/bold green] "
+                        f"{replay.steps_executed} steps in {replay.elapsed_s}s (LLM calls: 0)"
+                    )
+                    continue
+
+                # 2. Fall back to LLM Brain
+                t0 = time.perf_counter()
+                result = brain.run(user_input, save_experience=False, on_event=on_event)
+            except KeyboardInterrupt:
+                arbiter.takeover("Ctrl+C human preemption")
                 console.print(
-                    f"[bold green]⚡ Cache hit![/bold green] "
-                    f"{replay.steps_executed} steps in {replay.elapsed_s}s (LLM calls: 0)"
+                    "\n[bold yellow]✋ 已触发人工抢占 (Ctrl+C)！动作已急停。[/bold yellow]\n"
+                    "[dim]输入 /nudge dx dy dz 微调，/release 交回控制权，/quit 退出。[/dim]\n"
                 )
                 continue
-
-            # 2. Fall back to LLM Brain
-            t0 = time.perf_counter()
-            result = brain.run(user_input, save_experience=False, on_event=on_event)
             elapsed = round(time.perf_counter() - t0, 2)
             console.print(
                 f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
