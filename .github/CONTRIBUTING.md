@@ -1,6 +1,6 @@
 # Contributing to Somi
 
-**English** | [简体中文](CONTRIBUTING.zh-CN.md)
+**English** | [简体中文](../docs/zh-CN/CONTRIBUTING.md)
 
 Thanks for your interest in Somi!
 
@@ -29,13 +29,13 @@ docs(spec): clarify interface.yaml v1 fields
 
 ## Documentation & i18n
 
-- English is canonical; Chinese is maintained in `*.zh-CN.md` and `docs/zh-CN/`.
+- English is canonical; Chinese is maintained in `README.zh-CN.md` and `docs/zh-CN/`.
 - Changes to English docs should update the Chinese counterpart or open a `docs-i18n` issue.
 - CLI strings live in `src/somi/i18n/locales/*.json`; add keys to `en.json` first.
 
 ## Spec / format changes
 
-Changes to `interface.yaml`, `charter.yaml`, experience files or the capability vocabulary require an [RFC](docs/rfcs/README.md).
+Changes to `interface.yaml`, `charter.yaml`, experience files or the capability vocabulary require an [RFC](../docs/rfcs/README.md).
 
 ## License
 
