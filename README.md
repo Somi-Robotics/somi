@@ -74,7 +74,7 @@ tests/                unit & integration tests
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately per [SECURITY.md](SECURITY.md).
+Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) and our [Code of Conduct](.github/CODE_OF_CONDUCT.md). Report vulnerabilities privately per [SECURITY.md](.github/SECURITY.md).
 
 ## License
 

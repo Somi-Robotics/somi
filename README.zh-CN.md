@@ -68,7 +68,7 @@ tests/                测试
 
 ## 参与贡献
 
-请阅读 [贡献指南](CONTRIBUTING.zh-CN.md) 与 [行为准则](CODE_OF_CONDUCT.md)。安全漏洞请按 [SECURITY.zh-CN.md](SECURITY.zh-CN.md) 私下报告。
+请阅读 [贡献指南](docs/zh-CN/CONTRIBUTING.md) 与 [行为准则](.github/CODE_OF_CONDUCT.md)。安全漏洞请按 [安全策略](docs/zh-CN/SECURITY.md) 私下报告。
 
 ## 许可证
 
