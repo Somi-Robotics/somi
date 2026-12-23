@@ -23,7 +23,7 @@ from somi.core import logging as somi_logging
 from somi.core.config import Settings
 from somi.core.errors import SomiError
 from somi.guard import Charter, Guard
-from somi.hal import MuJoCoTabletopBackend
+from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend, RobotBackend
 from somi.memory import MemoryStore
 from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.registry import CapabilityRegistry
@@ -34,6 +34,7 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _TEMPLATE_DIR = _REPO_ROOT / "somi_space_template"
 _DRIVER_YAML = _REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+_ARM6DOF_YAML = _REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 _VISION_YAML = _REPO_ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
 
 
@@ -97,6 +98,7 @@ def init(
 @app.command(help="Interactive multi-turn robot session / 交互式多轮控制会话")
 def run(
     space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
+    body: str = typer.Option("cartesian", "--body", help="Robot body: cartesian | arm6dof"),
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(
         False,
@@ -105,6 +107,10 @@ def run(
     ),
     max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
 ) -> None:
+    if body not in ("cartesian", "arm6dof"):
+        console.print(f"[red]Unknown body:[/red] {body} (expected: cartesian | arm6dof)")
+        raise typer.Exit(code=2)
+
     if not space.exists():
         shutil.copytree(_TEMPLATE_DIR, space)
         console.print(f"[dim]Auto-initialized vault at {space}[/dim]")
@@ -118,16 +124,19 @@ def run(
         console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
         raise typer.Exit(code=2) from exc
 
+    driver_yaml = _ARM6DOF_YAML if body == "arm6dof" else _DRIVER_YAML
     registry = CapabilityRegistry()
     if vision:
-        registry.load_yaml(_DRIVER_YAML, exclude_tools={"get_scene_objects"})
+        registry.load_yaml(driver_yaml, exclude_tools={"get_scene_objects"})
         registry.load_yaml(_VISION_YAML)
     else:
-        registry.load_yaml(_DRIVER_YAML)
+        registry.load_yaml(driver_yaml)
 
     charter = Charter.from_yaml(space / "charter.yaml")
     audit = AuditLogger(space / "audit" / "session.jsonl")
-    backend = MuJoCoTabletopBackend(gui=gui)
+    backend: RobotBackend = (
+        MuJoCoArm6DOFBackend(gui=gui) if body == "arm6dof" else MuJoCoTabletopBackend(gui=gui)
+    )
     guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
     arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
     memory = MemoryStore(space)

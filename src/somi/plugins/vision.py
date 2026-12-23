@@ -44,6 +44,7 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
     masks = {
         "red_cube": (r > 150) & (r - g > 60) & (r - b > 60),
         "blue_cube": (b > 140) & (b - r > 50) & (b > g),
+        "yellow_cup": (r > 160) & (g > 130) & (r - b > 80) & (g - b > 60),
         "tray": (g > 110) & (g - r > 35) & (g - b > 20),
     }
 

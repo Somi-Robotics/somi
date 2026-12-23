@@ -1,0 +1,44 @@
+schema: somi.interface/v1
+plugin:
+  id: mujoco_arm6dof_driver
+  kind: driver
+  version: 0.1.0
+  embodiment_id: sim_arm6dof_v1
+tools:
+  - name: get_scene_objects
+    summary: Return names and 3D positions (m, base_link frame) of objects on the table
+    capability: perception.get_scene_objects
+    params: {}
+    safety: { risk: low, requires_trust: L1 }
+
+  - name: move_to_pose
+    summary: >-
+      Move the 6-DOF arm end-effector to (x, y, z) via inverse kinematics in base_link frame
+      (+x=right, -x=left, +y=up/back, -y=down/front, +z=up). Avoid the center divider at x=0, y=0.25, z<=0.06.
+    capability: manipulation.move_to_pose
+    params:
+      x: { type: float, unit: m, frame: base_link, range: [-0.55, 0.55] }
+      y: { type: float, unit: m, frame: base_link, range: [-0.10, 0.55] }
+      z: { type: float, unit: m, frame: base_link, range: [0.02, 0.55] }
+      speed_scale: { type: float, range: [0.05, 1.0], default: 0.3 }
+    preconditions: [not in estop]
+    side_effects: [moves 6-DOF articulated arm to target]
+    failure_modes:
+      - { code: GUARD_REJECTED, hint: target violates charter workspace or speed limit }
+    safety: { risk: medium, requires_trust: L1 }
+
+  - name: set_gripper
+    summary: Open or close the 6-DOF arm parallel gripper with a force limit
+    capability: manipulation.set_gripper
+    params:
+      state: { type: str, description: "'open' or 'close'" }
+      force_limit: { type: float, unit: N, range: [1.0, 35.0], default: 20.0 }
+    preconditions: [not in estop]
+    side_effects: [actuates gripper fingers]
+    safety: { risk: medium, requires_trust: L1 }
+
+  - name: stop_motion
+    summary: Immediately hold current joint positions and halt active motion
+    capability: manipulation.stop_motion
+    params: {}
+    safety: { risk: low, requires_trust: L1 }

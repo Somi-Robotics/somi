@@ -1,0 +1,130 @@
+<mujoco model="somi_arm6dof_cluttered">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <default>
+    <geom condim="4" friction="1.5 0.01 0.001"/>
+    <joint damping="4.0" armature="0.05"/>
+  </default>
+
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.3 0.3 0.3"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.90 0.91 0.93" rgb2="0.82 0.84 0.87" width="512" height="512"/>
+    <material name="table_mat" texture="grid" texrepeat="6 6" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 2.2" dir="0 0 -1" directional="true"/>
+    <camera name="overview" pos="0.0 -1.15 0.85" xyaxes="1 0 0 0 0.62 0.78"/>
+    <camera name="top_cam" pos="0.0 0.0 1.25" xyaxes="1 0 0 0 1 0" fovy="52"/>
+
+    <!-- Tabletop surface at z = 0 -->
+    <geom name="table" type="plane" pos="0 0 0" size="1.2 1.2 0.05" material="table_mat"/>
+
+    <!-- Target green tray -->
+    <body name="tray" pos="-0.25 0.22 0.005">
+      <geom name="tray_base" type="box" size="0.10 0.10 0.005" rgba="0.18 0.65 0.35 1"/>
+    </body>
+
+    <!-- Low divider obstacle between left and right work zones -->
+    <body name="divider" pos="0.0 0.25 0.03">
+      <geom name="divider_geom" type="box" size="0.015 0.10 0.03" rgba="0.45 0.45 0.48 1"/>
+    </body>
+
+    <!-- Red cube -->
+    <body name="red_cube" pos="0.25 0.20 0.025">
+      <freejoint name="red_cube_joint"/>
+      <geom name="red_cube_geom" type="box" size="0.025 0.025 0.025" mass="0.05"
+            rgba="0.88 0.22 0.22 1" friction="2.0 0.01 0.001"/>
+    </body>
+
+    <!-- Blue cube -->
+    <body name="blue_cube" pos="0.28 0.02 0.025">
+      <freejoint name="blue_cube_joint"/>
+      <geom name="blue_cube_geom" type="box" size="0.025 0.025 0.025" mass="0.05"
+            rgba="0.20 0.45 0.90 1" friction="2.0 0.01 0.001"/>
+    </body>
+
+    <!-- Yellow cup (cylinder) -->
+    <body name="yellow_cup" pos="0.18 0.34 0.035">
+      <freejoint name="yellow_cup_joint"/>
+      <geom name="yellow_cup_geom" type="cylinder" size="0.024 0.035" mass="0.06"
+            rgba="0.95 0.80 0.12 1" friction="2.0 0.01 0.001"/>
+    </body>
+
+    <!-- 6-DOF Articulated Revolute Arm mounted at (0, -0.18, 0) -->
+    <body name="arm_base" pos="0 -0.18 0">
+      <geom name="base_pedestal" type="cylinder" pos="0 0 0.06" size="0.065 0.06"
+            rgba="0.22 0.25 0.30 1" contype="0" conaffinity="0"/>
+
+      <!-- J1: Base yaw -->
+      <body name="link1" pos="0 0 0.12">
+        <joint name="j1_yaw" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
+        <geom name="link1_geom" type="cylinder" pos="0 0 0.05" size="0.045 0.05" mass="0.8"
+              rgba="0.30 0.35 0.42 1" contype="0" conaffinity="0"/>
+
+        <!-- J2: Shoulder pitch -->
+        <body name="link2" pos="0 0 0.10">
+          <joint name="j2_shoulder" type="hinge" axis="1 0 0" range="-1.8 1.8"/>
+          <geom name="link2_geom" type="capsule" fromto="0 0 0 0 0 0.30" size="0.032" mass="1.0"
+                rgba="0.24 0.48 0.78 1" contype="0" conaffinity="0"/>
+
+          <!-- J3: Elbow pitch -->
+          <body name="link3" pos="0 0 0.30">
+            <joint name="j3_elbow" type="hinge" axis="1 0 0" range="-2.4 2.4"/>
+            <geom name="link3_geom" type="capsule" fromto="0 0 0 0 0 0.26" size="0.026" mass="0.7"
+                  rgba="0.30 0.35 0.42 1" contype="0" conaffinity="0"/>
+
+            <!-- J4: Forearm roll -->
+            <body name="link4" pos="0 0 0.26">
+              <joint name="j4_roll" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
+              <geom name="link4_geom" type="cylinder" pos="0 0 0.03" size="0.024 0.03" mass="0.3"
+                    rgba="0.24 0.48 0.78 1" contype="0" conaffinity="0"/>
+
+              <!-- J5: Wrist pitch -->
+              <body name="link5" pos="0 0 0.06">
+                <joint name="j5_pitch" type="hinge" axis="1 0 0" range="-2.2 2.2"/>
+                <geom name="link5_geom" type="capsule" fromto="0 0 0 0 0 0.06" size="0.020" mass="0.2"
+                      rgba="0.35 0.40 0.48 1" contype="0" conaffinity="0"/>
+
+                <!-- J6: Wrist yaw + parallel gripper -->
+                <body name="ee_body" pos="0 0 0.06">
+                  <joint name="j6_yaw" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
+                  <geom name="wrist_palm" type="box" pos="0 0 0.015" size="0.025 0.055 0.012" mass="0.2"
+                        rgba="0.25 0.28 0.34 1" contype="0" conaffinity="0"/>
+                  <site name="ee_site" pos="0 0 0.055" size="0.008" rgba="1 0.8 0 0.9"/>
+
+                  <body name="left_finger" pos="0 0.028 0.045">
+                    <joint name="left_finger_joint" type="slide" axis="0 1 0" range="-0.008 0.04" damping="5"/>
+                    <geom name="left_finger_geom" type="box" pos="0 0 0.01" size="0.014 0.006 0.028" mass="0.04"
+                          rgba="0.50 0.55 0.62 1" friction="2.5 0.01 0.001"/>
+                  </body>
+
+                  <body name="right_finger" pos="0 -0.028 0.045">
+                    <joint name="right_finger_joint" type="slide" axis="0 -1 0" range="-0.008 0.04" damping="5"/>
+                    <geom name="right_finger_geom" type="box" pos="0 0 0.01" size="0.014 0.006 0.028" mass="0.04"
+                          rgba="0.50 0.55 0.62 1" friction="2.5 0.01 0.001"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="act_j1" joint="j1_yaw" kp="300" ctrlrange="-3.14 3.14"/>
+    <position name="act_j2" joint="j2_shoulder" kp="400" ctrlrange="-1.8 1.8"/>
+    <position name="act_j3" joint="j3_elbow" kp="350" ctrlrange="-2.4 2.4"/>
+    <position name="act_j4" joint="j4_roll" kp="150" ctrlrange="-3.14 3.14"/>
+    <position name="act_j5" joint="j5_pitch" kp="150" ctrlrange="-2.2 2.2"/>
+    <position name="act_j6" joint="j6_yaw" kp="100" ctrlrange="-3.14 3.14"/>
+    <position name="act_left_finger" joint="left_finger_joint" kp="150" ctrlrange="-0.008 0.04" forcerange="-35 35"/>
+    <position name="act_right_finger" joint="right_finger_joint" kp="150" ctrlrange="-0.008 0.04" forcerange="-35 35"/>
+  </actuator>
+</mujoco>
