@@ -233,18 +233,19 @@ def run(
             console.print(
                 f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
             )
-            last_note_path = reflect_and_save(
-                task=user_input,
-                embodiment_id=backend.embodiment_id,
-                tool_calls=result.tool_calls,
-                space_dir=space,
-                human_corrections=human_corrections,
-                summary=result.reply,
-            )
-            human_corrections.clear()
-            console.print(
-                f"[dim]Saved draft: {last_note_path} (type /approve to enable cache)[/dim]\n"
-            )
+            if result.tool_calls:
+                last_note_path = reflect_and_save(
+                    task=user_input,
+                    embodiment_id=backend.embodiment_id,
+                    tool_calls=result.tool_calls,
+                    space_dir=space,
+                    human_corrections=human_corrections,
+                    summary=result.reply,
+                )
+                human_corrections.clear()
+                console.print(
+                    f"[dim]Saved draft: {last_note_path} (type /approve to enable cache)[/dim]\n"
+                )
     finally:
         backend.close()
         if gui:

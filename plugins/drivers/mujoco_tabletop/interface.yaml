@@ -14,7 +14,9 @@ tools:
       - { call: "get_scene_objects()", note: inspect table before planning }
 
   - name: move_to_pose
-    summary: Move the gripper end-effector to (x, y, z) in base_link frame
+    summary: >-
+      Move the gripper end-effector to (x, y, z) in base_link frame
+      (+x=right, -x=left, +y=up/back, -y=down/front, +z=up)
     capability: manipulation.move_to_pose
     params:
       x: { type: float, unit: m, frame: base_link, range: [-0.6, 0.6] }

@@ -5,7 +5,9 @@ plugin:
   version: 0.1.0
 tools:
   - name: detect_objects_vision
-    summary: Detect tabletop objects purely from the overhead RGB-D camera (no ground truth)
+    summary: >-
+      Detect tabletop objects (center pos_m, size_m, top_z_m) purely from the overhead
+      RGB-D camera in base_link frame (+x=right, -x=left, +y=up/back, -y=down/front, +z=up)
     capability: perception.detect
     params: {}
     safety: { risk: low, requires_trust: L1 }
