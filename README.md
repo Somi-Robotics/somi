@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/somi_logo.svg" alt="Somi Robotics" width="96" />
+
 # Somi Robotics
 
 Let any capable brain safely inhabit any body.

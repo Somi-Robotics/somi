@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/somi_logo.svg" alt="Somi Robotics" width="96" />
+
 # Somi Robotics
 
 让任何强大的大脑，安全地拥有任何身体。
