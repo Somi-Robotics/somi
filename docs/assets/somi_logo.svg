@@ -1,0 +1,334 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   viewBox="0 0 512 512"
+   width="1024"
+   height="1024"
+   version="1.1"
+   id="svg22"
+   sodipodi:docname="somi_logo.svg"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview22"
+     pagecolor="#505050"
+     bordercolor="#ffffff"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="1"
+     inkscape:deskcolor="#505050"
+     inkscape:zoom="1.1396484"
+     inkscape:cx="512"
+     inkscape:cy="512"
+     inkscape:window-width="2560"
+     inkscape:window-height="1369"
+     inkscape:window-x="-8"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg22" />
+  <defs
+     id="defs9">
+    <!-- Single unified smooth gradient (strictly symmetric around origin) -->
+    <linearGradient
+       id="somiGrad"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155"
+       gradientUnits="userSpaceOnUse">
+      <stop
+         offset="0%"
+         stop-color="#12B8B0"
+         id="stop1" />
+      <stop
+         offset="35%"
+         stop-color="#2290C8"
+         id="stop2" />
+      <stop
+         offset="70%"
+         stop-color="#4F65D4"
+         id="stop3" />
+      <stop
+         offset="100%"
+         stop-color="#7B5CE6"
+         id="stop4" />
+    </linearGradient>
+    <!-- Inkscape + browser compatible soft Gaussian shadow -->
+    <filter
+       id="softShadow"
+       filterUnits="userSpaceOnUse"
+       x="-220"
+       y="-220"
+       width="440"
+       height="440">
+      <feGaussianBlur
+         stdDeviation="12"
+         id="feGaussianBlur4" />
+    </filter>
+    <!-- True transparent cutout mask (gear axle hole reveals exact underlying violet gradient) -->
+    <mask
+       id="goldenCutout"
+       maskUnits="userSpaceOnUse"
+       x="-256"
+       y="-256"
+       width="512"
+       height="512">
+      <rect
+         x="-256"
+         y="-256"
+         width="512"
+         height="512"
+         fill="#FFFFFF"
+         id="rect4" />
+      <!-- 1. Top-right terminal: Minimal 6-tooth GEAR (Robot) -->
+      <g
+         transform="translate(80, -114)"
+         id="g8">
+        <rect
+           x="-4.2"
+           y="-21"
+           width="8.4"
+           height="42"
+           rx="2.4"
+           fill="#000000"
+           id="rect5" />
+        <rect
+           x="-4.2"
+           y="-21"
+           width="8.4"
+           height="42"
+           rx="2.4"
+           transform="rotate(60)"
+           fill="#000000"
+           id="rect6" />
+        <rect
+           x="-4.2"
+           y="-21"
+           width="8.4"
+           height="42"
+           rx="2.4"
+           transform="rotate(120)"
+           fill="#000000"
+           id="rect7" />
+        <circle
+           cx="0"
+           cy="0"
+           r="14.8"
+           fill="#000000"
+           id="circle7" />
+        <circle
+           cx="0"
+           cy="0"
+           r="6.8"
+           fill="#FFFFFF"
+           id="circle8" />
+      </g>
+      <!-- 2. Bottom-left terminal: Minimal 4-point SPARK (LLM) -->
+      <g
+         transform="translate(-80, 114)"
+         fill="#000000"
+         id="g9">
+        <path
+           d="M 0 -21 C 2 -7.5, 7.5 -2, 21 0 C 7.5 2, 2 7.5, 0 21 C -2 7.5, -7.5 2, -21 0 C -7.5 -2, -2 -7.5, 0 -21 Z"
+           id="path8" />
+      </g>
+      <!-- 3. Center pivot white dot -->
+      <circle
+         cx="0"
+         cy="0"
+         r="13"
+         fill="#000000"
+         id="circle9" />
+    </mask>
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient22"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient23"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient24"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient25"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient26"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient27"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient28"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#somiGrad"
+       id="linearGradient29"
+       gradientUnits="userSpaceOnUse"
+       x1="-120"
+       y1="155"
+       x2="120"
+       y2="-155" />
+  </defs>
+  <!-- Pure white background -->
+  <rect
+     width="512"
+     height="512"
+     fill="#FFFFFF"
+     id="rect9" />
+  <g
+     transform="matrix(1.1004714,0,0,1.085012,256,244.93651)"
+     id="g22">
+    <!-- Subtle symmetric cast shadow -->
+    <g
+       transform="translate(0,10)"
+       opacity="0.16"
+       filter="url(#softShadow)"
+       id="g15">
+      <path
+         d="m 80,-114 c -43,-37 -133,-35 -158,18 -24,53 17,87 78,96"
+         fill="none"
+         stroke="#3b5bdb"
+         stroke-width="50"
+         stroke-linecap="round"
+         id="path9" />
+      <path
+         d="M -80,114 C -37,151 53,149 78,96 102,43 61,9 0,0"
+         fill="none"
+         stroke="#3b5bdb"
+         stroke-width="50"
+         stroke-linecap="round"
+         id="path10" />
+      <path
+         d="m 61.63,-153.54 0.36,0.14 0.36,0.13 0.37,0.12 0.36,0.1 0.37,0.1 0.38,0.09 0.37,0.08 0.38,0.07 0.38,0.07 0.38,0.05 0.38,0.04 0.38,0.03 0.38,0.02 0.38,0.01 0.39,0.01 0.38,-0.01 0.38,-0.02 0.38,-0.02 0.38,-0.04 0.39,-0.05 0.37,-0.05 0.38,-0.07 0.38,-0.07 0.37,-0.09 9.34,38.9 -27.57,-16.29 z"
+         fill="#3b5bdb"
+         id="path11" />
+      <path
+         d="m 31.67,-110.79 0.59,0.17 0.59,0.19 0.58,0.21 0.57,0.24 0.57,0.26 0.54,0.29 0.54,0.31 0.53,0.33 0.51,0.35 0.49,0.37 0.48,0.39 0.46,0.41 0.45,0.43 0.43,0.45 0.41,0.47 0.39,0.48 0.36,0.49 0.35,0.52 0.33,0.52 0.3,0.54 0.29,0.55 0.25,0.57 0.24,0.57 0.21,0.58 L 80,-114 37.89,-135 Z"
+         fill="#3b5bdb"
+         id="path12" />
+      <path
+         d="m -61.63,153.54 -0.36,-0.14 -0.36,-0.13 -0.37,-0.12 -0.36,-0.1 -0.37,-0.1 -0.38,-0.09 -0.37,-0.08 -0.38,-0.07 -0.38,-0.07 -0.38,-0.05 -0.38,-0.04 -0.38,-0.03 -0.38,-0.02 -0.38,-0.01 -0.39,-0.01 -0.38,0.01 -0.38,0.02 -0.38,0.02 -0.38,0.04 -0.39,0.05 -0.37,0.05 -0.38,0.07 -0.38,0.07 -0.37,0.09 -9.34,-38.9 27.57,16.29 z"
+         fill="#3b5bdb"
+         id="path13" />
+      <path
+         d="m -31.67,110.79 -0.59,-0.17 -0.59,-0.19 -0.58,-0.21 -0.57,-0.24 -0.57,-0.26 -0.54,-0.29 -0.54,-0.31 -0.53,-0.33 -0.51,-0.35 -0.49,-0.37 -0.48,-0.39 -0.46,-0.41 -0.45,-0.43 -0.43,-0.45 -0.41,-0.47 -0.39,-0.48 -0.36,-0.49 -0.35,-0.52 -0.33,-0.52 -0.3,-0.54 -0.29,-0.55 -0.25,-0.57 -0.24,-0.57 -0.21,-0.58 -37.87,12.9 42.11,21 z"
+         fill="#3b5bdb"
+         id="path14" />
+      <circle
+         cx="80"
+         cy="-114"
+         r="40"
+         fill="#3b5bdb"
+         id="circle14" />
+      <circle
+         cx="-80"
+         cy="114"
+         r="40"
+         fill="#3b5bdb"
+         id="circle15" />
+    </g>
+    <!-- Golden-ratio, strictly 180-degree point-symmetric S monogram with CAD circular fillets (R=15) -->
+    <g
+       mask="url(#goldenCutout)"
+       id="g21">
+      <path
+         d="m 80,-114 c -43,-37 -133,-35 -158,18 -24,53 17,87 78,96"
+         fill="none"
+         stroke="url(#somiGrad)"
+         stroke-width="50"
+         stroke-linecap="round"
+         id="path15"
+         style="stroke:url(#linearGradient22)" />
+      <path
+         d="M -80,114 C -37,151 53,149 78,96 102,43 61,9 0,0"
+         fill="none"
+         stroke="url(#somiGrad)"
+         stroke-width="50"
+         stroke-linecap="round"
+         id="path16"
+         style="stroke:url(#linearGradient23)" />
+      <path
+         d="m 61.63,-153.54 0.36,0.14 0.36,0.13 0.37,0.12 0.36,0.1 0.37,0.1 0.38,0.09 0.37,0.08 0.38,0.07 0.38,0.07 0.38,0.05 0.38,0.04 0.38,0.03 0.38,0.02 0.38,0.01 0.39,0.01 0.38,-0.01 0.38,-0.02 0.38,-0.02 0.38,-0.04 0.39,-0.05 0.37,-0.05 0.38,-0.07 0.38,-0.07 0.37,-0.09 9.34,38.9 -27.57,-16.29 z"
+         fill="url(#somiGrad)"
+         id="path17"
+         style="fill:url(#linearGradient24)" />
+      <path
+         d="m 31.67,-110.79 0.59,0.17 0.59,0.19 0.58,0.21 0.57,0.24 0.57,0.26 0.54,0.29 0.54,0.31 0.53,0.33 0.51,0.35 0.49,0.37 0.48,0.39 0.46,0.41 0.45,0.43 0.43,0.45 0.41,0.47 0.39,0.48 0.36,0.49 0.35,0.52 0.33,0.52 0.3,0.54 0.29,0.55 0.25,0.57 0.24,0.57 0.21,0.58 L 80,-114 37.89,-135 Z"
+         fill="url(#somiGrad)"
+         id="path18"
+         style="fill:url(#linearGradient25)" />
+      <path
+         d="m -61.63,153.54 -0.36,-0.14 -0.36,-0.13 -0.37,-0.12 -0.36,-0.1 -0.37,-0.1 -0.38,-0.09 -0.37,-0.08 -0.38,-0.07 -0.38,-0.07 -0.38,-0.05 -0.38,-0.04 -0.38,-0.03 -0.38,-0.02 -0.38,-0.01 -0.39,-0.01 -0.38,0.01 -0.38,0.02 -0.38,0.02 -0.38,0.04 -0.39,0.05 -0.37,0.05 -0.38,0.07 -0.38,0.07 -0.37,0.09 -9.34,-38.9 27.57,16.29 z"
+         fill="url(#somiGrad)"
+         id="path19"
+         style="fill:url(#linearGradient26)" />
+      <path
+         d="m -31.67,110.79 -0.59,-0.17 -0.59,-0.19 -0.58,-0.21 -0.57,-0.24 -0.57,-0.26 -0.54,-0.29 -0.54,-0.31 -0.53,-0.33 -0.51,-0.35 -0.49,-0.37 -0.48,-0.39 -0.46,-0.41 -0.45,-0.43 -0.43,-0.45 -0.41,-0.47 -0.39,-0.48 -0.36,-0.49 -0.35,-0.52 -0.33,-0.52 -0.3,-0.54 -0.29,-0.55 -0.25,-0.57 -0.24,-0.57 -0.21,-0.58 -37.87,12.9 42.11,21 z"
+         fill="url(#somiGrad)"
+         id="path20"
+         style="fill:url(#linearGradient27)" />
+      <circle
+         cx="80"
+         cy="-114"
+         r="40"
+         fill="url(#somiGrad)"
+         id="circle20"
+         style="fill:url(#linearGradient28)" />
+      <circle
+         cx="-80"
+         cy="114"
+         r="40"
+         fill="url(#somiGrad)"
+         id="circle21"
+         style="fill:url(#linearGradient29)" />
+    </g>
+  </g>
+</svg>
