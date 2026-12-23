@@ -65,13 +65,44 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
             cam_pos=rgbd["cam_pos"],
             cam_mat=rgbd["cam_mat"],
         )
+        # Estimate physical bounding-box width/depth from pixel extent at depth d
+        p_min = _backproject(
+            float(np.min(xs)),
+            float(np.max(ys)),
+            d,
+            width=int(rgbd["width"]),
+            height=int(rgbd["height"]),
+            fovy_deg=float(rgbd["fovy_deg"]),
+            cam_pos=rgbd["cam_pos"],
+            cam_mat=rgbd["cam_mat"],
+        )
+        p_max = _backproject(
+            float(np.max(xs)),
+            float(np.min(ys)),
+            d,
+            width=int(rgbd["width"]),
+            height=int(rgbd["height"]),
+            fovy_deg=float(rgbd["fovy_deg"]),
+            cam_pos=rgbd["cam_pos"],
+            cam_mat=rgbd["cam_mat"],
+        )
+        size_m = [
+            round(abs(p_max[0] - p_min[0]), 4),
+            round(abs(p_max[1] - p_min[1]), 4),
+            round(max(0.005, top_pos[2]), 4),
+        ]
         # Objects rest on table z=0, so center height is half of observed top height
         center_z = round(max(0.005, top_pos[2] / 2.0), 4)
         objects[name] = {
             "pos_m": [top_pos[0], top_pos[1], center_z],
+            "size_m": size_m,
             "top_z_m": top_pos[2],
             "pixel_count": len(xs),
             "frame": "base_link",
             "source": "rgbd_vision",
         }
-    return {"objects": objects, "camera": "top_cam"}
+    return {
+        "objects": objects,
+        "camera": "top_cam",
+        "frame_axes": "+x=right, -x=left, +y=up/back, -y=down/front, +z=up",
+    }
