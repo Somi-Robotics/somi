@@ -1,0 +1,13 @@
+schema: somi.interface/v1
+plugin:
+  id: vision_tabletop_capability
+  kind: capability
+  version: 0.1.0
+tools:
+  - name: detect_objects_vision
+    summary: Detect tabletop objects purely from the overhead RGB-D camera (no ground truth)
+    capability: perception.detect
+    params: {}
+    safety: { risk: low, requires_trust: L1 }
+    examples:
+      - { call: "detect_objects_vision()", note: locate cubes and tray from camera pixels }

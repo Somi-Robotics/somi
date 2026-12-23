@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from somi.registry import CapabilityRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+VISION_INTERFACE_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
 CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
 
 
@@ -51,6 +53,11 @@ def main() -> None:
         action="store_true",
         help="Print the exact system prompt and tool schemas sent to the LLM",
     )
+    parser.add_argument(
+        "--vision",
+        action="store_true",
+        help="Also load the pure-vision RGB-D detector capability (detect_objects_vision)",
+    )
     args = parser.parse_args()
 
     console = Console()
@@ -58,6 +65,8 @@ def main() -> None:
     space_dir = ROOT / "somi_space"
     registry = CapabilityRegistry()
     registry.load_yaml(INTERFACE_YAML)
+    if args.vision:
+        registry.load_yaml(VISION_INTERFACE_YAML)
 
     charter = Charter.from_yaml(CHARTER_YAML)
     audit = AuditLogger(space_dir / "audit" / "llm_run.jsonl")
@@ -108,6 +117,9 @@ def main() -> None:
             time.sleep(3.0)
     finally:
         backend.close()
+        if args.gui:
+            # Avoid MuJoCo passive-viewer GLFW thread hang/segfault on WSLg exit
+            os._exit(0)
 
 
 if __name__ == "__main__":
