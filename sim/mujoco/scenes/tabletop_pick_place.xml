@@ -1,0 +1,75 @@
+<mujoco model="somi_tabletop_pick_place">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <default>
+    <geom condim="4" friction="1.5 0.01 0.001"/>
+  </default>
+
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.3 0.3 0.3"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.88 0.90 0.92" rgb2="0.80 0.82 0.85" width="512" height="512"/>
+    <material name="table_mat" texture="grid" texrepeat="6 6" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 2.0" dir="0 0 -1" directional="true"/>
+    <camera name="overview" pos="0.0 -0.95 0.75" xyaxes="1 0 0 0 0.65 0.76"/>
+
+    <!-- Tabletop surface at z = 0 -->
+    <geom name="table" type="plane" pos="0 0 0" size="1.0 1.0 0.05" material="table_mat"/>
+
+    <!-- Target tray -->
+    <body name="tray" pos="-0.20 0.15 0.005">
+      <geom name="tray_base" type="box" size="0.10 0.10 0.005" rgba="0.18 0.65 0.35 1"/>
+    </body>
+
+    <!-- Red cube to pick and place (5cm cube, center at z=0.025) -->
+    <body name="red_cube" pos="0.25 -0.15 0.025">
+      <freejoint name="red_cube_joint"/>
+      <geom name="red_cube_geom" type="box" size="0.025 0.025 0.025" mass="0.05"
+            rgba="0.88 0.22 0.22 1" friction="2.0 0.01 0.001"/>
+    </body>
+
+    <!-- Blue cube (extra scene object) -->
+    <body name="blue_cube" pos="0.25 0.15 0.025">
+      <freejoint name="blue_cube_joint"/>
+      <geom name="blue_cube_geom" type="box" size="0.025 0.025 0.025" mass="0.05"
+            rgba="0.20 0.45 0.90 1" friction="2.0 0.01 0.001"/>
+    </body>
+
+    <!-- 3-DOF Cartesian end-effector + 2-finger parallel gripper -->
+    <body name="ee_body" pos="0 0 0">
+      <joint name="joint_x" type="slide" axis="1 0 0" range="-0.6 0.6" damping="20"/>
+      <joint name="joint_y" type="slide" axis="0 1 0" range="-0.6 0.6" damping="20"/>
+      <joint name="joint_z" type="slide" axis="0 0 1" range="0.01 0.6" damping="20"/>
+
+      <geom name="wrist" type="box" pos="0 0 0.055" size="0.03 0.06 0.015" mass="0.5"
+            rgba="0.28 0.32 0.38 1" contype="0" conaffinity="0"/>
+      <site name="ee_site" pos="0 0 0" size="0.008" rgba="1 0.8 0 0.8"/>
+
+      <body name="left_finger" pos="0 0.028 0">
+        <joint name="left_finger_joint" type="slide" axis="0 1 0" range="-0.008 0.04" damping="5"/>
+        <geom name="left_finger_geom" type="box" pos="0 0 0.01" size="0.015 0.006 0.03" mass="0.05"
+              rgba="0.45 0.50 0.58 1" friction="2.5 0.01 0.001"/>
+      </body>
+
+      <body name="right_finger" pos="0 -0.028 0">
+        <joint name="right_finger_joint" type="slide" axis="0 -1 0" range="-0.008 0.04" damping="5"/>
+        <geom name="right_finger_geom" type="box" pos="0 0 0.01" size="0.015 0.006 0.03" mass="0.05"
+              rgba="0.45 0.50 0.58 1" friction="2.5 0.01 0.001"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="act_x" joint="joint_x" kp="400" ctrlrange="-0.6 0.6"/>
+    <position name="act_y" joint="joint_y" kp="400" ctrlrange="-0.6 0.6"/>
+    <position name="act_z" joint="joint_z" kp="500" ctrlrange="0.01 0.6"/>
+    <position name="act_left_finger" joint="left_finger_joint" kp="150" ctrlrange="-0.008 0.04" forcerange="-35 35"/>
+    <position name="act_right_finger" joint="right_finger_joint" kp="150" ctrlrange="-0.008 0.04" forcerange="-35 35"/>
+  </actuator>
+</mujoco>
