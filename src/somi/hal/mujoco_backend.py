@@ -11,6 +11,7 @@ import numpy as np
 
 from somi.core.errors import PluginError
 from somi.hal.base import RobotBackend
+from somi.plugins.vision import detect_tabletop_objects_from_rgbd
 
 DEFAULT_SCENE = (
     Path(__file__).resolve().parents[3] / "sim" / "mujoco" / "scenes" / "tabletop_pick_place.xml"
@@ -73,6 +74,37 @@ class MuJoCoTabletopBackend(RobotBackend):
                 self._viewer.sync()
             if self._realtime:
                 time.sleep(dt)
+
+    def render_rgbd(
+        self, camera: str = "top_cam", width: int = 320, height: int = 240
+    ) -> dict[str, Any]:
+        """Render an RGB image, depth map (m) and camera intrinsics/extrinsics."""
+        cam_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, camera)
+        if cam_id < 0:
+            raise PluginError(f"unknown camera: {camera!r}", camera=camera)
+
+        renderer = mujoco.Renderer(self._model, height=height, width=width)
+        try:
+            renderer.update_scene(self._data, camera=camera)
+            rgb = renderer.render().copy()
+            renderer.enable_depth_rendering()
+            renderer.update_scene(self._data, camera=camera)
+            depth = renderer.render().copy()
+        finally:
+            renderer.close()
+
+        fovy_deg = float(self._model.cam_fovy[cam_id])
+        cam_pos = np.array(self._data.cam_xpos[cam_id], dtype=np.float64)
+        cam_mat = np.array(self._data.cam_xmat[cam_id], dtype=np.float64).reshape(3, 3)
+        return {
+            "rgb": rgb,
+            "depth": depth,
+            "width": width,
+            "height": height,
+            "fovy_deg": fovy_deg,
+            "cam_pos": cam_pos,
+            "cam_mat": cam_mat,
+        }
 
     def get_scene_objects(self) -> dict[str, Any]:
         objects = {
@@ -144,6 +176,8 @@ class MuJoCoTabletopBackend(RobotBackend):
     def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         if tool_name == "get_scene_objects":
             return self.get_scene_objects()
+        if tool_name == "detect_objects_vision":
+            return detect_tabletop_objects_from_rgbd(self.render_rgbd())
         if tool_name == "move_to_pose":
             return self.move_to_pose(
                 x=float(args["x"]),
