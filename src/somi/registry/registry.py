@@ -70,11 +70,13 @@ class CapabilityRegistry:
         self._specs: dict[str, InterfaceSpec] = {}
         self._tools: dict[str, tuple[str, ToolSpec]] = {}
 
-    def register(self, spec: InterfaceSpec) -> None:
+    def register(self, spec: InterfaceSpec, *, exclude_tools: set[str] | None = None) -> None:
         plugin_id = spec.plugin.id
         if plugin_id in self._specs:
             raise PluginError(f"plugin already registered: {plugin_id!r}", plugin_id=plugin_id)
-        for tool in spec.tools:
+        excluded = exclude_tools or set()
+        tools = [t for t in spec.tools if t.name not in excluded]
+        for tool in tools:
             if tool.name in self._tools:
                 owner = self._tools[tool.name][0]
                 raise PluginError(
@@ -83,13 +85,13 @@ class CapabilityRegistry:
                     owner=owner,
                 )
         self._specs[plugin_id] = spec
-        for tool in spec.tools:
+        for tool in tools:
             self._tools[tool.name] = (plugin_id, tool)
 
-    def load_yaml(self, path: Path) -> InterfaceSpec:
+    def load_yaml(self, path: Path, *, exclude_tools: set[str] | None = None) -> InterfaceSpec:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         spec = InterfaceSpec.model_validate(raw)
-        self.register(spec)
+        self.register(spec, exclude_tools=exclude_tools)
         return spec
 
     def get_tool(self, name: str) -> ToolSpec:

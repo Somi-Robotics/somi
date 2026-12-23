@@ -2,21 +2,39 @@
 
 from __future__ import annotations
 
+import os
 import platform
+import shutil
 import sys
-from typing import Optional
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Optional
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from somi import __version__, i18n
+from somi.arbiter import Arbiter, Priority
+from somi.audit import AuditLogger
+from somi.brain import BrainConfig, OpenAIBrain
 from somi.core import logging as somi_logging
 from somi.core.config import Settings
 from somi.core.errors import SomiError
+from somi.guard import Charter, Guard
+from somi.hal import MuJoCoTabletopBackend
+from somi.memory import MemoryStore
+from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
+from somi.registry import CapabilityRegistry
 
 console = Console()
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_TEMPLATE_DIR = _REPO_ROOT / "somi_space_template"
+_DRIVER_YAML = _REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+_VISION_YAML = _REPO_ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
 
 
 @app.callback(help="Somi Robotics CLI")
@@ -60,6 +78,177 @@ def info(ctx: typer.Context) -> None:
     table.add_row("lang", settings.lang)
     table.add_row("home", str(settings.home))
     console.print(table)
+
+
+@app.command(help="Initialize a local somi_space vault / 初始化本地 somi_space 目录")
+def init(
+    path: Path = typer.Argument(Path("somi_space"), help="Target vault directory"),  # noqa: B008
+    force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+) -> None:
+    if path.exists() and not force:
+        console.print(f"[yellow]Vault already exists:[/yellow] {path} (use --force to overwrite)")
+        raise typer.Exit(code=1)
+    if path.exists() and force:
+        shutil.rmtree(path)
+    shutil.copytree(_TEMPLATE_DIR, path)
+    console.print(f"[green]Initialized Somi vault at:[/green] {path.resolve()}")
+
+
+@app.command(help="Interactive multi-turn robot session / 交互式多轮控制会话")
+def run(
+    space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
+    gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
+    vision: bool = typer.Option(
+        False,
+        "--vision",
+        help="Pure-vision mode (hide ground-truth get_scene_objects; use RGB-D camera)",
+    ),
+    max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+) -> None:
+    if not space.exists():
+        shutil.copytree(_TEMPLATE_DIR, space)
+        console.print(f"[dim]Auto-initialized vault at {space}[/dim]")
+
+    try:
+        config = replace(
+            BrainConfig.from_env(dotenv_path=Path(".env")),
+            max_turns=max_turns,
+        )
+    except SomiError as exc:
+        console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
+        raise typer.Exit(code=2) from exc
+
+    registry = CapabilityRegistry()
+    if vision:
+        registry.load_yaml(_DRIVER_YAML, exclude_tools={"get_scene_objects"})
+        registry.load_yaml(_VISION_YAML)
+    else:
+        registry.load_yaml(_DRIVER_YAML)
+
+    charter = Charter.from_yaml(space / "charter.yaml")
+    audit = AuditLogger(space / "audit" / "session.jsonl")
+    backend = MuJoCoTabletopBackend(gui=gui)
+    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+    memory = MemoryStore(space)
+    brain = OpenAIBrain(
+        config=config,
+        registry=registry,
+        arbiter=arbiter,
+        embodiment_id=backend.embodiment_id,
+        memory=memory,
+    )
+
+    def on_event(kind: str, data: dict[str, Any]) -> None:
+        if kind == "thought":
+            if data["reasoning"]:
+                console.print(f"[dim]💭 [Turn {data['turn']}] {data['reasoning']}[/dim]")
+            if data["content"]:
+                console.print(f"[cyan]🧠 [Turn {data['turn']}] {data['content']}[/cyan]")
+        elif kind == "tool":
+            payload = data["payload"]
+            if payload.get("ok"):
+                console.print(f"  [green]▶ {data['tool']}({data['args']}) -> OK[/green]")
+            else:
+                err = payload["error"]
+                msg = f"{data['tool']}({data['args']}) -> {err['code']}: {err['message']}"
+                console.print(f"  [red]✖ {msg}[/red]")
+
+    mode_label = "pure-vision RGB-D" if vision else "standard"
+    console.print(f"[bold]Somi Interactive Session[/bold] ({config.model} · {mode_label})")
+    console.print(
+        "[dim]Commands: /takeover | /nudge dx dy dz | /release | /approve | /quit[/dim]\n"
+    )
+
+    last_note_path: Path | None = None
+    human_corrections: list[str] = []
+
+    try:
+        while True:
+            try:
+                user_input = console.input("[bold blue]somi>[/bold blue] ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if not user_input:
+                continue
+            if user_input in ("/quit", "/exit", "exit", "quit"):
+                break
+            if user_input == "/takeover":
+                arbiter.takeover("CLI /takeover")
+                console.print("[yellow]Human takeover active. Autonomous commands paused.[/yellow]")
+                continue
+            if user_input == "/release":
+                arbiter.release()
+                console.print("[green]Control released back to autonomous mode.[/green]")
+                continue
+            if user_input.startswith("/nudge"):
+                parts = user_input.split()
+                if len(parts) != 4:
+                    console.print("[yellow]Usage: /nudge dx dy dz (meters)[/yellow]")
+                    continue
+                dx, dy, dz = float(parts[1]), float(parts[2]), float(parts[3])
+                pos = backend.state()["ee_pos_m"]
+                nx, ny, nz = pos[0] + dx, pos[1] + dy, pos[2] + dz
+                arbiter.dispatch(
+                    "move_to_pose",
+                    {"x": nx, "y": ny, "z": nz, "speed_scale": 0.2},
+                    actor="human",
+                    priority=Priority.HUMAN,
+                )
+                corr = (
+                    f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m "
+                    f"-> ({nx:.3f}, {ny:.3f}, {nz:.3f})"
+                )
+                human_corrections.append(corr)
+                console.print(f"[green]Human {corr}[/green]")
+                continue
+            if user_input == "/approve":
+                if last_note_path is None:
+                    console.print("[yellow]No draft experience to approve yet.[/yellow]")
+                else:
+                    approve_experience(last_note_path)
+                    console.print(
+                        f"[green]Approved experience (reviewed):[/green] {last_note_path}"
+                    )
+                continue
+
+            # 1. Try same-body reviewed cache first (0 LLM calls!)
+            replay = try_replay_cached(
+                user_input,
+                embodiment_id=backend.embodiment_id,
+                space_dir=space,
+                arbiter=arbiter,
+            )
+            if replay.hit:
+                console.print(
+                    f"[bold green]⚡ Cache hit![/bold green] "
+                    f"{replay.steps_executed} steps in {replay.elapsed_s}s (LLM calls: 0)"
+                )
+                continue
+
+            # 2. Fall back to LLM Brain
+            t0 = time.perf_counter()
+            result = brain.run(user_input, save_experience=False, on_event=on_event)
+            elapsed = round(time.perf_counter() - t0, 2)
+            console.print(
+                f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
+            )
+            last_note_path = reflect_and_save(
+                task=user_input,
+                embodiment_id=backend.embodiment_id,
+                tool_calls=result.tool_calls,
+                space_dir=space,
+                human_corrections=human_corrections,
+                summary=result.reply,
+            )
+            human_corrections.clear()
+            console.print(
+                f"[dim]Saved draft: {last_note_path} (type /approve to enable cache)[/dim]\n"
+            )
+    finally:
+        backend.close()
+        if gui:
+            os._exit(0)
 
 
 if __name__ == "__main__":
