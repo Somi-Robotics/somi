@@ -64,9 +64,12 @@ def main() -> None:
     config = replace(BrainConfig.from_env(dotenv_path=ROOT / ".env"), max_turns=args.max_turns)
     space_dir = ROOT / "somi_space"
     registry = CapabilityRegistry()
-    registry.load_yaml(INTERFACE_YAML)
     if args.vision:
+        # Pure-vision mode: hide ground-truth get_scene_objects so the LLM uses vision naturally
+        registry.load_yaml(INTERFACE_YAML, exclude_tools={"get_scene_objects"})
         registry.load_yaml(VISION_INTERFACE_YAML)
+    else:
+        registry.load_yaml(INTERFACE_YAML)
 
     charter = Charter.from_yaml(CHARTER_YAML)
     audit = AuditLogger(space_dir / "audit" / "llm_run.jsonl")
