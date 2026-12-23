@@ -1,0 +1,10 @@
+schema: somi.vault/v1
+instance:
+  id: my-first-somi
+  name: Somi
+backend: mujoco
+plugins:
+  enabled: []
+brain:
+  provider: openai_compatible
+  model: ""
