@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from somi.arbiter import Arbiter, Priority
+from somi.audit import AuditLogger
+from somi.brain import BrainConfig, OpenAIBrain
+from somi.core import GuardRejectionError
+from somi.guard import Charter, Guard
+from somi.hal import MuJoCoTabletopBackend
+from somi.memory import ExperienceMeta, ExperienceNote, MemoryStore
+from somi.registry import CapabilityRegistry
+
+ROOT = Path(__file__).resolve().parents[2]
+INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+
+
+class _FakeCompletions:
+    def __init__(self, responses: list[Any]) -> None:
+        self._responses = list(responses)
+        self.seen_messages: list[list[dict[str, Any]]] = []
+
+    def create(self, **kwargs: Any) -> Any:
+        self.seen_messages.append(list(kwargs["messages"]))
+        return self._responses.pop(0)
+
+
+def _tool_response(call_id: str, name: str, args: dict[str, Any]) -> Any:
+    tc = SimpleNamespace(
+        id=call_id,
+        function=SimpleNamespace(name=name, arguments=json.dumps(args)),
+    )
+    msg = SimpleNamespace(content="", tool_calls=[tc])
+    return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+
+def _text_response(text: str) -> Any:
+    msg = SimpleNamespace(content=text, tool_calls=[])
+    return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+
+def test_arbiter_human_takeover_blocks_brain(tmp_path: Path) -> None:
+    registry = CapabilityRegistry()
+    registry.load_yaml(INTERFACE_YAML)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    audit = AuditLogger(tmp_path / "audit.jsonl")
+    backend = MuJoCoTabletopBackend(gui=False)
+    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+
+    try:
+        arbiter.takeover("user grabbed controls")
+        assert arbiter.human_active
+        with pytest.raises(GuardRejectionError) as exc_info:
+            arbiter.dispatch("move_to_pose", {"x": 0.1, "y": 0.0, "z": 0.2})
+        assert exc_info.value.rule == "arbiter.human_preempted"
+
+        # Human still has full control
+        res = arbiter.dispatch("get_scene_objects", {}, actor="human", priority=Priority.HUMAN)
+        assert "objects" in res
+
+        arbiter.release()
+        assert not arbiter.human_active
+        res2 = arbiter.dispatch("get_scene_objects", {}, actor="brain", priority=Priority.BRAIN)
+        assert "objects" in res2
+    finally:
+        backend.close()
+
+
+def test_memory_store_embodiment_tagging(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path)
+    note = ExperienceNote(
+        meta=ExperienceMeta(
+            schema_id="somi.experience/v1",
+            task="pour water",
+            status="reviewed",
+            embodiment_id="arm_a",
+            used_tools=["move_to_pose"],
+            outcome="success",
+        ),
+        body="- tilt slowly at 45 deg",
+    )
+    saved = store.save_experience(note)
+    assert saved.exists()
+
+    same_ctx = store.build_context("arm_a")
+    assert "same body" in same_ctx
+    other_ctx = store.build_context("arm_b")
+    assert "reference only" in other_ctx
+
+
+def test_openai_brain_self_corrects_after_guard_rejection(tmp_path: Path) -> None:
+    registry = CapabilityRegistry()
+    registry.load_yaml(INTERFACE_YAML)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    audit = AuditLogger(tmp_path / "audit.jsonl")
+    backend = MuJoCoTabletopBackend(gui=False)
+    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+    memory = MemoryStore(tmp_path)
+
+    fake_completions = _FakeCompletions(
+        [
+            # Turn 1: unsafe move rejected by Guard
+            _tool_response("c1", "move_to_pose", {"x": 0.1, "y": 0.0, "z": -0.05}),
+            # Turn 2: safe move accepted
+            _tool_response("c2", "move_to_pose", {"x": 0.1, "y": 0.0, "z": 0.15}),
+            # Turn 3: final answer
+            _text_response("Moved safely to (0.1, 0.0, 0.15)."),
+        ]
+    )
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+
+    brain = OpenAIBrain(
+        config=BrainConfig(api_key="test-key"),
+        registry=registry,
+        arbiter=arbiter,
+        embodiment_id=backend.embodiment_id,
+        memory=memory,
+        client=fake_client,
+    )
+
+    try:
+        result = brain.run("move above table", save_experience=True)
+        assert result.turns == 3
+        assert result.tool_calls[0]["payload"]["ok"] is False
+        assert result.tool_calls[0]["payload"]["error"]["code"] == "GUARD_REJECTED"
+        assert result.tool_calls[1]["payload"]["ok"] is True
+        assert result.experience_path is not None and result.experience_path.exists()
+    finally:
+        backend.close()
