@@ -162,5 +162,7 @@ class MuJoCoTabletopBackend(RobotBackend):
 
     def close(self) -> None:
         if self._viewer is not None:
-            self._viewer.close()
+            if self._viewer.is_running():
+                self._viewer.close()
+                time.sleep(0.1)
             self._viewer = None

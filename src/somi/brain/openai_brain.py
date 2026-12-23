@@ -21,7 +21,8 @@ Rules:
 3. If a tool call is rejected by the Guard, read the reason/rule and adjust safely.
 4. For pick-and-place: open gripper -> hover above object -> descend -> close gripper ->
    lift -> move above target -> descend -> open gripper -> lift clear.
-5. Be concise when reporting completion to the user.
+5. Before calling tools, briefly explain your reasoning/next step in 1-2 sentences.
+6. Be concise when reporting completion to the user.
 """
 
 
@@ -45,7 +46,7 @@ class BrainConfig:
     api_key: str
     base_url: str = "https://api.deepseek.com"
     model: str = "deepseek-chat"
-    max_turns: int = 16
+    max_turns: int = 32
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:
@@ -96,7 +97,7 @@ class OpenAIBrain:
 
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
-    def _build_system_prompt(self) -> str:
+    def build_system_prompt(self) -> str:
         parts = [_SYSTEM_PROMPT, f"Current embodiment_id: {self._embodiment_id}"]
         if self._memory is not None:
             ctx = self._memory.build_context(self._embodiment_id)
@@ -104,10 +105,16 @@ class OpenAIBrain:
                 parts.append(ctx)
         return "\n\n".join(parts)
 
-    def run(self, task: str, *, save_experience: bool = False) -> RunResult:
+    def run(
+        self,
+        task: str,
+        *,
+        save_experience: bool = False,
+        on_event: Any = None,
+    ) -> RunResult:
         """Execute a natural-language task until completion or ``max_turns``."""
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self._build_system_prompt()},
+            {"role": "system", "content": self.build_system_prompt()},
             {"role": "user", "content": task},
         ]
         tools = self._registry.to_openai_tools()
@@ -121,10 +128,15 @@ class OpenAIBrain:
                 tools=tools,
             )
             msg = response.choices[0].message
+            reasoning = getattr(msg, "reasoning_content", None) or ""
+            thought = str(msg.content or "").strip()
             tool_calls = getattr(msg, "tool_calls", None) or []
 
+            if on_event is not None and (reasoning or thought):
+                on_event("thought", {"turn": turn, "reasoning": reasoning, "content": thought})
+
             if not tool_calls:
-                reply = str(msg.content or "")
+                reply = thought
                 exp_path = self._maybe_save(task, recorded_calls, reply, save_experience)
                 return RunResult(
                     reply=reply,
@@ -162,6 +174,8 @@ class OpenAIBrain:
                 except SomiError as exc:
                     payload = {"ok": False, "error": exc.to_dict()}
                 recorded_calls.append({"tool": name, "args": args, "payload": payload})
+                if on_event is not None:
+                    on_event("tool", {"turn": turn, "tool": name, "args": args, "payload": payload})
                 messages.append(
                     {
                         "role": "tool",
