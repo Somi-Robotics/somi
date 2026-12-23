@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Envs
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ROS 2
+install/
+log/
+
+# Somi runtime data (user vaults & recordings never committed)
+somi_space/
+*.mcap
+*.bag
+recordings/
+outputs/
+
+# MuJoCo
+MUJOCO_LOG.TXT
+*.mjb

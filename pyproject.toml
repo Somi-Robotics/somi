@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "somi"
+version = "0.0.1"
+description = "Somi Robotics: local-first, self-describing, model-untrusted embodied AI runtime"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "Somi Robotics Contributors" }]
+dependencies = [
+  "mujoco>=3.1",
+  "numpy>=1.24",
+  "pydantic>=2.5",
+  "pyyaml>=6.0",
+  "typer>=0.9",
+  "rich>=13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.8"]
+llm = ["openai>=1.0", "mcp>=1.0"]
+
+[project.scripts]
+somi = "somi.cli.main:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

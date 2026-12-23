@@ -1,0 +1,15 @@
+name: somi
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - mujoco>=3.1
+      - numpy>=1.24
+      - pydantic>=2.5
+      - pyyaml>=6.0
+      - typer>=0.9
+      - rich>=13
+      - pytest>=7
+      - ruff>=0.4
