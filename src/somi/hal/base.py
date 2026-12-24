@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from threading import Event
 from typing import Any
 
 
@@ -11,6 +13,16 @@ class RobotBackend(ABC):
 
     Upper layers never talk to simulators or hardware drivers directly.
     """
+
+    check_segment: Callable[[list[float], list[float]], None] | None = None
+    check_point: Callable[[list[float]], None] | None = None
+    cancel_event: Event | None = None
+
+    def check_cancelled(self) -> None:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            from somi.core.errors import PluginError
+
+            raise PluginError("Motion cancelled")
 
     @property
     @abstractmethod

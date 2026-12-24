@@ -56,6 +56,7 @@ class ToolSafety(BaseModel):
 
     risk: RiskLevel = "medium"
     requires_trust: TrustLevel = "L1"
+    read_only: bool = False
 
 
 class ToolExample(BaseModel):

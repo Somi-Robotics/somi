@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from somi.arbiter import Arbiter
+from somi.audit import AuditLogger
+from somi.brain import BrainConfig, OpenAIBrain
+from somi.guard import Charter, Guard
+from somi.hal import BodyProfile, MuJoCoArm6DOFBackend, MuJoCoTabletopBackend
+from somi.registry import CapabilityRegistry
+
+ROOT = Path(__file__).resolve().parents[2]
+CART_BODY = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
+CART_IF = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+ARM_BODY = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
+ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
+CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+
+
+def test_body_profiles_load_and_summarize() -> None:
+    cart = BodyProfile.from_yaml(CART_BODY)
+    arm = BodyProfile.from_yaml(ARM_BODY)
+    assert cart.identity.embodiment_id == "sim_tabletop_cartesian_v1"
+    assert cart.structure.degrees_of_freedom == 3
+    assert arm.identity.embodiment_id == "sim_arm6dof_v1"
+    assert arm.structure.degrees_of_freedom == 6
+    assert "link_lengths_m" in arm.to_prompt_summary()
+
+
+def test_get_body_state_and_check_reachability_arm6dof(tmp_path: Path) -> None:
+    reg = CapabilityRegistry()
+    reg.load_yaml(ARM_IF)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    backend = MuJoCoArm6DOFBackend(gui=False)
+    guard = Guard(
+        charter, audit=AuditLogger(tmp_path / "a.jsonl"), embodiment_id=backend.embodiment_id
+    )
+    arbiter = Arbiter(backend=backend, guard=guard, registry=reg)
+
+    try:
+        state = arbiter.dispatch("get_body_state", {})
+        assert len(state["joints"]["position_rad"]) == 6
+        assert state["gripper"]["holding_object"] is None
+        assert state["gripper"]["opening_m"] > 0.05
+        ee_before = state["end_effector"]["position_m"]
+
+        ok = arbiter.dispatch("check_reachability", {"x": 0.20, "y": 0.20, "z": 0.18})
+        assert ok["reachable"] is True
+
+        bad = arbiter.dispatch("check_reachability", {"x": 0.55, "y": 0.55, "z": 0.55})
+        assert bad["reachable"] is False
+        assert bad["estimated_error_m"] > 0.1
+
+        # Non-executing check must not move the robot
+        ee_after = arbiter.dispatch("get_body_state", {})["end_effector"]["position_m"]
+        assert ee_after == ee_before
+    finally:
+        backend.close()
+
+
+def test_get_body_state_cartesian() -> None:
+    backend = MuJoCoTabletopBackend(gui=False)
+    try:
+        state = backend.execute("get_body_state", {})
+        assert state["embodiment_id"] == "sim_tabletop_cartesian_v1"
+        assert state["gripper"]["holding_object"] is None
+        reach = backend.execute("check_reachability", {"x": 0.2, "y": 0.1, "z": 0.15})
+        assert reach["reachable"] is True
+    finally:
+        backend.close()
+
+
+def test_brain_prompt_injects_body_charter_and_supports_zero_hint(tmp_path: Path) -> None:
+    reg = CapabilityRegistry()
+    reg.load_yaml(ARM_IF)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    body = BodyProfile.from_yaml(ARM_BODY)
+    backend = MuJoCoArm6DOFBackend(gui=False)
+    guard = Guard(charter, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=reg)
+
+    try:
+        brain = OpenAIBrain(
+            config=BrainConfig(api_key="test"),
+            registry=reg,
+            arbiter=arbiter,
+            embodiment_id=backend.embodiment_id,
+            body_profile=body,
+            charter=charter,
+            include_task_hints=False,
+            client=SimpleNamespace(),
+        )
+        prompt = brain.build_system_prompt()
+        assert "Body Profile (somi.body/v1)" in prompt
+        assert "Active Safety Charter" in prompt
+        assert "max_speed_scale: 0.5" in prompt
+        assert "Task hint — for pick-and-place" not in prompt
+    finally:
+        backend.close()

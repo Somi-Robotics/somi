@@ -6,6 +6,7 @@ before reaching the arbiter or any hardware/simulation backend.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from somi.audit.logger import AuditEvent, AuditLogger
@@ -57,6 +58,95 @@ class Guard:
             )
         raise GuardRejectionError(message, rule=rule, tool=tool, **details)
 
+    def normalize(self, spec: ToolSpec, args: dict[str, Any], actor: str) -> dict[str, Any]:
+        values = dict(args)
+
+        def reject(param: str) -> None:
+            self._reject(
+                f"Invalid or missing parameter: {param}",
+                rule="interface.invalid_argument",
+                actor=actor,
+                tool=spec.name,
+                args=args,
+            )
+
+        for extra in values.keys() - spec.params.keys():
+            reject(extra)
+        for key, param in spec.params.items():
+            if key not in values:
+                if param.default is not None:
+                    values[key] = param.default
+                elif not param.required:
+                    continue
+                else:
+                    reject(key)
+            value = values[key]
+            allowed = {"float": (float, int), "int": (int,), "bool": (bool,), "str": (str,)}
+            if type(value) not in allowed[param.type]:
+                reject(key)
+            if param.type in ("float", "int"):
+                try:
+                    if not math.isfinite(value):
+                        reject(key)
+                except OverflowError:
+                    reject(key)
+            if spec.name == "set_gripper" and key == "state" and value not in ("open", "close"):
+                reject(key)
+        return values
+
+    def check_path(self, start: list[float], args: dict[str, Any], actor: str) -> None:
+        # 线段与轴对齐禁区的相交区间，边界接触也拒绝。
+        for zone in self._charter.forbidden_zones:
+            low, high = 0.0, 1.0
+            for i, axis in enumerate(("x", "y", "z")):
+                bound = getattr(zone, axis)
+                delta = args[axis] - start[i]
+                if delta == 0:
+                    if not bound.min_si() <= start[i] <= bound.max_si():
+                        low = 2.0
+                        break
+                    continue
+                a, b = sorted(
+                    ((bound.min_si() - start[i]) / delta, (bound.max_si() - start[i]) / delta)
+                )
+                low, high = max(low, a), min(high, b)
+            if low <= high or zone.frame != self._charter.workspace.frame:
+                self._reject(
+                    f"Path may enter {zone.name}",
+                    rule=f"forbidden_zone.{zone.name}",
+                    actor=actor,
+                    tool="move_to_pose",
+                    args=args,
+                )
+
+    def evaluate_pose(self, x: float, y: float, z: float) -> tuple[bool, str]:
+        """Non-throwing check whether ``(x, y, z)`` satisfies workspace & forbidden zones."""
+        ws = self._charter.workspace
+        for axis_name, val, axis_limit in (("x", x, ws.x), ("y", y, ws.y), ("z", z, ws.z)):
+            lo, hi = axis_limit.min_si(), axis_limit.max_si()
+            if val < lo:
+                return False, f"{axis_name}={val}m below charter workspace min {lo}m"
+            if val > hi:
+                return False, f"{axis_name}={val}m above charter workspace max {hi}m"
+        for zone in self._charter.forbidden_zones:
+            if zone.contains(x, y, z):
+                return False, f"target ({x}, {y}, {z}) enters charter forbidden zone '{zone.name}'"
+        return True, "allowed by charter"
+
+    def check_point(self, point: list[float], actor: str, tool: str = "move_to_pose") -> None:
+        """Reject if a 3D point (e.g. an intermediate arm link) enters a forbidden zone."""
+        x, y, z = float(point[0]), float(point[1]), float(point[2])
+        for zone in self._charter.forbidden_zones:
+            if zone.contains(x, y, z):
+                self._reject(
+                    f"Arm link at ({x:.3f}, {y:.3f}, {z:.3f}) enters forbidden zone '{zone.name}'",
+                    rule=f"forbidden_zone.{zone.name}",
+                    actor=actor,
+                    tool=tool,
+                    args={"x": x, "y": y, "z": z},
+                    zone=zone.name,
+                )
+
     def check(
         self,
         tool_name: str,
@@ -64,10 +154,13 @@ class Guard:
         *,
         tool_spec: ToolSpec | None = None,
         actor: str = "brain",
-    ) -> None:
+    ) -> dict[str, Any]:
         """Validate ``tool_name(args)``; raise :class:`GuardRejectionError` on violation."""
+        read_only = tool_spec.safety.read_only if tool_spec is not None else False
+
         # 1. Interface parameter range checks
         if tool_spec is not None:
+            args = self.normalize(tool_spec, args, actor)
             for pname, pspec in tool_spec.params.items():
                 if pname in args and pspec.range is not None:
                     val = float(args[pname])
@@ -83,76 +176,77 @@ class Guard:
                             range=[lo, hi],
                         )
 
-        # 2. Workspace bounds (x, y, z in SI meters)
-        ws = self._charter.workspace
-        for axis_name, axis_limit in (("x", ws.x), ("y", ws.y), ("z", ws.z)):
-            if axis_name in args:
-                val = float(args[axis_name])
-                lo, hi = axis_limit.min_si(), axis_limit.max_si()
-                if val < lo:
+        if not read_only:
+            # 2. Workspace bounds (x, y, z in SI meters)
+            ws = self._charter.workspace
+            for axis_name, axis_limit in (("x", ws.x), ("y", ws.y), ("z", ws.z)):
+                if axis_name in args:
+                    val = float(args[axis_name])
+                    lo, hi = axis_limit.min_si(), axis_limit.max_si()
+                    if val < lo:
+                        self._reject(
+                            f"{axis_name}={val}m below workspace min {lo}m",
+                            rule=f"workspace.{axis_name}.min",
+                            actor=actor,
+                            tool=tool_name,
+                            args=args,
+                            value=val,
+                            limit=lo,
+                        )
+                    if val > hi:
+                        self._reject(
+                            f"{axis_name}={val}m above workspace max {hi}m",
+                            rule=f"workspace.{axis_name}.max",
+                            actor=actor,
+                            tool=tool_name,
+                            args=args,
+                            value=val,
+                            limit=hi,
+                        )
+
+            # 3. Forbidden zones
+            if all(k in args for k in ("x", "y", "z")):
+                x, y, z = float(args["x"]), float(args["y"]), float(args["z"])
+                for zone in self._charter.forbidden_zones:
+                    if zone.contains(x, y, z):
+                        self._reject(
+                            f"target ({x}, {y}, {z}) enters forbidden zone '{zone.name}'",
+                            rule=f"forbidden_zone.{zone.name}",
+                            actor=actor,
+                            tool=tool_name,
+                            args=args,
+                            zone=zone.name,
+                        )
+
+            # 4. Speed scale limit
+            if "speed_scale" in args:
+                speed = float(args["speed_scale"])
+                max_speed = self._charter.limits.max_speed_scale
+                if speed > max_speed:
                     self._reject(
-                        f"{axis_name}={val}m below workspace min {lo}m",
-                        rule=f"workspace.{axis_name}.min",
+                        f"speed_scale={speed} exceeds charter limit {max_speed}",
+                        rule="limits.max_speed_scale",
                         actor=actor,
                         tool=tool_name,
                         args=args,
-                        value=val,
-                        limit=lo,
+                        value=speed,
+                        limit=max_speed,
                     )
-                if val > hi:
+
+            # 5. Gripper force limit
+            if "force_limit" in args:
+                force = float(args["force_limit"])
+                max_force = self._charter.limits.max_gripper_force.to_si().value
+                if force > max_force:
                     self._reject(
-                        f"{axis_name}={val}m above workspace max {hi}m",
-                        rule=f"workspace.{axis_name}.max",
+                        f"force_limit={force}N exceeds charter limit {max_force}N",
+                        rule="limits.max_gripper_force",
                         actor=actor,
                         tool=tool_name,
                         args=args,
-                        value=val,
-                        limit=hi,
+                        value=force,
+                        limit=max_force,
                     )
-
-        # 3. Forbidden zones
-        if all(k in args for k in ("x", "y", "z")):
-            x, y, z = float(args["x"]), float(args["y"]), float(args["z"])
-            for zone in self._charter.forbidden_zones:
-                if zone.contains(x, y, z):
-                    self._reject(
-                        f"target ({x}, {y}, {z}) enters forbidden zone '{zone.name}'",
-                        rule=f"forbidden_zone.{zone.name}",
-                        actor=actor,
-                        tool=tool_name,
-                        args=args,
-                        zone=zone.name,
-                    )
-
-        # 4. Speed scale limit
-        if "speed_scale" in args:
-            speed = float(args["speed_scale"])
-            max_speed = self._charter.limits.max_speed_scale
-            if speed > max_speed:
-                self._reject(
-                    f"speed_scale={speed} exceeds charter limit {max_speed}",
-                    rule="limits.max_speed_scale",
-                    actor=actor,
-                    tool=tool_name,
-                    args=args,
-                    value=speed,
-                    limit=max_speed,
-                )
-
-        # 5. Gripper force limit
-        if "force_limit" in args:
-            force = float(args["force_limit"])
-            max_force = self._charter.limits.max_gripper_force.to_si().value
-            if force > max_force:
-                self._reject(
-                    f"force_limit={force}N exceeds charter limit {max_force}N",
-                    rule="limits.max_gripper_force",
-                    actor=actor,
-                    tool=tool_name,
-                    args=args,
-                    value=force,
-                    limit=max_force,
-                )
 
         if self._audit is not None:
             self._audit.record(
@@ -165,3 +259,4 @@ class Guard:
                     embodiment_id=self._embodiment_id,
                 )
             )
+        return args

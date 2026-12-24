@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from tempfile import NamedTemporaryFile
+from typing import Any, Literal
+from uuid import uuid4
 
 import yaml
 from pydantic import Field
@@ -24,7 +27,15 @@ class ExperienceMeta(VersionedModel):
     status: ExperienceStatus = "draft"
     embodiment_id: str
     used_tools: list[str] = Field(default_factory=list)
-    outcome: ExperienceOutcome = "success"
+    outcome: ExperienceOutcome = "partial"
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    reviewed_digest: str = ""
+
+
+def atomic_write(path: Path, text: str) -> None:
+    with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as f:
+        f.write(text)
+    Path(f.name).replace(path)
 
 
 class ExperienceNote:
@@ -34,6 +45,12 @@ class ExperienceNote:
         self.meta = meta
         self.body = body.strip()
         self.path = path
+
+    def digest(self) -> str:
+        # 审批只适用于当时的正文和动作版本。编辑后须重新审阅。
+        meta = self.meta.model_copy(update={"reviewed_digest": ""})
+        text = ExperienceNote(meta, self.body).to_markdown()
+        return hashlib.sha256(text.encode()).hexdigest()
 
     def to_markdown(self) -> str:
         header = yaml.safe_dump(
@@ -56,9 +73,9 @@ class ExperienceNote:
 class MemoryStore:
     """Reads/writes preferences, world notes and experiences in a Somi vault."""
 
-    def __init__(self, space_dir: Path) -> None:
+    def __init__(self, space_dir: Path, *, exp_dir: Path | None = None) -> None:
         self._root = space_dir
-        self._exp_dir = space_dir / "experience"
+        self._exp_dir = exp_dir if exp_dir is not None else (space_dir / "experience")
         self._mem_dir = space_dir / "memory"
 
     def read_preferences(self) -> str:
@@ -70,15 +87,20 @@ class MemoryStore:
             return []
         notes: list[ExperienceNote] = []
         for path in sorted(self._exp_dir.glob("*.md")):
-            notes.append(ExperienceNote.from_markdown(path.read_text(encoding="utf-8"), path=path))
+            if path.name == "README.md":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "somi.experience/v1" not in text[:120]:
+                continue
+            notes.append(ExperienceNote.from_markdown(text, path=path))
         return notes
 
     def save_experience(self, note: ExperienceNote) -> Path:
         self._exp_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
-        slug = re.sub(r"[^a-zA-Z0-9]+", "_", note.meta.task).strip("_").lower()[:32] or "task"
-        path = self._exp_dir / f"{stamp}_{slug}.md"
-        path.write_text(note.to_markdown(), encoding="utf-8")
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S_%f")
+        slug = re.sub(r"[^a-zA-Z0-9一-鿿]+", "_", note.meta.task).strip("_").lower()[:32] or "task"
+        path = self._exp_dir / f"{stamp}_{slug}_{uuid4().hex}.md"
+        atomic_write(path, note.to_markdown())
         note.path = path
         return path
 
@@ -90,8 +112,10 @@ class MemoryStore:
             sections.append(f"## User Preferences\n{prefs}")
 
         exp_lines: list[str] = []
-        for note in self.list_experiences():
-            if note.meta.status == "deprecated":
+        for note in reversed(self.list_experiences()):
+            if note.meta.status != "reviewed" or (
+                note.meta.reviewed_digest and note.digest() != note.meta.reviewed_digest
+            ):
                 continue
             tag = (
                 "same body"
@@ -99,8 +123,10 @@ class MemoryStore:
                 else f"reference only — recorded on {note.meta.embodiment_id}"
             )
             exp_lines.append(
-                f"### Task: {note.meta.task} ({note.meta.outcome}, {tag})\n{note.body}"
+                f"### Task: {note.meta.task} ({note.meta.outcome}, {tag})\n{note.body}"[:2000]
             )
+            if len(exp_lines) >= 10:
+                break
         if exp_lines:
             sections.append("## Past Experiences\n" + "\n\n".join(exp_lines))
         return "\n\n".join(sections)

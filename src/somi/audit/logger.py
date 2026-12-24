@@ -13,6 +13,7 @@ AuditEventType = Literal[
     "guard_allow",
     "guard_reject",
     "human_takeover",
+    "human_release",
     "estop",
 ]
 

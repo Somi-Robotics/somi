@@ -1,0 +1,33 @@
+schema: somi.body/v1
+identity:
+  embodiment_id: sim_arm6dof_v1
+  type: articulated_arm
+  environment: simulation
+structure:
+  degrees_of_freedom: 6
+  base_frame: base_link
+  end_effector: parallel_gripper
+  gripper_max_opening_m: 0.136
+  max_payload_kg: 0.5
+  link_lengths_m: [0.10, 0.30, 0.26, 0.06, 0.06]
+sensors:
+  - id: top_cam
+    type: rgbd
+  - id: side_cam
+    type: rgbd
+motion:
+  control_mode: cartesian_position
+  inverse_kinematics: true
+  orientation_control: false
+capabilities:
+  - manipulation.move_to_pose
+  - manipulation.set_gripper
+  - manipulation.stop_motion
+  - proprioception.get_body_state
+  - motion.check_reachability
+  - perception.detect
+notes:
+  - Mounted at (0, -0.18, 0) in base_link; reachable workspace is curved, not a full box.
+  - Always use check_reachability(x, y, z) before moving near workspace edges.
+  - Center divider obstacle at x=0, y=0.25, z<=0.06m; lift above it when crossing.
+  - holding_object in get_body_state reports the held object when both fingers make contact, else null.

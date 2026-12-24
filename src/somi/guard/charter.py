@@ -90,3 +90,25 @@ class Charter(VersionedModel):
     def from_yaml(cls, path: Path) -> Charter:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         return cls.model_validate(raw)
+
+    def to_prompt_summary(self) -> str:
+        """Render active safety limits for the Brain (Guard still enforces independently)."""
+        ws = self.workspace
+        lim = self.limits
+        lines = [
+            "## Active Safety Charter (enforced by Guard)",
+            f"- workspace ({ws.frame}): "
+            f"x=[{ws.x.min_si():.2f}, {ws.x.max_si():.2f}]m, "
+            f"y=[{ws.y.min_si():.2f}, {ws.y.max_si():.2f}]m, "
+            f"z=[{ws.z.min_si():.2f}, {ws.z.max_si():.2f}]m",
+            f"- max_speed_scale: {lim.max_speed_scale}",
+            f"- max_gripper_force: {lim.max_gripper_force.to_si().value:g} N",
+        ]
+        for z in self.forbidden_zones:
+            lines.append(
+                f"- forbidden_zone '{z.name}': "
+                f"x=[{z.x.min_si():.2f}, {z.x.max_si():.2f}], "
+                f"y=[{z.y.min_si():.2f}, {z.y.max_si():.2f}], "
+                f"z=[{z.z.min_si():.2f}, {z.z.max_si():.2f}]"
+            )
+        return "\n".join(lines)
