@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from somi.arbiter import Arbiter
+from somi.audit import AuditLogger
+from somi.cli.tui import SomiTUI
+from somi.guard import Charter, Guard
+from somi.hal import MuJoCoArm6DOFBackend
+from somi.memory import MemoryStore
+from somi.registry import CapabilityRegistry
+
+ROOT = Path(__file__).resolve().parents[2]
+ARM6DOF_YAML = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
+VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
+CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+
+
+def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:
+    reg = CapabilityRegistry()
+    reg.load_yaml(ARM6DOF_YAML, exclude_tools={"get_scene_objects"})
+    reg.load_yaml(VISION_YAML)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    audit = AuditLogger(tmp_path / "tui.jsonl")
+    backend = MuJoCoArm6DOFBackend(gui=False)
+    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=reg, audit=audit)
+    memory = MemoryStore(tmp_path)
+
+    tui = SomiTUI(
+        backend=backend,
+        registry=reg,
+        charter=charter,
+        arbiter=arbiter,
+        memory=memory,
+        brain=None,
+        space_dir=tmp_path,
+        model_name="test-model",
+        vision_mode=True,
+        gui=False,
+    )
+
+    async def _run() -> None:
+        async with tui.run_test() as pilot:
+            await pilot.press("f2")
+            assert arbiter.human_active
+            await pilot.press("f3")
+            assert not arbiter.human_active
+
+    asyncio.run(_run())

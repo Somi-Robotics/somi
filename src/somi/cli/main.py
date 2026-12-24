@@ -270,5 +270,74 @@ def run(
             os._exit(0)
 
 
+@app.command(help="Full-screen TUI (OpenCode/Antigravity style) / 全屏终端图形界面")
+def tui(
+    space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
+    body: str = typer.Option("arm6dof", "--body", help="Robot body: cartesian | arm6dof"),
+    gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
+    vision: bool = typer.Option(True, "--vision/--no-vision", help="Pure-vision RGB-D mode"),
+    max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+) -> None:
+    if body not in ("cartesian", "arm6dof"):
+        console.print(f"[red]Unknown body:[/red] {body} (expected: cartesian | arm6dof)")
+        raise typer.Exit(code=2)
+
+    if not space.exists():
+        shutil.copytree(_TEMPLATE_DIR, space)
+
+    brain_config: BrainConfig | None = None
+    try:
+        brain_config = replace(
+            BrainConfig.from_env(dotenv_path=Path(".env")),
+            max_turns=max_turns,
+        )
+    except SomiError:
+        brain_config = None
+
+    driver_yaml = _ARM6DOF_YAML if body == "arm6dof" else _DRIVER_YAML
+    registry = CapabilityRegistry()
+    if vision:
+        registry.load_yaml(driver_yaml, exclude_tools={"get_scene_objects"})
+        registry.load_yaml(_VISION_YAML)
+    else:
+        registry.load_yaml(driver_yaml)
+
+    charter = Charter.from_yaml(space / "charter.yaml")
+    audit = AuditLogger(space / "audit" / "tui_session.jsonl")
+    backend: RobotBackend = (
+        MuJoCoArm6DOFBackend(gui=gui) if body == "arm6dof" else MuJoCoTabletopBackend(gui=gui)
+    )
+    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+    memory = MemoryStore(space)
+    brain = (
+        OpenAIBrain(
+            config=brain_config,
+            registry=registry,
+            arbiter=arbiter,
+            embodiment_id=backend.embodiment_id,
+            memory=memory,
+        )
+        if brain_config is not None
+        else None
+    )
+
+    from somi.cli.tui import SomiTUI
+
+    tui_app = SomiTUI(
+        backend=backend,
+        registry=registry,
+        charter=charter,
+        arbiter=arbiter,
+        memory=memory,
+        brain=brain,
+        space_dir=space,
+        model_name=brain_config.model if brain_config else "unconfigured",
+        vision_mode=vision,
+        gui=gui,
+    )
+    tui_app.run()
+
+
 if __name__ == "__main__":
     app()
