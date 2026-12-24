@@ -8,11 +8,22 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from rich.markup import escape
-from textual import work
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Header, Input, RichLog, Static, TabbedContent, TabPane, Tree
+from textual.widgets import (
+    Footer,
+    Header,
+    Input,
+    OptionList,
+    RichLog,
+    Static,
+    TabbedContent,
+    TabPane,
+    Tree,
+)
+from textual.widgets.option_list import Option
 
 from somi.arbiter import Arbiter, Priority
 from somi.brain import OpenAIBrain
@@ -21,6 +32,16 @@ from somi.hal import RobotBackend
 from somi.memory import MemoryStore
 from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.registry import CapabilityRegistry
+
+# (command, description, auto_run_on_select)
+_SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
+    ("/takeover", "Human takeover & E-Stop / 人工抢占急停", True),
+    ("/release", "Release control to AI / 交回自主控制权", True),
+    ("/approve", "Approve last experience draft / 批准经验启用缓存", True),
+    ("/nudge ", "Manual nudge: /nudge dx dy dz (m) / 手动微调", False),
+    ("/clear", "Clear chat log / 清空对话记录", True),
+    ("/quit", "Exit Somi TUI / 退出界面", True),
+)
 
 _CSS = """
 Screen {
@@ -55,6 +76,15 @@ Screen {
     height: 1fr;
     padding: 1 2;
     border: none;
+}
+
+#slash-menu {
+    display: none;
+    height: auto;
+    max-height: 10;
+    margin: 0 1;
+    border: tall $primary;
+    background: $panel;
 }
 
 #prompt-input {
@@ -124,8 +154,9 @@ class SomiTUI(App[None]):
                     yield Static(self._memory_summary(), id="memory-info", classes="info-box")
             with Vertical(id="workspace"):
                 yield RichLog(id="chat-log", highlight=True, markup=True, wrap=True)
+                yield OptionList(id="slash-menu")
                 yield Input(
-                    placeholder="Type a task (or /nudge dx dy dz, /takeover, /release)...",
+                    placeholder="Type a task or '/' for commands...",
                     id="prompt-input",
                 )
         yield Footer()
@@ -246,14 +277,94 @@ class SomiTUI(App[None]):
             f"[green]✓ Approved experience (cache enabled):[/green] {self._last_note_path.name}"
         )
 
+    def _hide_slash_menu(self) -> None:
+        menu = self.query_one("#slash-menu", OptionList)
+        menu.display = False
+        menu.clear_options()
+
+    def _update_slash_menu(self, value: str) -> None:
+        menu = self.query_one("#slash-menu", OptionList)
+        if not value.startswith("/") or " " in value:
+            self._hide_slash_menu()
+            return
+        prefix = value.lower()
+        matches = [c for c in _SLASH_COMMANDS if c[0].strip().lower().startswith(prefix)]
+        if not matches:
+            self._hide_slash_menu()
+            return
+        menu.clear_options()
+        for cmd, desc, _ in matches:
+            menu.add_option(
+                Option(f"[bold cyan]{cmd.strip():<10}[/bold cyan] [dim]{desc}[/dim]", id=cmd)
+            )
+        menu.highlighted = 0
+        menu.display = True
+
+    def _apply_slash_selection(self) -> bool:
+        menu = self.query_one("#slash-menu", OptionList)
+        if not menu.display or menu.option_count == 0:
+            return False
+        idx = menu.highlighted if menu.highlighted is not None else 0
+        opt = menu.get_option_at_index(idx)
+        cmd = str(opt.id or "")
+        self._hide_slash_menu()
+        inp = self.query_one("#prompt-input", Input)
+        auto_run = next((run for c, _, run in _SLASH_COMMANDS if c == cmd), False)
+        if auto_run:
+            inp.value = ""
+            self._execute_command(cmd.strip())
+        else:
+            inp.value = cmd
+            inp.cursor_position = len(cmd)
+            inp.focus()
+        return True
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "prompt-input":
+            self._update_slash_menu(event.value)
+
+    def on_key(self, event: events.Key) -> None:
+        menu = self.query_one("#slash-menu", OptionList)
+        if not menu.display:
+            return
+        if event.key == "down":
+            menu.action_cursor_down()
+            event.prevent_default()
+            event.stop()
+        elif event.key == "up":
+            menu.action_cursor_up()
+            event.prevent_default()
+            event.stop()
+        elif event.key == "escape":
+            self._hide_slash_menu()
+            event.prevent_default()
+            event.stop()
+        elif event.key == "tab":
+            self._apply_slash_selection()
+            event.prevent_default()
+            event.stop()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id == "slash-menu":
+            self._apply_slash_selection()
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        menu = self.query_one("#slash-menu", OptionList)
+        if menu.display and self._apply_slash_selection():
+            return
         text = event.value.strip()
         event.input.value = ""
         if not text:
             return
+        self._execute_command(text)
+
+    def _execute_command(self, text: str) -> None:
         log = self.query_one("#chat-log", RichLog)
         if text in ("/quit", "/exit"):
             self.exit()
+            return
+        if text == "/clear":
+            log.clear()
             return
         if text == "/takeover":
             self.action_takeover()

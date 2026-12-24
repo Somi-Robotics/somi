@@ -48,4 +48,9 @@ def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:
             await pilot.press("f3")
             assert not arbiter.human_active
 
+            # Slash command popup: type "/" -> Enter selects /takeover
+            await pilot.press("/")
+            await pilot.press("enter")
+            assert arbiter.human_active
+
     asyncio.run(_run())
