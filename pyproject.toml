@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
+dev = ["pytest>=9.2.0", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
 mcp = ["mcp>=1.0"]
 
 [project.scripts]
