@@ -78,7 +78,8 @@ class SomiTUI(App[None]):
         Binding("f2", "takeover", "Takeover (E-Stop)", show=True),
         Binding("f3", "release", "Release", show=True),
         Binding("f4", "approve", "Approve Exp", show=True),
-        Binding("ctrl+q", "quit", "Quit", show=True),
+        Binding("f10", "quit", "Quit", show=True),
+        Binding("ctrl+c", "quit", "Quit", show=False),
     ]
 
     def __init__(
