@@ -9,6 +9,7 @@ from typing import Any
 
 from somi.audit.logger import AuditEvent, AuditLogger
 from somi.core.errors import GuardRejectionError
+from somi.core.identity import IdentityScope
 from somi.guard.guard import Guard
 from somi.hal.base import RobotBackend
 from somi.registry.registry import CapabilityRegistry
@@ -35,6 +36,11 @@ class Arbiter:
         audit: AuditLogger | None = None,
     ) -> None:
         self._backend = backend
+        if not hasattr(backend, "identity"):
+            backend.identity = IdentityScope()
+        self.identity = backend.identity
+        if audit:
+            audit.identity = self.identity
         self._guard = guard
         self._registry = registry
         self._audit = audit

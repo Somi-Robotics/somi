@@ -10,6 +10,7 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import PluginError
+from somi.core.identity import IdentityScope
 from somi.hal.base import RobotBackend
 
 
@@ -23,6 +24,7 @@ class MuJoCoBaseBackend(RobotBackend):
         gui: bool = False,
         realtime: bool = False,
     ) -> None:
+        self.identity = IdentityScope()
         self._model = mujoco.MjModel.from_xml_path(str(scene_path))
         self._data = mujoco.MjData(self._model)
         self._realtime = realtime or gui
@@ -123,6 +125,8 @@ class MuJoCoBaseBackend(RobotBackend):
     def state(self) -> dict[str, Any]:
         return {
             "embodiment_id": self.embodiment_id,
+            **self.identity.current.model_dump(),
+            "mount_pose": self.identity.robot.mount_pose.model_dump(mode="json"),
             "ee_pos_m": [round(float(v), 4) for v in self._ee_pos()],
             "frame": "base_link",
             "estopped": self._estopped,

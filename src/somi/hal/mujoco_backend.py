@@ -113,6 +113,8 @@ class MuJoCoTabletopBackend(MuJoCoBaseBackend):
         opening_m = round(max(0.0, 0.056 + lf + rf), 4)
         return {
             "embodiment_id": self.embodiment_id,
+            **self.identity.current.model_dump(),
+            "mount_pose": self.identity.robot.mount_pose.model_dump(mode="json"),
             "end_effector": {"position_m": ee, "frame": "base_link"},
             "joints": {
                 "names": ["joint_x", "joint_y", "joint_z"],

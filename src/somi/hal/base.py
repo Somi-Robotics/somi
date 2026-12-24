@@ -7,12 +7,16 @@ from collections.abc import Callable
 from threading import Event
 from typing import Any
 
+from somi.core.identity import IdentityScope
+
 
 class RobotBackend(ABC):
     """Abstract robot backend (MuJoCo, ROS 2, or real hardware).
 
     Upper layers never talk to simulators or hardware drivers directly.
     """
+
+    identity: IdentityScope
 
     check_segment: Callable[[list[float], list[float]], None] | None = None
     check_point: Callable[[list[float]], None] | None = None

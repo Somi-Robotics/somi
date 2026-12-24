@@ -54,10 +54,16 @@ def test_experience_engine_lifecycle_and_trust_gating(tmp_path: Path) -> None:
     assert hits[0]["applicability"] == "universal"
 
     # 4. Three empirical successes promote reviewed -> verified
-    for _ in range(3):
-        rev = engine.revise(topic="perception", entry_id=entry_id, record_outcome="success")
-    assert rev["entry"]["status"] == "verified"
-    assert rev["entry"]["evidence"]["successes"] == 3
+    for i in range(3):
+        rev = engine.record_evidence(
+            topic="perception",
+            entry_id=entry_id,
+            revision=hits[0]["revision"],
+            run_id=f"trial-{i}",
+            outcome="success",
+        )
+    assert rev.status == "verified"
+    assert rev.successes == 3
 
     # 5. Editing lesson text drops status back to candidate & revokes approval
     edited = engine.revise(

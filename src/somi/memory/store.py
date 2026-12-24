@@ -30,6 +30,10 @@ class ExperienceMeta(VersionedModel):
     outcome: ExperienceOutcome = "partial"
     steps: list[dict[str, Any]] = Field(default_factory=list)
     reviewed_digest: str = ""
+    robot_id: str | None = None
+    world_id: str | None = None
+    task_id: str | None = None
+    run_id: str | None = None
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -54,7 +58,7 @@ class ExperienceNote:
 
     def to_markdown(self) -> str:
         header = yaml.safe_dump(
-            self.meta.model_dump(by_alias=True),
+            self.meta.model_dump(by_alias=True, exclude_none=True),
             sort_keys=False,
             allow_unicode=True,
         ).strip()

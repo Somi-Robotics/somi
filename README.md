@@ -49,6 +49,19 @@ somi version
 somi --lang zh-CN version   # switch CLI language
 ```
 
+## Review knowledge and trajectories
+
+Use `/pending` to inspect lessons and motion steps across sessions. Review a lesson
+with `/approve topic/id` or `/reject topic/id`. Bulk approval (`/approve all`) covers
+knowledge only. Use `/caches` to find a trajectory, then `/approve cache:ID` or
+`/reject cache:ID` to approve or revoke it. The local `audit/runs.jsonl` may contain
+private task summaries, tool arguments and results.
+
+Only trusted Python evaluators should call `ExperienceEngine.record_evidence`.
+The caller must supply a real run ID, the current reviewed revision and an independent
+verdict. Three distinct successful runs with no failures promote a revision. A failure
+suspends it for review. The model cannot submit verdicts.
+
 ## Repository layout
 
 ```text

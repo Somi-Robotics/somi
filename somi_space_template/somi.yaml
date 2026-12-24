@@ -8,3 +8,12 @@ plugins:
 brain:
   provider: openai_compatible
   model: ""
+
+# Set a unique instance name (e.g. arm_left) before sharing a world.
+robot_id: auto
+world_id: local
+# Pose of base_link in world, metres and roll/pitch/yaw in radians.
+# Metadata only. Motion tools still use base_link.
+mount_pose:
+  xyz_m: [0, 0, 0]
+  rpy_rad: [0, 0, 0]
