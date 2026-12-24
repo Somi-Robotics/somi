@@ -32,10 +32,12 @@ from textual.widgets.option_list import Option
 from somi.arbiter import Arbiter, Priority
 from somi.brain import OpenAIBrain
 from somi.core.errors import SomiError
+from somi.core.identity import RunIds
 from somi.guard import Charter
 from somi.hal import RobotBackend
 from somi.memory import ExperienceEngine, MemoryStore
 from somi.reflect import reflect_and_save, try_replay_cached
+from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
 from somi.runtime import handle_review_command
 
@@ -43,9 +45,10 @@ from somi.runtime import handle_review_command
 _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
     ("/takeover", "Human takeover & E-Stop / 人工抢占急停", True),
     ("/release", "Release control to AI / 交回自主控制权", True),
+    ("/caches", "List trajectories / 查看轨迹与审批状态", True),
     ("/pending", "Inspect pending knowledge & cache / 查看待审经验", True),
-    ("/approve ", "Approve by ID, 'cache', or 'all' / 按ID或all批准", False),
-    ("/reject ", "Reject by ID or 'cache' / 按ID或cache拒绝", False),
+    ("/approve ", "Approve topic/id, cache:ID or all knowledge / 按ID或all批准", False),
+    ("/reject ", "Reject topic/id or cache:ID / 按ID或cache拒绝", False),
     ("/nudge ", "Manual nudge: /nudge dx dy dz (m) / 手动微调", False),
     ("/copy", "Copy entire session transcript / 复制整个会话", True),
     ("/clear", "Clear chat log / 清空对话记录", True),
@@ -172,6 +175,7 @@ class SomiTUI(App[None]):
         self._gui = gui
         self._last_note_path: Path | None = None
         self._nudging = False
+        self._current_ids: RunIds | None = None
         self._current_task = "Manual control"
         self._busy = False
         self._session_lines: list[str] = []
@@ -320,7 +324,15 @@ class SomiTUI(App[None]):
             lines.append("[dim]No topic knowledge yet.[/dim]")
 
         traj_store = MemoryStore(self._space_dir, exp_dir=self._traj_dir)
-        caches = [*self._memory.list_experiences(), *traj_store.list_experiences()]
+        caches = [
+            n
+            for n in traj_store.list_experiences()
+            if n.meta.status != "deprecated"
+            and n.meta.outcome != "failed"
+            and self._arbiter.identity.robot.matches_cache(n.meta.robot_id, n.meta.world_id)
+            and replayable(n.meta.steps)
+            and (n.meta.status == "draft" or n.meta.reviewed_digest == n.digest())
+        ]
         reviewed_caches = sum(1 for n in caches if n.meta.status == "reviewed")
         lines.extend(
             [
@@ -334,7 +346,9 @@ class SomiTUI(App[None]):
         self.query_one("#memory-info", Static).update(self._memory_summary())
 
     def action_takeover(self) -> None:
-        self._arbiter.takeover("TUI F2 takeover")
+        self._current_ids = self._current_ids or self._arbiter.identity.new_run()
+        with self._arbiter.identity.run(ids=self._current_ids):
+            self._arbiter.takeover("TUI F2 takeover")
         self._refresh_status()
         self._append_log(
             "[bold yellow]✋ Human Takeover (E-Stop)! Autonomous commands paused.[/bold yellow]",
@@ -342,7 +356,9 @@ class SomiTUI(App[None]):
         )
 
     def action_release(self) -> None:
-        self._arbiter.release()
+        with self._arbiter.identity.run(ids=self._current_ids):
+            self._arbiter.release()
+        self._current_ids = None
         self._current_task = "Manual control"
         self._refresh_status()
         self._append_log(
@@ -467,7 +483,7 @@ class SomiTUI(App[None]):
         if text == "/release":
             self.action_release()
             return
-        if text.split()[0] in ("/pending", "/approve", "/reject"):
+        if text.split()[0] in ("/pending", "/caches", "/approve", "/reject"):
             self._run_review_cmd(text)
             return
         if text.startswith("/nudge"):
@@ -485,7 +501,7 @@ class SomiTUI(App[None]):
                 self._append_log("Manual motion in progress")
                 return
             self._nudging = True
-            self._nudge(parts, self._arbiter.token, self._current_task)
+            self._nudge(parts, self._arbiter.token, self._current_task, self._current_ids)
             return
 
         if self._arbiter.human_active:
@@ -505,10 +521,15 @@ class SomiTUI(App[None]):
         )
         self._busy = True
         self._current_task = text
-        self._run_task_worker(text, self._arbiter.token, turn_id)
+        self._current_ids = self._arbiter.identity.new_run()
+        self._run_task_worker(text, self._arbiter.token, turn_id, self._current_ids)
 
     @work(thread=True)
-    def _nudge(self, parts: list[str], token: Event, task: str) -> None:
+    def _nudge(self, parts: list[str], token: Event, task: str, parent: RunIds | None) -> None:
+        with self._arbiter.identity.run(task_id=parent.task_id if parent else None):
+            self._execute_nudge(parts, token, task)
+
+    def _execute_nudge(self, parts: list[str], token: Event, task: str) -> None:
         try:
             dx, dy, dz = map(float, parts[1:])
             self._arbiter.ensure_active(token, manual=True)
@@ -521,7 +542,8 @@ class SomiTUI(App[None]):
                 token=token,
             )
             corr = f"nudged ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {result['reached_pos_m']}"
-            self._last_note_path = reflect_and_save(
+            reflect_and_save(
+                ids=self._arbiter.identity.current,
                 task=task,
                 embodiment_id=self._backend.embodiment_id,
                 tool_calls=[],
@@ -537,7 +559,11 @@ class SomiTUI(App[None]):
             self._nudging = False
 
     @work(thread=True)
-    def _run_task_worker(self, task: str, token: Event, turn_id: int) -> None:
+    def _run_task_worker(self, task: str, token: Event, turn_id: int, ids: RunIds) -> None:
+        with self._arbiter.identity.run(ids=ids):
+            self._execute_task(task, token, turn_id)
+
+    def _execute_task(self, task: str, token: Event, turn_id: int) -> None:
         self._busy = True
         self.call_from_thread(self._refresh_status)
 
@@ -604,6 +630,7 @@ class SomiTUI(App[None]):
             self._arbiter.ensure_active(token)
             if result.tool_calls:
                 self._last_note_path = reflect_and_save(
+                    ids=self._arbiter.identity.current,
                     task=task,
                     embodiment_id=self._backend.embodiment_id,
                     tool_calls=result.tool_calls,
@@ -615,6 +642,10 @@ class SomiTUI(App[None]):
                 )
 
                 self.call_from_thread(self._refresh_memory)
+                if self._last_note_path.suffix == ".jsonl":
+                    self._last_note_path = None
+                    write("Run logged without a replayable trajectory.")
+                    return
                 draft_msg = f"Saved trajectory cache: {self._last_note_path.name} (F4 to approve)"
                 write(f"[dim]{draft_msg}[/dim]", plain=draft_msg)
         except SomiError as exc:
@@ -623,6 +654,7 @@ class SomiTUI(App[None]):
             self.call_from_thread(self._mount_copy_button, turn_id)
             if not self._arbiter.human_active:
                 self._current_task = "Manual control"
+                self._current_ids = None
             self._busy = False
             self.call_from_thread(self._refresh_status)
 

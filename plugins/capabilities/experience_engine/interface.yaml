@@ -54,12 +54,10 @@ tools:
 
   - name: revise_experience
     summary: >-
-      Record empirical outcome ('success' or 'failure') on an existing entry_id, or propose
-      revised lesson text (revisions reset status to candidate for human re-approval).
+      Propose a revised lesson for human review. Verification is handled separately.
     capability: knowledge.revise_experience
     params:
       topic: { type: str, description: "Topic slug" }
       entry_id: { type: str, description: "Existing entry_id from search_experience/read_experience" }
-      lesson: { type: str, default: "", required: false, description: "Optional updated lesson text" }
-      record_outcome: { type: str, default: "", required: false, description: "'success', 'failure', or ''" }
+      lesson: { type: str, description: "Revised lesson text" }
     safety: { risk: low, requires_trust: L1 }

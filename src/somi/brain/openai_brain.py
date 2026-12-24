@@ -120,7 +120,11 @@ class OpenAIBrain:
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
     def build_system_prompt(self) -> str:
-        parts = [_SYSTEM_PROMPT_BASE]
+        robot = self._arbiter.identity.robot
+        parts = [
+            _SYSTEM_PROMPT_BASE,
+            f"Robot: {robot.robot_id}, world: {robot.world_id}. Coordinates: base_link.",
+        ]
         if self._include_task_hints:
             parts.append(_TASK_HINT_PICK_PLACE)
         if self._body_profile is not None:
@@ -145,6 +149,17 @@ class OpenAIBrain:
         replay_feedback: str = "",
     ) -> RunResult:
         """Execute a natural-language task until completion or ``max_turns``."""
+        with self._arbiter.identity.ensure_run():
+            return self._run(task, save_experience, on_event, token, replay_feedback)
+
+    def _run(
+        self,
+        task: str,
+        save_experience: bool,
+        on_event: Any,
+        token: Event | None,
+        replay_feedback: str,
+    ) -> RunResult:
         token = token or self._arbiter.token
         self._arbiter.ensure_active(token)
         messages: list[dict[str, Any]] = [
@@ -256,6 +271,7 @@ class OpenAIBrain:
             lines.append(f"- `{c['tool']}({c['args']})` -> {status}")
         note = ExperienceNote(
             meta=ExperienceMeta(
+                **self._arbiter.identity.current.model_dump(),
                 schema_id="somi.experience/v1",
                 task=task,
                 status="draft",

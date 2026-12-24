@@ -43,6 +43,26 @@ make check                  # 代码检查 + 类型检查 + 测试
 somi --lang zh-CN version   # 切换命令行语言（或设置 SOMI_LANG=zh-CN）
 ```
 
+## 审阅经验和轨迹
+
+在 `somi run` 或 `somi tui` 中输入 `/pending` 查看候选经验和待审动作。重启后仍可按 ID 审阅。
+
+| 命令 | 用途 |
+|---|---|
+| `/approve grasping/grip` | 审批指定主题下的经验，重名时必须带主题 |
+| `/approve all` | 批准全部待审经验，轨迹需要单独审批 |
+| `/caches` | 查看轨迹 ID、任务、本体和状态 |
+| `/approve cache:ID` | 将 ID 换成列表中的值，批准这条轨迹 |
+| `/reject cache:ID` | 拒绝草稿或撤销已审轨迹 |
+| `/reject grasping/grip` | 停用指定经验 |
+
+经验保存在 `experience/`，可回放的草稿在 `cache/trajectories/`。
+`audit/runs.jsonl` 记录工具参数、返回值和任务摘要，可能包含私人信息。
+模型无法写入验证计数。独立评估程序可通过 Python 接口 `ExperienceEngine.record_evidence`
+提交当前已审版本的运行结果。三个不同运行 ID 的成功记录且无失败时升级为 verified。
+失败后暂停检索并重新送审，修改经验正文后新版本从零计数。
+该接口依赖调用方提供真实结果，当前没有自动判定任意任务成功的验证器。
+
 ## 目录
 
 ```text

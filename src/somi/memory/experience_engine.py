@@ -20,8 +20,9 @@ from typing import Any, Literal
 import yaml
 
 from somi.core.errors import PluginError, SchemaError
+from somi.core.identity import IdentityScope, RobotIdentity, RunIds
 from somi.core.schema import SchemaId
-from somi.memory.store import atomic_write
+from somi.memory.store import ExperienceMeta, atomic_write
 
 KnowledgeStatus = Literal["hypothesis", "candidate", "reviewed", "verified", "deprecated"]
 _VALID_STATUSES: set[str] = {"hypothesis", "candidate", "reviewed", "verified", "deprecated"}
@@ -56,10 +57,20 @@ class KnowledgeEntry:
     status: KnowledgeStatus = "candidate"
     scope: str = "universal"
     human_approved: bool = False
+    origin: RunIds | None = None
+    revision: int = 1
+    run_ids: list[str] = field(default_factory=list)
     successes: int = 0
     failures: int = 0
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     lessons: list[str] = field(default_factory=list)
+
+    def changed(self) -> None:
+        self.revision += 1
+        self.human_approved = False
+        self.status = "candidate"
+        self.successes = self.failures = 0
+        self.run_ids.clear()
 
     def to_markdown_block(self) -> str:
         approved = "true" if self.human_approved else "false"
@@ -68,6 +79,9 @@ class KnowledgeEntry:
             f"- **status**: {self.status}",
             f"- **scope**: {self.scope}",
             f"- **human_approved**: {approved}",
+            *([f"- **origin**: {self.origin.model_dump_json()}"] if self.origin else []),
+            f"- **revision**: {self.revision}",
+            f"- **runs**: {','.join(self.run_ids)}",
             f"- **evidence**: successes={self.successes}, failures={self.failures}",
             f"- **updated_at**: {self.updated_at}",
             "",
@@ -86,6 +100,8 @@ class KnowledgeEntry:
         return {
             "topic": topic,
             "entry_id": self.entry_id,
+            **(self.origin.model_dump() if self.origin else {}),
+            "revision": self.revision,
             "title": self.title,
             "status": self.status,
             "scope": self.scope,
@@ -157,6 +173,12 @@ class TopicDocument:
                     current.scope = line.partition(":")[2].strip()
                 elif line.startswith("- **human_approved**:"):
                     current.human_approved = line.partition(":")[2].strip().lower() == "true"
+                elif line.startswith("- **origin**:"):
+                    current.origin = RunIds.model_validate_json(line.partition(":")[2].strip())
+                elif line.startswith("- **revision**:"):
+                    current.revision = int(line.partition(":")[2].strip())
+                elif line.startswith("- **runs**:"):
+                    current.run_ids = list(filter(None, line.partition(":")[2].strip().split(",")))
                 elif line.startswith("- **evidence**:"):
                     ev = _EVIDENCE_RE.search(line)
                     if ev:
@@ -171,13 +193,26 @@ class TopicDocument:
 
         if current is not None:
             entries.append(current)
+        for entry in entries:
+            # Legacy counters alone cannot establish independent verification.
+            if entry.status == "verified" and (entry.failures or len(set(entry.run_ids)) < 3):
+                entry.status = "reviewed" if not entry.failures else "candidate"
+                if entry.failures:
+                    entry.human_approved = False
         return cls(topic=topic, title=title, entries=entries)
 
 
 class ExperienceEngine:
     """Manages topic-based reusable knowledge inside ``somi_space/experience/``."""
 
-    def __init__(self, space_dir: Path, *, embodiment_id: str = "universal") -> None:
+    def __init__(
+        self,
+        space_dir: Path,
+        *,
+        embodiment_id: str = "universal",
+        identity: IdentityScope | None = None,
+    ) -> None:
+        self.identity = identity or IdentityScope(RobotIdentity.load(space_dir, embodiment_id))
         self._exp_dir = space_dir / "experience"
         self._embodiment_id = embodiment_id
         self._lock = RLock()
@@ -185,6 +220,16 @@ class ExperienceEngine:
     @property
     def experience_dir(self) -> Path:
         return self._exp_dir
+
+    def owns_cache(self, meta: ExperienceMeta) -> bool:
+        """Standalone vault review resolves auto IDs from each trajectory's body."""
+        if self._embodiment_id == "universal":
+            robot = RobotIdentity.load(self._exp_dir.parent, meta.embodiment_id)
+        elif self._embodiment_id == meta.embodiment_id:
+            robot = self.identity.robot
+        else:
+            return False
+        return robot.matches_cache(meta.robot_id, meta.world_id)
 
     def _topic_path(self, topic: str) -> Path:
         norm = topic.strip().removesuffix(".md").strip("/")
@@ -286,6 +331,8 @@ class ExperienceEngine:
     ) -> dict[str, Any]:
         with self._lock:
             lessons = _split_lessons(lesson)
+            if len(title.splitlines()) != 1 or len(scope.splitlines()) > 1:
+                raise PluginError("Title and scope must be single-line fields")
             if not title.strip() or not lessons:
                 raise PluginError("title and non-empty lesson are required")
             path, doc = self._load_or_init(topic)
@@ -293,7 +340,15 @@ class ExperienceEngine:
             today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
             norm_title = title.strip().lower()
-            existing = next((e for e in doc.entries if e.title.strip().lower() == norm_title), None)
+            existing = next(
+                (
+                    e
+                    for e in doc.entries
+                    if e.title.strip().lower() == norm_title
+                    and e.scope == (scope.strip() or "universal")
+                ),
+                None,
+            )
             if existing is not None:
                 added = 0
                 for item in lessons:
@@ -301,8 +356,8 @@ class ExperienceEngine:
                         existing.lessons.append(item)
                         added += 1
                 if added > 0:
-                    existing.status = "candidate"
-                    existing.human_approved = False
+                    existing.changed()
+                    existing.origin = self.identity.current
                     existing.updated_at = today
                 atomic_write(path, doc.to_markdown())
                 return {
@@ -322,6 +377,7 @@ class ExperienceEngine:
                 idx += 1
 
             entry = KnowledgeEntry(
+                origin=self.identity.current,
                 entry_id=entry_id,
                 title=title.strip(),
                 status=initial_status,
@@ -338,56 +394,62 @@ class ExperienceEngine:
                 "entry": entry.to_dict(topic=doc.topic, current_embodiment=self._embodiment_id),
             }
 
-    def revise(
+    def _entry(self, topic: str, entry_id: str) -> tuple[Path, TopicDocument, KnowledgeEntry]:
+        path, doc = self._load_or_init(topic)
+        for entry in doc.entries:
+            if entry.entry_id == entry_id:
+                return path, doc, entry
+        raise PluginError(f"Unknown entry: {topic}/{entry_id}")
+
+    def record_evidence(
         self,
         *,
         topic: str,
         entry_id: str,
-        lesson: str = "",
-        record_outcome: str = "",
-    ) -> dict[str, Any]:
+        revision: int,
+        run_id: str,
+        outcome: Literal["success", "failure"],
+    ) -> KnowledgeEntry:
+        """Trusted evaluator API only. Never expose as a Brain or replay tool."""
         with self._lock:
-            path, doc = self._load_or_init(topic)
-            if not path.is_file():
-                raise PluginError(f"topic not found: {topic!r}", topic=topic)
-            target = next((e for e in doc.entries if e.entry_id == entry_id), None)
-            if target is None:
-                raise PluginError(
-                    f"entry {entry_id!r} not found in topic {topic!r}",
-                    topic=topic,
-                    entry_id=entry_id,
-                )
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            if record_outcome:
-                if record_outcome == "success":
-                    target.successes += 1
-                    if (
-                        target.human_approved
-                        and target.status == "reviewed"
-                        and target.successes >= 3
-                        and target.failures == 0
-                    ):
-                        target.status = "verified"
-                elif record_outcome == "failure":
-                    target.failures += 1
-                else:
-                    raise PluginError(
-                        "record_outcome must be 'success' or 'failure'",
-                        record_outcome=record_outcome,
-                    )
-                target.updated_at = today
-
-            if lesson.strip():
-                target.lessons = _split_lessons(lesson)
-                target.status = "candidate"
-                target.human_approved = False
-                target.updated_at = today
-
+            path, doc, entry = self._entry(topic, entry_id)
+            if revision != entry.revision or not self._is_trusted(entry):
+                raise PluginError("Evidence requires the current reviewed revision")
+            if entry.scope not in ("universal", self._embodiment_id):
+                raise PluginError("Evidence from a different embodiment")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", run_id) or run_id in entry.run_ids:
+                raise PluginError("Invalid or duplicate run ID")
+            if outcome not in ("success", "failure"):
+                raise PluginError("Invalid outcome")
+            entry.run_ids.append(run_id)
+            if outcome == "failure":
+                entry.failures += 1
+                entry.status = "candidate"
+                entry.human_approved = False
+            else:
+                entry.successes += 1
+                if len(entry.run_ids) >= 3 and not entry.failures:
+                    entry.status = "verified"
+            entry.updated_at = datetime.now(timezone.utc).date().isoformat()
             atomic_write(path, doc.to_markdown())
+            return entry
+
+    def revise(self, *, topic: str, entry_id: str, lesson: str) -> dict[str, Any]:
+        with self._lock:
+            path, doc, entry = self._entry(topic, entry_id)
+            lessons = _split_lessons(lesson)
+            if not lessons:
+                raise PluginError("A non-empty lesson is required")
+            if lessons != entry.lessons:
+                entry.lessons = lessons
+                entry.changed()
+                entry.origin = self.identity.current
+                entry.updated_at = datetime.now(timezone.utc).date().isoformat()
+                atomic_write(path, doc.to_markdown())
             return {
                 "action": "revised",
                 "topic": doc.topic,
-                "entry": target.to_dict(topic=doc.topic, current_embodiment=self._embodiment_id),
+                "entry": entry.to_dict(topic=doc.topic, current_embodiment=self._embodiment_id),
             }
 
     def approve_entry(self, topic: str, entry_id: str) -> KnowledgeEntry:
@@ -421,23 +483,25 @@ class ExperienceEngine:
             atomic_write(path, doc.to_markdown())
             return target
 
+    def _resolve(self, key: str) -> tuple[str, str]:
+        choices = [
+            (topic, e.entry_id)
+            for topic, e in self.list_all_entries()
+            if key in (e.entry_id, f"{topic}/{e.entry_id}")
+        ]
+        if len(choices) != 1:
+            raise PluginError(f"Unknown or ambiguous ID {key!r}. Use topic/entry_id.")
+        return choices[0]
+
     def approve_by_id(self, entry_id: str) -> tuple[str, KnowledgeEntry]:
-        """Find an entry by ``entry_id`` across topics and approve it."""
         with self._lock:
-            for topic in self.list_topics():
-                _, doc = self._load_or_init(topic)
-                if any(e.entry_id == entry_id for e in doc.entries):
-                    return topic, self.approve_entry(topic, entry_id)
-            raise PluginError(f"entry_id not found: {entry_id!r}", entry_id=entry_id)
+            topic, key = self._resolve(entry_id)
+            return topic, self.approve_entry(topic, key)
 
     def reject_by_id(self, entry_id: str) -> tuple[str, KnowledgeEntry]:
-        """Find an entry by ``entry_id`` across topics and mark it deprecated."""
         with self._lock:
-            for topic in self.list_topics():
-                _, doc = self._load_or_init(topic)
-                if any(e.entry_id == entry_id for e in doc.entries):
-                    return topic, self.reject_entry(topic, entry_id)
-            raise PluginError(f"entry_id not found: {entry_id!r}", entry_id=entry_id)
+            topic, key = self._resolve(entry_id)
+            return topic, self.reject_entry(topic, key)
 
     def list_pending(self) -> list[tuple[str, KnowledgeEntry]]:
         """List all unapproved hypothesis/candidate entries across topics."""
@@ -486,6 +550,5 @@ class ExperienceEngine:
                 topic=str(args["topic"]),
                 entry_id=str(args["entry_id"]),
                 lesson=str(args.get("lesson", "")),
-                record_outcome=str(args.get("record_outcome", "")),
             ),
         }

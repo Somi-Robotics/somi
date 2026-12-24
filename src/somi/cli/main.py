@@ -150,11 +150,13 @@ def run(
     console.print(f"[bold]Somi Interactive Session[/bold] ({rt.brain_config.model} · {mode_label})")
     console.print(
         "[dim]Commands: Ctrl+C (pause/takeover) | /takeover | /nudge dx dy dz | "
-        "/release | /pending | /approve [id|cache|all] | /reject <id|cache> | /quit[/dim]\n"
+        "/release | /pending | /caches | "
+        "/approve [topic/id|cache:ID|all] | /reject <topic/id|cache:ID> | /quit[/dim]\n"
     )
 
     last_note_path: Path | None = None
     interrupted_task = "Manual control"
+    manual_ids = None
 
     try:
         while True:
@@ -167,11 +169,15 @@ def run(
             if user_input in ("/quit", "/exit", "exit", "quit"):
                 break
             if user_input == "/takeover":
-                rt.arbiter.takeover("CLI /takeover")
+                manual_ids = manual_ids or rt.identity.new_run()
+                with rt.identity.run(ids=manual_ids):
+                    rt.arbiter.takeover("CLI /takeover")
                 console.print("[yellow]Human takeover active. Autonomous commands paused.[/yellow]")
                 continue
             if user_input == "/release":
-                rt.arbiter.release()
+                with rt.identity.run(ids=manual_ids):
+                    rt.arbiter.release()
+                manual_ids = None
                 interrupted_task = "Manual control"
                 console.print("[green]Control released back to autonomous mode.[/green]")
                 continue
@@ -183,35 +189,39 @@ def run(
                 if not rt.arbiter.human_active:
                     console.print("Use /takeover before /nudge")
                     continue
-                try:
-                    dx, dy, dz = float(parts[1]), float(parts[2]), float(parts[3])
-                    pos = rt.backend.state()["ee_pos_m"]
-                    nx, ny, nz = pos[0] + dx, pos[1] + dy, pos[2] + dz
-                    moved = rt.arbiter.dispatch(
-                        "move_to_pose",
-                        {"x": nx, "y": ny, "z": nz, "speed_scale": 0.2},
-                        actor="human",
-                        priority=Priority.HUMAN,
+                with rt.identity.run(task_id=manual_ids.task_id if manual_ids else None) as ids:
+                    try:
+                        dx, dy, dz = float(parts[1]), float(parts[2]), float(parts[3])
+                        pos = rt.backend.state()["ee_pos_m"]
+                        nx, ny, nz = pos[0] + dx, pos[1] + dy, pos[2] + dz
+                        moved = rt.arbiter.dispatch(
+                            "move_to_pose",
+                            {"x": nx, "y": ny, "z": nz, "speed_scale": 0.2},
+                            actor="human",
+                            priority=Priority.HUMAN,
+                        )
+                    except KeyboardInterrupt:
+                        rt.arbiter.takeover("Manual motion interrupted")
+                        continue
+                    except (SomiError, ValueError) as exc:
+                        console.print(str(exc), markup=False)
+                        continue
+                    corr = (
+                        f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {moved['reached_pos_m']}"
                     )
-                except KeyboardInterrupt:
-                    rt.arbiter.takeover("Manual motion interrupted")
+                    reflect_and_save(
+                        ids=ids,
+                        task=interrupted_task,
+                        embodiment_id=rt.backend.embodiment_id,
+                        tool_calls=[],
+                        space_dir=space,
+                        human_corrections=[corr],
+                        completed=False,
+                        cache_dir=rt.traj_dir,
+                    )
+                    console.print(f"[green]Human {corr}[/green]")
                     continue
-                except (SomiError, ValueError) as exc:
-                    console.print(str(exc), markup=False)
-                    continue
-                corr = f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {moved['reached_pos_m']}"
-                last_note_path = reflect_and_save(
-                    task=interrupted_task,
-                    embodiment_id=rt.backend.embodiment_id,
-                    tool_calls=[],
-                    space_dir=space,
-                    human_corrections=[corr],
-                    completed=False,
-                    cache_dir=rt.traj_dir,
-                )
-                console.print(f"[green]Human {corr}[/green]")
-                continue
-            if user_input.split()[0] in ("/pending", "/approve", "/reject"):
+            if user_input.split()[0] in ("/pending", "/caches", "/approve", "/reject"):
                 try:
                     msgs, last_note_path = handle_review_command(
                         user_input, rt.exp_engine, last_note_path
@@ -222,57 +232,64 @@ def run(
                     console.print(str(exc), markup=False)
                 continue
 
-            try:
-                replay = try_replay_cached(
-                    user_input,
-                    embodiment_id=rt.backend.embodiment_id,
-                    space_dir=space,
-                    arbiter=rt.arbiter,
-                    cache_dir=rt.traj_dir,
-                )
-                if replay.hit:
+            with rt.identity.run() as ids:
+                try:
+                    replay = try_replay_cached(
+                        user_input,
+                        embodiment_id=rt.backend.embodiment_id,
+                        space_dir=space,
+                        arbiter=rt.arbiter,
+                        cache_dir=rt.traj_dir,
+                    )
+                    if replay.hit:
+                        console.print(
+                            f"[bold green]⚡ Cache hit![/bold green] "
+                            f"{replay.steps_executed} steps in {replay.elapsed_s}s (LLM calls: 0)"
+                        )
+                        continue
+
+                    t0 = time.perf_counter()
+                    result = rt.brain.run(
+                        user_input,
+                        save_experience=False,
+                        on_event=on_event,
+                        replay_feedback=replay.feedback(),
+                    )
+                except SomiError as exc:
+                    console.print(str(exc), markup=False)
+                    continue
+                except KeyboardInterrupt:
+                    manual_ids = ids
+                    interrupted_task = user_input
+                    rt.arbiter.takeover("Ctrl+C human preemption")
                     console.print(
-                        f"[bold green]⚡ Cache hit![/bold green] "
-                        f"{replay.steps_executed} steps in {replay.elapsed_s}s (LLM calls: 0)"
+                        "\n[bold yellow]✋ 已触发人工抢占 (Ctrl+C)！动作已急停。[/bold yellow]\n"
+                        "[dim]输入 /nudge dx dy dz 微调，/release 交回控制权，/quit 退出。[/dim]\n"
                     )
                     continue
-
-                t0 = time.perf_counter()
-                result = rt.brain.run(
-                    user_input,
-                    save_experience=False,
-                    on_event=on_event,
-                    replay_feedback=replay.feedback(),
-                )
-            except SomiError as exc:
-                console.print(str(exc), markup=False)
-                continue
-            except KeyboardInterrupt:
-                interrupted_task = user_input
-                rt.arbiter.takeover("Ctrl+C human preemption")
+                elapsed = round(time.perf_counter() - t0, 2)
                 console.print(
-                    "\n[bold yellow]✋ 已触发人工抢占 (Ctrl+C)！动作已急停。[/bold yellow]\n"
-                    "[dim]输入 /nudge dx dy dz 微调，/release 交回控制权，/quit 退出。[/dim]\n"
+                    f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
                 )
-                continue
-            elapsed = round(time.perf_counter() - t0, 2)
-            console.print(
-                f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
-            )
-            if result.tool_calls:
-                last_note_path = reflect_and_save(
-                    task=user_input,
-                    embodiment_id=rt.backend.embodiment_id,
-                    tool_calls=result.tool_calls,
-                    space_dir=space,
-                    completed=result.completed,
-                    allow_replay=not replay.results,
-                    summary=result.reply,
-                    cache_dir=rt.traj_dir,
-                )
-                console.print(
-                    f"[dim]Saved cache draft: {last_note_path} (/approve cache to review)[/dim]\n"
-                )
+                if result.tool_calls:
+                    last_note_path = reflect_and_save(
+                        ids=ids,
+                        task=user_input,
+                        embodiment_id=rt.backend.embodiment_id,
+                        tool_calls=result.tool_calls,
+                        space_dir=space,
+                        completed=result.completed,
+                        allow_replay=not replay.results,
+                        summary=result.reply,
+                        cache_dir=rt.traj_dir,
+                    )
+                    if last_note_path.suffix == ".jsonl":
+                        last_note_path = None
+                        console.print("[dim]Run logged without a replayable trajectory.[/dim]")
+                        continue
+                    console.print(
+                        f"[dim]Saved cache draft: {last_note_path} (/approve cache)[/dim]\n"
+                    )
     finally:
         rt.close()
         if gui:
