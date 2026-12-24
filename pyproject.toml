@@ -27,7 +27,7 @@ dependencies = [
   "typer>=0.9",
   "rich>=13",
   "textual>=0.80",
-  "openai>=1.0",
+  "openai>=3.74.1",
 ]
 
 [project.optional-dependencies]
