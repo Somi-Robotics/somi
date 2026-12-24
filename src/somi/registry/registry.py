@@ -99,6 +99,9 @@ class CapabilityRegistry:
             raise PluginError(f"unknown tool: {name!r}", tool=name)
         return self._tools[name][1]
 
+    def list_specs(self) -> list[InterfaceSpec]:
+        return list(self._specs.values())
+
     def list_tools(self) -> list[ToolSpec]:
         return [tool for _, tool in self._tools.values()]
 
