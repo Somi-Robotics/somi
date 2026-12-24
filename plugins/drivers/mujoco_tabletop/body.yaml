@@ -1,0 +1,30 @@
+schema: somi.body/v1
+identity:
+  embodiment_id: sim_tabletop_cartesian_v1
+  type: cartesian_gantry
+  environment: simulation
+structure:
+  degrees_of_freedom: 3
+  base_frame: base_link
+  end_effector: parallel_gripper
+  gripper_max_opening_m: 0.136
+  max_payload_kg: 0.5
+sensors:
+  - id: top_cam
+    type: rgbd
+  - id: side_cam
+    type: rgbd
+motion:
+  control_mode: cartesian_position
+  inverse_kinematics: false
+  orientation_control: false
+capabilities:
+  - manipulation.move_to_pose
+  - manipulation.set_gripper
+  - manipulation.stop_motion
+  - proprioception.get_body_state
+  - motion.check_reachability
+  - perception.detect
+notes:
+  - End-effector moves linearly along X/Y/Z with fingers always pointing straight down.
+  - holding_object in get_body_state reports the held object when both fingers make contact, else null.

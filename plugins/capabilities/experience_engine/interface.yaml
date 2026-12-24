@@ -1,0 +1,65 @@
+schema: somi.interface/v1
+plugin:
+  id: experience_engine_capability
+  kind: capability
+  version: 0.1.0
+tools:
+  - name: search_experience
+    summary: >-
+      Search reviewed reusable knowledge across topics (grasping, perception, placement,
+      collision, embodiments/*). Query before unfamiliar or tricky tasks.
+    capability: knowledge.search_experience
+    params:
+      query: { type: str, description: "Keywords, e.g. '抓取 叠放 杯子' or 'occlusion'" }
+      limit: { type: int, range: [1, 15], default: 6, required: false }
+    safety: { risk: low, requires_trust: L1, read_only: true }
+    examples:
+      - { call: "search_experience(query='抓取 叠放')", note: check stacked grasping rules }
+
+  - name: read_experience
+    summary: Read all reviewed knowledge entries in a specific topic (e.g. 'grasping', 'perception', 'embodiments/arm6dof')
+    capability: knowledge.read_experience
+    params:
+      topic: { type: str, description: "Topic slug such as 'grasping' or 'embodiments/arm6dof'" }
+    safety: { risk: low, requires_trust: L1, read_only: true }
+
+  - name: propose_experience
+    summary: >-
+      Propose a concise, reusable lesson into a topic file (saved as unapproved candidate for human review).
+      ONLY call when a new generalizable rule was discovered (e.g. failure with clear cause,
+      multi-attempt recovery, human correction, or user explicitly says '记住这条经验').
+      Do NOT call for routine successful tasks or raw coordinates.
+    capability: knowledge.propose_experience
+    params:
+      topic:
+        type: str
+        description: "Topic slug: 'grasping', 'placement', 'perception', 'collision', or 'embodiments/<id>'"
+      title:
+        type: str
+        description: "Short rule title, e.g. '抓取叠放物体' or '视觉遮挡复检'"
+      lesson:
+        type: str
+        description: "1-3 concise, generalizable bullet points (no task-specific coordinates)"
+      scope:
+        type: str
+        default: universal
+        required: false
+        description: "'universal' if cross-robot, or specific embodiment_id if body-specific"
+      initial_status:
+        type: str
+        default: candidate
+        required: false
+        description: "'hypothesis' or 'candidate'"
+    safety: { risk: low, requires_trust: L1 }
+
+  - name: revise_experience
+    summary: >-
+      Record empirical outcome ('success' or 'failure') on an existing entry_id, or propose
+      revised lesson text (revisions reset status to candidate for human re-approval).
+    capability: knowledge.revise_experience
+    params:
+      topic: { type: str, description: "Topic slug" }
+      entry_id: { type: str, description: "Existing entry_id from search_experience/read_experience" }
+      lesson: { type: str, default: "", required: false, description: "Optional updated lesson text" }
+      record_outcome: { type: str, default: "", required: false, description: "'success', 'failure', or ''" }
+    safety: { risk: low, requires_trust: L1 }

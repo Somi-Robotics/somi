@@ -27,11 +27,12 @@ dependencies = [
   "typer>=0.9",
   "rich>=13",
   "textual>=0.80",
+  "openai>=1.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
-llm = ["openai>=1.0", "mcp>=1.0"]
+mcp = ["mcp>=1.0"]
 
 [project.scripts]
 somi = "somi.cli.main:app"

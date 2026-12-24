@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import itertools
 from pathlib import Path
 from typing import Any
 
@@ -10,17 +10,18 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import PluginError
-from somi.hal.base import RobotBackend
+from somi.hal.mujoco_base import MuJoCoBaseBackend
 from somi.plugins.vision import detect_tabletop_objects_from_rgbd
 
 ARM6DOF_SCENE = (
     Path(__file__).resolve().parents[3] / "sim" / "mujoco" / "scenes" / "arm6dof_cluttered.xml"
 )
 _ARM_JOINTS = ("j1_yaw", "j2_shoulder", "j3_elbow", "j4_roll", "j5_pitch", "j6_yaw")
+_ARM_SWEPT_BODIES = ("link2", "link3", "link4", "link5", "ee_body", "left_finger", "right_finger")
 _SCENE_OBJECTS = ("red_cube", "blue_cube", "yellow_cup", "tray", "divider")
 
 
-class MuJoCoArm6DOFBackend(RobotBackend):
+class MuJoCoArm6DOFBackend(MuJoCoBaseBackend):
     """Simulated 6-DOF articulated arm + parallel gripper in MuJoCo."""
 
     def __init__(
@@ -30,19 +31,16 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         gui: bool = False,
         realtime: bool = False,
     ) -> None:
-        path = ARM6DOF_SCENE if scene_path is None else scene_path
-        self._model = mujoco.MjModel.from_xml_path(str(path))
-        self._data = mujoco.MjData(self._model)
+        super().__init__(
+            ARM6DOF_SCENE if scene_path is None else scene_path, gui=gui, realtime=realtime
+        )
         self._ik_data = mujoco.MjData(self._model)
-        self._realtime = realtime or gui
-        self._estopped = False
-        self._viewer: Any = None
-
         self._qpos_adrs = [self._joint_qpos_adr(j) for j in _ARM_JOINTS]
         self._dof_adrs = [self._joint_dof_adr(j) for j in _ARM_JOINTS]
-        self._site_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SITE, "ee_site")
+        self._swept_body_ids = [
+            mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY, b) for b in _ARM_SWEPT_BODIES
+        ]
 
-        # Home pose: elbow bent forward, wrist pointing straight down
         home = [0.0, -0.55, -1.35, 0.0, -1.24, 0.0]
         for adr, val in zip(self._qpos_adrs, home, strict=True):
             self._data.qpos[adr] = val
@@ -51,30 +49,11 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         self._data.ctrl[:6] = home
         self._data.ctrl[6:] = [0.035, 0.035]
         mujoco.mj_forward(self._model, self._data)
-
-        if gui:
-            from mujoco import viewer as mj_viewer
-
-            self._viewer = mj_viewer.launch_passive(self._model, self._data)
+        self._launch_viewer_if_requested(gui)
 
     @property
     def embodiment_id(self) -> str:
         return "sim_arm6dof_v1"
-
-    def _joint_qpos_adr(self, name: str) -> int:
-        jid = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)
-        return int(self._model.jnt_qposadr[jid])
-
-    def _joint_dof_adr(self, name: str) -> int:
-        jid = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)
-        return int(self._model.jnt_dofadr[jid])
-
-    def _body_pos(self, name: str) -> list[float]:
-        bid = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY, name)
-        return [round(float(v), 4) for v in self._data.xpos[bid]]
-
-    def _ee_pos(self) -> np.ndarray[Any, np.dtype[np.float64]]:
-        return np.array(self._data.site_xpos[self._site_id], dtype=np.float64)
 
     def _solve_ik(
         self, target_pos: np.ndarray[Any, np.dtype[np.float64]], max_iter: int = 80
@@ -89,6 +68,7 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         damping = 0.05
 
         for _ in range(max_iter):
+            self.check_cancelled()
             mujoco.mj_forward(self._model, self._ik_data)
             cur_pos = self._ik_data.site_xpos[self._site_id]
             pos_err = target_pos - cur_pos
@@ -114,42 +94,21 @@ class MuJoCoArm6DOFBackend(RobotBackend):
             q = np.clip(q, q_lo, q_hi)
             for adr, val in zip(self._qpos_adrs, q, strict=True):
                 self._ik_data.qpos[adr] = float(val)
-
+        else:
+            raise PluginError("Inverse kinematics did not converge")
         return np.array([self._ik_data.qpos[a] for a in self._qpos_adrs], dtype=np.float64)
 
-    def _step(self, n: int = 1) -> None:
-        dt = float(self._model.opt.timestep)
-        for _ in range(n):
-            mujoco.mj_step(self._model, self._data)
-            if self._viewer is not None and self._viewer.is_running():
-                self._viewer.sync()
-            if self._realtime:
-                time.sleep(dt)
-
-    def render_rgbd(
-        self, camera: str = "top_cam", width: int = 320, height: int = 240
-    ) -> dict[str, Any]:
-        cam_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, camera)
-        if cam_id < 0:
-            raise PluginError(f"unknown camera: {camera!r}", camera=camera)
-        renderer = mujoco.Renderer(self._model, height=height, width=width)
-        try:
-            renderer.update_scene(self._data, camera=camera)
-            rgb = renderer.render().copy()
-            renderer.enable_depth_rendering()
-            renderer.update_scene(self._data, camera=camera)
-            depth = renderer.render().copy()
-        finally:
-            renderer.close()
-        return {
-            "rgb": rgb,
-            "depth": depth,
-            "width": width,
-            "height": height,
-            "fovy_deg": float(self._model.cam_fovy[cam_id]),
-            "cam_pos": np.array(self._data.cam_xpos[cam_id], dtype=np.float64),
-            "cam_mat": np.array(self._data.cam_xmat[cam_id], dtype=np.float64).reshape(3, 3),
-        }
+    def _check_ik_links_against_zones(self) -> None:
+        if self.check_point is None and self.check_segment is None:
+            return
+        pts = [self._ik_data.xpos[bid].tolist() for bid in self._swept_body_ids if bid >= 0]
+        if self.check_point is not None:
+            for pt in pts:
+                self.check_point(pt)
+        # Check capsules connecting consecutive joints (link2 -> link3 -> link4 -> link5 -> ee)
+        if self.check_segment is not None:
+            for a, b in itertools.pairwise(pts):
+                self.check_segment(a, b)
 
     def get_scene_objects(self) -> dict[str, Any]:
         objects = {
@@ -168,6 +127,19 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         duration = max(0.25, dist / speed_rps)
         steps = max(30, int(duration / float(self._model.opt.timestep)))
 
+        if self.check_segment is not None or self.check_point is not None:
+            self._ik_data.qpos[:] = self._data.qpos[:]
+            previous = self._ee_pos().tolist()
+            for i in range(1, steps + 1):
+                self.check_cancelled()
+                self._ik_data.qpos[self._qpos_adrs] = q_start + (i / steps) * (q_target - q_start)
+                mujoco.mj_forward(self._model, self._ik_data)
+                point = self._ik_data.site_xpos[self._site_id].tolist()
+                if self.check_segment is not None:
+                    self.check_segment(previous, point)
+                self._check_ik_links_against_zones()
+                previous = point
+
         for i in range(1, steps + 1):
             if self._estopped:
                 break
@@ -179,11 +151,15 @@ class MuJoCoArm6DOFBackend(RobotBackend):
             self._step(50)
 
         pos = [round(float(v), 4) for v in self._ee_pos()]
+        error = float(np.linalg.norm(self._ee_pos() - np.array([x, y, z])))
+        if self._estopped or not error < 0.03:
+            raise PluginError("Motion incomplete", error_m=error, reached_pos_m=pos)
         return {"reached_pos_m": pos, "frame": "base_link", "estopped": self._estopped}
 
     def set_gripper(self, state: str, force_limit: float = 20.0) -> dict[str, Any]:
         if state not in ("open", "close"):
             raise PluginError(f"invalid gripper state: {state!r}", state=state)
+        self.check_cancelled()
         self._estopped = False
         f = float(force_limit)
         self._model.actuator_forcerange[6] = [-f, f]
@@ -194,28 +170,72 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         self._step(120)
         return {"state": state, "force_limit_n": f}
 
-    def stop_motion(self) -> dict[str, Any]:
-        self.estop()
-        return {"estopped": True, "pos_m": [round(float(v), 4) for v in self._ee_pos()]}
-
     def estop(self) -> None:
         self._estopped = True
+        for i, joint in enumerate(("left_finger_joint", "right_finger_joint"), start=6):
+            self._data.ctrl[i] = self._data.qpos[self._joint_qpos_adr(joint)]
         for i, adr in enumerate(self._qpos_adrs):
             self._data.ctrl[i] = float(self._data.qpos[adr])
 
-    def state(self) -> dict[str, Any]:
+    def get_body_state(self) -> dict[str, Any]:
+        """Proprioceptive state snapshot (no side effects)."""
+        ee = [round(float(v), 4) for v in self._ee_pos()]
+        qpos = [round(float(self._data.qpos[a]), 4) for a in self._qpos_adrs]
+        qvel = [round(float(self._data.qvel[a]), 4) for a in self._dof_adrs]
+        lf = float(self._data.qpos[self._joint_qpos_adr("left_finger_joint")])
+        rf = float(self._data.qpos[self._joint_qpos_adr("right_finger_joint")])
+        opening_m = round(max(0.0, 0.056 + lf + rf), 4)
         return {
             "embodiment_id": self.embodiment_id,
-            "ee_pos_m": [round(float(v), 4) for v in self._ee_pos()],
-            "frame": "base_link",
-            "estopped": self._estopped,
+            "end_effector": {"position_m": ee, "frame": "base_link"},
+            "joints": {
+                "names": list(_ARM_JOINTS),
+                "position_rad": qpos,
+                "velocity_rad_s": qvel,
+            },
+            "gripper": {"opening_m": opening_m, "holding_object": self._detect_held_object()},
+            "motion": {"estopped": self._estopped},
         }
 
+    def check_reachability(self, x: float, y: float, z: float) -> dict[str, Any]:
+        """Non-executing IK reachability check (does not move the robot)."""
+        target = np.array([x, y, z], dtype=np.float64)
+        try:
+            self._solve_ik(target)
+            mujoco.mj_forward(self._model, self._ik_data)
+            reached = self._ik_data.site_xpos[self._site_id]
+            err = round(float(np.linalg.norm(reached - target)), 4)
+            return {
+                "reachable": True,
+                "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
+                "estimated_error_m": err,
+                "reason": "IK converged within tolerance",
+            }
+        except PluginError as exc:
+            mujoco.mj_forward(self._model, self._ik_data)
+            reached = self._ik_data.site_xpos[self._site_id]
+            err = round(float(np.linalg.norm(reached - target)), 4)
+            return {
+                "reachable": False,
+                "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
+                "estimated_error_m": err,
+                "reason": exc.message,
+            }
+
     def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if tool_name == "get_body_state":
+            return self.get_body_state()
+        if tool_name == "check_reachability":
+            return self.check_reachability(
+                x=float(args["x"]),
+                y=float(args["y"]),
+                z=float(args["z"]),
+            )
         if tool_name == "get_scene_objects":
             return self.get_scene_objects()
         if tool_name == "detect_objects_vision":
-            return detect_tabletop_objects_from_rgbd(self.render_rgbd())
+            cam = str(args.get("camera", "top_cam"))
+            return detect_tabletop_objects_from_rgbd(self.render_rgbd(camera=cam))
         if tool_name == "move_to_pose":
             return self.move_to_pose(
                 x=float(args["x"]),
@@ -231,10 +251,3 @@ class MuJoCoArm6DOFBackend(RobotBackend):
         if tool_name == "stop_motion":
             return self.stop_motion()
         raise PluginError(f"unsupported tool: {tool_name!r}", tool=tool_name)
-
-    def close(self) -> None:
-        if self._viewer is not None:
-            if self._viewer.is_running():
-                self._viewer.close()
-                time.sleep(0.1)
-            self._viewer = None

@@ -40,12 +40,19 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
     rgb = np.asarray(rgbd["rgb"], dtype=np.int16)
     depth = np.asarray(rgbd["depth"], dtype=np.float64)
     r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    camera = str(rgbd.get("camera", "top_cam"))
+    if camera == "top_cam":
+        # Ignore overhead robot arm links high above the table
+        cam_z = float(rgbd["cam_pos"][2])
+        valid = depth > (cam_z - 0.18)
+    else:
+        valid = depth > 0.05
 
     masks = {
-        "red_cube": (r > 150) & (r - g > 60) & (r - b > 60),
-        "blue_cube": (b > 140) & (b - r > 50) & (b > g),
-        "yellow_cup": (r > 160) & (g > 130) & (r - b > 80) & (g - b > 60),
-        "tray": (g > 110) & (g - r > 35) & (g - b > 20),
+        "red_cube": valid & (r > 150) & (r - g > 60) & (r - b > 60),
+        "blue_cube": valid & (b > 140) & (b - r > 50) & (b > g),
+        "yellow_cup": valid & (r > 160) & (g > 130) & (r - b > 80) & (g - b > 60),
+        "tray": valid & (g > 110) & (g - r > 35) & (g - b > 20),
     }
 
     objects: dict[str, Any] = {}
@@ -92,18 +99,24 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
             round(abs(p_max[1] - p_min[1]), 4),
             round(max(0.005, top_pos[2]), 4),
         ]
-        # Objects rest on table z=0, so center height is half of observed top height
-        center_z = round(max(0.005, top_pos[2] / 2.0), 4)
+        # For tabletop objects, center is ~top_z/2; if stacked (top_z > 0.08m),
+        # estimate grasp center ~2.5cm below the observed top surface instead of top_z/2.
+        stacked = top_pos[2] > 0.08
+        center_z = round(
+            max(0.005, (top_pos[2] - 0.025) if stacked else (top_pos[2] / 2.0)),
+            4,
+        )
         objects[name] = {
             "pos_m": [top_pos[0], top_pos[1], center_z],
             "size_m": size_m,
             "top_z_m": top_pos[2],
+            "stacked_hint": stacked,
             "pixel_count": len(xs),
             "frame": "base_link",
             "source": "rgbd_vision",
         }
     return {
         "objects": objects,
-        "camera": "top_cam",
+        "camera": camera,
         "frame_axes": "+x=right, -x=left, +y=up/back, -y=down/front, +z=up",
     }

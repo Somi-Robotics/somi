@@ -7,7 +7,6 @@ import platform
 import shutil
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,26 +15,15 @@ from rich.console import Console
 from rich.table import Table
 
 from somi import __version__, i18n
-from somi.arbiter import Arbiter, Priority
-from somi.audit import AuditLogger
-from somi.brain import BrainConfig, OpenAIBrain
+from somi.arbiter import Priority
 from somi.core import logging as somi_logging
 from somi.core.config import Settings
 from somi.core.errors import SomiError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend, RobotBackend
-from somi.memory import MemoryStore
-from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.registry import CapabilityRegistry
+from somi.reflect import reflect_and_save, try_replay_cached
+from somi.runtime import TEMPLATE_DIR, SomiRuntime, handle_review_command
 
 console = Console()
 app = typer.Typer(no_args_is_help=True, add_completion=False)
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_TEMPLATE_DIR = _REPO_ROOT / "somi_space_template"
-_DRIVER_YAML = _REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
-_ARM6DOF_YAML = _REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-_VISION_YAML = _REPO_ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
 
 
 @app.callback(help="Somi Robotics CLI")
@@ -84,14 +72,29 @@ def info(ctx: typer.Context) -> None:
 @app.command(help="Initialize a local somi_space vault / 初始化本地 somi_space 目录")
 def init(
     path: Path = typer.Argument(Path("somi_space"), help="Target vault directory"),  # noqa: B008
-    force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+    force: bool = typer.Option(
+        False, "--force", help="Restore missing template files without overwriting existing data"
+    ),
 ) -> None:
     if path.exists() and not force:
-        console.print(f"[yellow]Vault already exists:[/yellow] {path} (use --force to overwrite)")
+        console.print(
+            f"[yellow]Vault already exists:[/yellow] {path} (use --force to restore missing files)"
+        )
         raise typer.Exit(code=1)
-    if path.exists() and force:
-        shutil.rmtree(path)
-    shutil.copytree(_TEMPLATE_DIR, path)
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise typer.BadParameter("Expected a vault directory")
+    if path.exists() and any(path.iterdir()) and not (path / "somi.yaml").is_file():
+        raise typer.BadParameter("Refusing to modify a non-vault directory")
+    for source in TEMPLATE_DIR.rglob("*"):
+        target = path / source.relative_to(TEMPLATE_DIR)
+        if target.is_symlink():
+            raise typer.BadParameter("Unexpected link in vault template path")
+        if source.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source.open("rb") as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
     console.print(f"[green]Initialized Somi vault at:[/green] {path.resolve()}")
 
 
@@ -106,47 +109,27 @@ def run(
         help="Pure-vision mode (hide ground-truth get_scene_objects; use RGB-D camera)",
     ),
     max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+    task_hints: bool = typer.Option(
+        True, "--task-hints/--no-task-hints", help="Include pick-and-place step hints in prompt"
+    ),
 ) -> None:
-    if body not in ("cartesian", "arm6dof"):
-        console.print(f"[red]Unknown body:[/red] {body} (expected: cartesian | arm6dof)")
-        raise typer.Exit(code=2)
-
-    if not space.exists():
-        shutil.copytree(_TEMPLATE_DIR, space)
-        console.print(f"[dim]Auto-initialized vault at {space}[/dim]")
-
     try:
-        config = replace(
-            BrainConfig.from_env(dotenv_path=Path(".env")),
+        rt = SomiRuntime.build(
+            space_dir=space,
+            body=body,
+            gui=gui,
+            vision=vision,
             max_turns=max_turns,
+            include_task_hints=task_hints,
+            audit_filename="session.jsonl",
+            dotenv_path=Path(".env"),
+            require_brain=True,
         )
     except SomiError as exc:
         console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
         raise typer.Exit(code=2) from exc
 
-    driver_yaml = _ARM6DOF_YAML if body == "arm6dof" else _DRIVER_YAML
-    registry = CapabilityRegistry()
-    if vision:
-        registry.load_yaml(driver_yaml, exclude_tools={"get_scene_objects"})
-        registry.load_yaml(_VISION_YAML)
-    else:
-        registry.load_yaml(driver_yaml)
-
-    charter = Charter.from_yaml(space / "charter.yaml")
-    audit = AuditLogger(space / "audit" / "session.jsonl")
-    backend: RobotBackend = (
-        MuJoCoArm6DOFBackend(gui=gui) if body == "arm6dof" else MuJoCoTabletopBackend(gui=gui)
-    )
-    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
-    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
-    memory = MemoryStore(space)
-    brain = OpenAIBrain(
-        config=config,
-        registry=registry,
-        arbiter=arbiter,
-        embodiment_id=backend.embodiment_id,
-        memory=memory,
-    )
+    assert rt.brain is not None and rt.brain_config is not None
 
     def on_event(kind: str, data: dict[str, Any]) -> None:
         if kind == "thought":
@@ -164,14 +147,14 @@ def run(
                 console.print(f"  [red]✖ {msg}[/red]")
 
     mode_label = "pure-vision RGB-D" if vision else "standard"
-    console.print(f"[bold]Somi Interactive Session[/bold] ({config.model} · {mode_label})")
+    console.print(f"[bold]Somi Interactive Session[/bold] ({rt.brain_config.model} · {mode_label})")
     console.print(
-        "[dim]Commands: Ctrl+C (pause/takeover mid-motion) | "
-        "/takeover | /nudge dx dy dz | /release | /approve | /quit[/dim]\n"
+        "[dim]Commands: Ctrl+C (pause/takeover) | /takeover | /nudge dx dy dz | "
+        "/release | /pending | /approve [id|cache|all] | /reject <id|cache> | /quit[/dim]\n"
     )
 
     last_note_path: Path | None = None
-    human_corrections: list[str] = []
+    interrupted_task = "Manual control"
 
     try:
         while True:
@@ -184,11 +167,12 @@ def run(
             if user_input in ("/quit", "/exit", "exit", "quit"):
                 break
             if user_input == "/takeover":
-                arbiter.takeover("CLI /takeover")
+                rt.arbiter.takeover("CLI /takeover")
                 console.print("[yellow]Human takeover active. Autonomous commands paused.[/yellow]")
                 continue
             if user_input == "/release":
-                arbiter.release()
+                rt.arbiter.release()
+                interrupted_task = "Manual control"
                 console.print("[green]Control released back to autonomous mode.[/green]")
                 continue
             if user_input.startswith("/nudge"):
@@ -196,39 +180,55 @@ def run(
                 if len(parts) != 4:
                     console.print("[yellow]Usage: /nudge dx dy dz (meters)[/yellow]")
                     continue
-                dx, dy, dz = float(parts[1]), float(parts[2]), float(parts[3])
-                pos = backend.state()["ee_pos_m"]
-                nx, ny, nz = pos[0] + dx, pos[1] + dy, pos[2] + dz
-                arbiter.dispatch(
-                    "move_to_pose",
-                    {"x": nx, "y": ny, "z": nz, "speed_scale": 0.2},
-                    actor="human",
-                    priority=Priority.HUMAN,
+                if not rt.arbiter.human_active:
+                    console.print("Use /takeover before /nudge")
+                    continue
+                try:
+                    dx, dy, dz = float(parts[1]), float(parts[2]), float(parts[3])
+                    pos = rt.backend.state()["ee_pos_m"]
+                    nx, ny, nz = pos[0] + dx, pos[1] + dy, pos[2] + dz
+                    moved = rt.arbiter.dispatch(
+                        "move_to_pose",
+                        {"x": nx, "y": ny, "z": nz, "speed_scale": 0.2},
+                        actor="human",
+                        priority=Priority.HUMAN,
+                    )
+                except KeyboardInterrupt:
+                    rt.arbiter.takeover("Manual motion interrupted")
+                    continue
+                except (SomiError, ValueError) as exc:
+                    console.print(str(exc), markup=False)
+                    continue
+                corr = f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {moved['reached_pos_m']}"
+                last_note_path = reflect_and_save(
+                    task=interrupted_task,
+                    embodiment_id=rt.backend.embodiment_id,
+                    tool_calls=[],
+                    space_dir=space,
+                    human_corrections=[corr],
+                    completed=False,
+                    cache_dir=rt.traj_dir,
                 )
-                corr = (
-                    f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m "
-                    f"-> ({nx:.3f}, {ny:.3f}, {nz:.3f})"
-                )
-                human_corrections.append(corr)
                 console.print(f"[green]Human {corr}[/green]")
                 continue
-            if user_input == "/approve":
-                if last_note_path is None:
-                    console.print("[yellow]No draft experience to approve yet.[/yellow]")
-                else:
-                    approve_experience(last_note_path)
-                    console.print(
-                        f"[green]Approved experience (reviewed):[/green] {last_note_path}"
+            if user_input.split()[0] in ("/pending", "/approve", "/reject"):
+                try:
+                    msgs, last_note_path = handle_review_command(
+                        user_input, rt.exp_engine, last_note_path
                     )
+                    for m in msgs:
+                        console.print(m, markup=False)
+                except SomiError as exc:
+                    console.print(str(exc), markup=False)
                 continue
 
             try:
-                # 1. Try same-body reviewed cache first (0 LLM calls!)
                 replay = try_replay_cached(
                     user_input,
-                    embodiment_id=backend.embodiment_id,
+                    embodiment_id=rt.backend.embodiment_id,
                     space_dir=space,
-                    arbiter=arbiter,
+                    arbiter=rt.arbiter,
+                    cache_dir=rt.traj_dir,
                 )
                 if replay.hit:
                     console.print(
@@ -237,11 +237,19 @@ def run(
                     )
                     continue
 
-                # 2. Fall back to LLM Brain
                 t0 = time.perf_counter()
-                result = brain.run(user_input, save_experience=False, on_event=on_event)
+                result = rt.brain.run(
+                    user_input,
+                    save_experience=False,
+                    on_event=on_event,
+                    replay_feedback=replay.feedback(),
+                )
+            except SomiError as exc:
+                console.print(str(exc), markup=False)
+                continue
             except KeyboardInterrupt:
-                arbiter.takeover("Ctrl+C human preemption")
+                interrupted_task = user_input
+                rt.arbiter.takeover("Ctrl+C human preemption")
                 console.print(
                     "\n[bold yellow]✋ 已触发人工抢占 (Ctrl+C)！动作已急停。[/bold yellow]\n"
                     "[dim]输入 /nudge dx dy dz 微调，/release 交回控制权，/quit 退出。[/dim]\n"
@@ -254,18 +262,19 @@ def run(
             if result.tool_calls:
                 last_note_path = reflect_and_save(
                     task=user_input,
-                    embodiment_id=backend.embodiment_id,
+                    embodiment_id=rt.backend.embodiment_id,
                     tool_calls=result.tool_calls,
                     space_dir=space,
-                    human_corrections=human_corrections,
+                    completed=result.completed,
+                    allow_replay=not replay.results,
                     summary=result.reply,
+                    cache_dir=rt.traj_dir,
                 )
-                human_corrections.clear()
                 console.print(
-                    f"[dim]Saved draft: {last_note_path} (type /approve to enable cache)[/dim]\n"
+                    f"[dim]Saved cache draft: {last_note_path} (/approve cache to review)[/dim]\n"
                 )
     finally:
-        backend.close()
+        rt.close()
         if gui:
             os._exit(0)
 
@@ -277,62 +286,37 @@ def tui(
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(True, "--vision/--no-vision", help="Pure-vision RGB-D mode"),
     max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+    task_hints: bool = typer.Option(
+        True, "--task-hints/--no-task-hints", help="Include pick-and-place step hints in prompt"
+    ),
 ) -> None:
-    if body not in ("cartesian", "arm6dof"):
-        console.print(f"[red]Unknown body:[/red] {body} (expected: cartesian | arm6dof)")
-        raise typer.Exit(code=2)
-
-    if not space.exists():
-        shutil.copytree(_TEMPLATE_DIR, space)
-
-    brain_config: BrainConfig | None = None
     try:
-        brain_config = replace(
-            BrainConfig.from_env(dotenv_path=Path(".env")),
+        rt = SomiRuntime.build(
+            space_dir=space,
+            body=body,
+            gui=gui,
+            vision=vision,
             max_turns=max_turns,
+            include_task_hints=task_hints,
+            audit_filename="tui_session.jsonl",
+            dotenv_path=Path(".env"),
+            require_brain=False,
         )
-    except SomiError:
-        brain_config = None
-
-    driver_yaml = _ARM6DOF_YAML if body == "arm6dof" else _DRIVER_YAML
-    registry = CapabilityRegistry()
-    if vision:
-        registry.load_yaml(driver_yaml, exclude_tools={"get_scene_objects"})
-        registry.load_yaml(_VISION_YAML)
-    else:
-        registry.load_yaml(driver_yaml)
-
-    charter = Charter.from_yaml(space / "charter.yaml")
-    audit = AuditLogger(space / "audit" / "tui_session.jsonl")
-    backend: RobotBackend = (
-        MuJoCoArm6DOFBackend(gui=gui) if body == "arm6dof" else MuJoCoTabletopBackend(gui=gui)
-    )
-    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
-    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
-    memory = MemoryStore(space)
-    brain = (
-        OpenAIBrain(
-            config=brain_config,
-            registry=registry,
-            arbiter=arbiter,
-            embodiment_id=backend.embodiment_id,
-            memory=memory,
-        )
-        if brain_config is not None
-        else None
-    )
+    except SomiError as exc:
+        console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
+        raise typer.Exit(code=2) from exc
 
     from somi.cli.tui import SomiTUI
 
     tui_app = SomiTUI(
-        backend=backend,
-        registry=registry,
-        charter=charter,
-        arbiter=arbiter,
-        memory=memory,
-        brain=brain,
-        space_dir=space,
-        model_name=brain_config.model if brain_config else "unconfigured",
+        backend=rt.backend,
+        registry=rt.registry,
+        charter=rt.charter,
+        arbiter=rt.arbiter,
+        memory=rt.memory,
+        brain=rt.brain,
+        space_dir=rt.space_dir,
+        model_name=rt.brain_config.model if rt.brain_config else "unconfigured",
         vision_mode=vision,
         gui=gui,
     )

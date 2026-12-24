@@ -20,6 +20,7 @@
     <light pos="0 0 2.2" dir="0 0 -1" directional="true"/>
     <camera name="overview" pos="0.0 -1.15 0.85" xyaxes="1 0 0 0 0.62 0.78"/>
     <camera name="top_cam" pos="0.0 0.0 1.25" xyaxes="1 0 0 0 1 0" fovy="52"/>
+    <camera name="side_cam" pos="0.0 -0.85 0.45" xyaxes="1 0 0 0 0.45 0.89" fovy="52"/>
 
     <!-- Tabletop surface at z = 0 -->
     <geom name="table" type="plane" pos="0 0 0" size="1.2 1.2 0.05" material="table_mat"/>
@@ -45,7 +46,7 @@
     <body name="blue_cube" pos="0.28 0.02 0.025">
       <freejoint name="blue_cube_joint"/>
       <geom name="blue_cube_geom" type="box" size="0.025 0.025 0.025" mass="0.05"
-            rgba="0.20 0.45 0.90 1" friction="2.0 0.01 0.001"/>
+            rgba="0.12 0.30 0.92 1" friction="2.0 0.01 0.001"/>
     </body>
 
     <!-- Yellow cup (cylinder) -->
@@ -70,31 +71,31 @@
         <body name="link2" pos="0 0 0.10">
           <joint name="j2_shoulder" type="hinge" axis="1 0 0" range="-1.8 1.8"/>
           <geom name="link2_geom" type="capsule" fromto="0 0 0 0 0 0.30" size="0.032" mass="1.0"
-                rgba="0.24 0.48 0.78 1" contype="0" conaffinity="0"/>
+                rgba="0.38 0.42 0.48 1"/>
 
           <!-- J3: Elbow pitch -->
           <body name="link3" pos="0 0 0.30">
             <joint name="j3_elbow" type="hinge" axis="1 0 0" range="-2.4 2.4"/>
             <geom name="link3_geom" type="capsule" fromto="0 0 0 0 0 0.26" size="0.026" mass="0.7"
-                  rgba="0.30 0.35 0.42 1" contype="0" conaffinity="0"/>
+                  rgba="0.30 0.35 0.42 1"/>
 
             <!-- J4: Forearm roll -->
             <body name="link4" pos="0 0 0.26">
               <joint name="j4_roll" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
               <geom name="link4_geom" type="cylinder" pos="0 0 0.03" size="0.024 0.03" mass="0.3"
-                    rgba="0.24 0.48 0.78 1" contype="0" conaffinity="0"/>
+                    rgba="0.38 0.42 0.48 1"/>
 
               <!-- J5: Wrist pitch -->
               <body name="link5" pos="0 0 0.06">
                 <joint name="j5_pitch" type="hinge" axis="1 0 0" range="-2.2 2.2"/>
                 <geom name="link5_geom" type="capsule" fromto="0 0 0 0 0 0.06" size="0.020" mass="0.2"
-                      rgba="0.35 0.40 0.48 1" contype="0" conaffinity="0"/>
+                      rgba="0.35 0.40 0.48 1"/>
 
                 <!-- J6: Wrist yaw + parallel gripper -->
                 <body name="ee_body" pos="0 0 0.06">
                   <joint name="j6_yaw" type="hinge" axis="0 0 1" range="-3.14 3.14"/>
                   <geom name="wrist_palm" type="box" pos="0 0 0.015" size="0.025 0.055 0.012" mass="0.2"
-                        rgba="0.25 0.28 0.34 1" contype="0" conaffinity="0"/>
+                        rgba="0.25 0.28 0.34 1"/>
                   <site name="ee_site" pos="0 0 0.055" size="0.008" rgba="1 0.8 0 0.9"/>
 
                   <body name="left_finger" pos="0 0.028 0.045">
@@ -116,6 +117,20 @@
       </body>
     </body>
   </worldbody>
+
+  <contact>
+    <exclude body1="arm_base" body2="link1"/>
+    <exclude body1="link1" body2="link2"/>
+    <exclude body1="link2" body2="link3"/>
+    <exclude body1="link3" body2="link4"/>
+    <exclude body1="link3" body2="link5"/>
+    <exclude body1="link4" body2="link5"/>
+    <exclude body1="link4" body2="ee_body"/>
+    <exclude body1="link5" body2="ee_body"/>
+    <exclude body1="ee_body" body2="left_finger"/>
+    <exclude body1="ee_body" body2="right_finger"/>
+    <exclude body1="left_finger" body2="right_finger"/>
+  </contact>
 
   <actuator>
     <position name="act_j1" joint="j1_yaw" kp="300" ctrlrange="-3.14 3.14"/>
