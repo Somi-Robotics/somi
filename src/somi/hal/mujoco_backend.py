@@ -135,6 +135,8 @@ class MuJoCoTabletopBackend(MuJoCoBaseBackend):
             "reachable": reachable,
             "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
             "estimated_error_m": 0.0 if reachable else None,
+            "orientation_error_rad": 0.0,
+            "failure_kind": None if reachable else "position_unreachable",
             "reason": reason,
         }
 

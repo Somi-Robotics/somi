@@ -16,6 +16,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - `examples/llm_pick_place.py` now defaults to `vx300s`, adds `--space` and `--no-task-hints`,
   distinguishes model replies from turn-limit exhaustion (non-zero exit), and removes forced
   `os._exit(0)` on GUI teardown so exceptions are never masked.
+- `check_reachability` across MuJoCo backends (`vx300s`, `arm6dof`, `cartesian`) now reports
+  `orientation_error_rad` and structured `failure_kind` (`position_unreachable`,
+  `orientation_unreachable`, `ik_not_converged`).
+- `plugins/drivers/mujoco_vx300s/body.yaml` now documents recommended grip forces (`>= 22 N`)
+  and near-field `wrist_cam` occlusion guidance.
 - Updated bilingual READMEs to reflect Phase 1 status, architecture models, and quick-start
   pick-and-place commands (including on-demand `vx300s` asset fetching).
 - New experience notes embed replay steps and scene observations. Legacy notes remain
@@ -66,6 +71,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ### Fixed
 - Preserved owning `robot_id` / `world_id` and explicit `task_id` / `run_id` / `action_id` in
   `AuditLogger.record()` during cross-thread bus callbacks
+- Filtered static environment and robot bodies (`world`, `tray`, `divider`) out of
+  `holding_object` finger-contact detection via `MuJoCoBaseBackend._is_graspable_body`
 - Eliminated timing flake in `test_charter_can_disable_peer_pause` using explicit start/release/cancel events
 - Allowed optional (`required: false`) interface parameters passed explicitly as `null` to normalize cleanly in `Guard`
 - Removed forced `os._exit(0)` in `somi run`, `somi tui`, and demo scripts so GUI exit errors surface cleanly

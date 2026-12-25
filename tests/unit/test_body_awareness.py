@@ -47,10 +47,14 @@ def test_get_body_state_and_check_reachability_arm6dof(tmp_path: Path) -> None:
 
         ok = arbiter.dispatch("check_reachability", {"x": 0.20, "y": 0.20, "z": 0.18})
         assert ok["reachable"] is True
+        assert ok["failure_kind"] is None
+        assert "orientation_error_rad" in ok
 
         bad = arbiter.dispatch("check_reachability", {"x": 0.55, "y": 0.55, "z": 0.55})
         assert bad["reachable"] is False
+        assert bad["failure_kind"] == "position_unreachable"
         assert bad["estimated_error_m"] > 0.1
+        assert "orientation_error_rad" in bad
 
         # Non-executing check must not move the robot
         ee_after = arbiter.dispatch("get_body_state", {})["end_effector"]["position_m"]
@@ -67,6 +71,15 @@ def test_get_body_state_cartesian() -> None:
         assert state["gripper"]["holding_object"] is None
         reach = backend.execute("check_reachability", {"x": 0.2, "y": 0.1, "z": 0.15})
         assert reach["reachable"] is True
+        assert reach["failure_kind"] is None
+        assert reach["orientation_error_rad"] == 0.0
+        bad = backend.execute("check_reachability", {"x": 1.2, "y": 0.1, "z": 0.15})
+        assert bad["reachable"] is False
+        assert bad["failure_kind"] == "position_unreachable"
+        # Closing fingers on empty table must never report static "world"
+        backend.execute("move_to_pose", {"x": 0.0, "y": 0.0, "z": 0.02, "speed_scale": 0.5})
+        backend.execute("set_gripper", {"state": "close", "force_limit": 15.0})
+        assert backend.execute("get_body_state", {})["gripper"]["holding_object"] is None
     finally:
         backend.close()
 
