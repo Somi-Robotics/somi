@@ -613,13 +613,15 @@ class SomiTUI(App[None]):
                         write(f"[red]{escape(raw)}[/red]", plain=raw)
 
             t0 = time.perf_counter()
-            result = self._brain.run(
-                task,
-                save_experience=False,
-                on_event=on_event,
-                token=token,
-                replay_feedback=replay.feedback(),
-            )
+            current_ids = self._arbiter.identity.current
+            with self._arbiter.task_context(current_ids.task_id, current_ids.run_id):
+                result = self._brain.run(
+                    task,
+                    save_experience=False,
+                    on_event=on_event,
+                    token=token,
+                    replay_feedback=replay.feedback(),
+                )
             elapsed = round(time.perf_counter() - t0, 2)
             raw_reply = f"Somi ({result.turns} turns, {elapsed}s): {result.reply}"
             write(

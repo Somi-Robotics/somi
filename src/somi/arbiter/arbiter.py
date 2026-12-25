@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from enum import IntEnum
 from threading import Event, RLock
 from typing import Any
@@ -48,7 +49,52 @@ class Arbiter:
         self._transition = RLock()
         self._token = Event()
         self._human_active = False
+        self._active_action_id: str | None = None
+        self._in_flight_task_id: str | None = None
+        self._in_flight_run_id: str | None = None
+        self._attached_task_id: str | None = None
+        self._attached_run_id: str | None = None
+        self._takeover_listeners: list[Callable[[str | None, str], None]] = []
+        self._release_listeners: list[Callable[[], None]] = []
         self._handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+
+    @property
+    def active_action_id(self) -> str | None:
+        return self._active_action_id
+
+    @property
+    def active_task_id(self) -> str | None:
+        return self._in_flight_task_id or self._attached_task_id
+
+    def bind_task(self, task_id: str, run_id: str | None = None) -> None:
+        """Keep ``task_id`` attached across tool-call gaps (e.g. while waiting for an LLM)."""
+        with self._transition:
+            self._attached_task_id = task_id
+            self._attached_run_id = run_id
+
+    def unbind_task(self, task_id: str | None = None) -> None:
+        """Detach an open autonomous task once it completes or is aborted."""
+        with self._transition:
+            if task_id is None or self._attached_task_id == task_id:
+                self._attached_task_id = None
+                self._attached_run_id = None
+
+    @contextmanager
+    def task_context(self, task_id: str, run_id: str | None = None) -> Iterator[None]:
+        """Bind ``task_id`` for the duration of a multi-step task, including LLM wait gaps."""
+        self.bind_task(task_id, run_id)
+        try:
+            yield
+        finally:
+            self.unbind_task(task_id)
+
+    def add_takeover_listener(self, listener: Callable[[str | None, str], None]) -> None:
+        """Register a callback invoked as ``listener(interrupted_task_id, reason)`` on takeover."""
+        self._takeover_listeners.append(listener)
+
+    def add_release_listener(self, listener: Callable[[], None]) -> None:
+        """Register a callback invoked when human takeover is released."""
+        self._release_listeners.append(listener)
 
     def register_handlers(
         self, handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]]
@@ -67,8 +113,14 @@ class Arbiter:
     def takeover(self, reason: str = "manual preemption") -> None:
         # 先发取消信号，再等当前仿真步退出，避免两个线程同时写控制量。
         with self._transition:
+            interrupted_task = self._in_flight_task_id or self._attached_task_id
+            interrupted_run = self._in_flight_run_id or self._attached_run_id
+            interrupted_action = self._active_action_id
+            self._attached_task_id = None
+            self._attached_run_id = None
             self._human_active = True
             self._token.set()
+            listeners = list(self._takeover_listeners)
             with self._execution:
                 self._backend.estop()
                 self._token = Event()
@@ -79,14 +131,51 @@ class Arbiter:
                             actor="human",
                             reason=reason,
                             embodiment_id=self._backend.embodiment_id,
+                            task_id=interrupted_task,
+                            run_id=interrupted_run,
+                            action_id=interrupted_action,
                         )
                     )
+        # Notify listeners outside locks to prevent AB-BA lock inversion across peer robots.
+        for listener in listeners:
+            listener(interrupted_task, reason)
+
+    def pause_task(self, task_id: str, reason: str = "peer takeover") -> bool:
+        """Abort ``task_id`` if in-flight or attached between actions, without human takeover."""
+        with self._transition:
+            in_flight_match = self._in_flight_task_id == task_id
+            attached_match = self._attached_task_id == task_id
+            if not in_flight_match and not attached_match:
+                return False
+            matched_run = self._in_flight_run_id if in_flight_match else self._attached_run_id
+            matched_action = self._active_action_id if in_flight_match else None
+            if attached_match:
+                self._attached_task_id = None
+                self._attached_run_id = None
+            self._token.set()
+            with self._execution:
+                self._backend.estop()
+                self._token = Event()
+                if self._audit:
+                    self._audit.record(
+                        AuditEvent(
+                            event_type="peer_pause",
+                            actor="bus",
+                            reason=reason,
+                            embodiment_id=self._backend.embodiment_id,
+                            task_id=task_id,
+                            run_id=matched_run,
+                            action_id=matched_action,
+                        )
+                    )
+            return True
 
     def release(self) -> None:
         with self._transition:
             if not self._human_active:
                 return
             self._token.set()
+            listeners = list(self._release_listeners)
             with self._execution:
                 self._token = Event()
                 self._human_active = False
@@ -98,6 +187,8 @@ class Arbiter:
                             embodiment_id=self._backend.embodiment_id,
                         )
                     )
+        for listener in listeners:
+            listener()
 
     def ensure_active(self, token: Event, *, manual: bool = False) -> None:
         if token.is_set() or token is not self._token or (self._human_active and not manual):
@@ -116,6 +207,8 @@ class Arbiter:
     ) -> dict[str, Any]:
         token = token or self._token
         manual = priority == Priority.HUMAN
+        current_ids = self.identity.current
+        action_id = self.identity.new_action_id()
         error = ""
         try:
             self.ensure_active(token, manual=manual)
@@ -132,6 +225,12 @@ class Arbiter:
                     self._backend.check_point = lambda pt: self._guard.check_point(pt, actor)
 
                 self._backend.cancel_event = token
+                self._active_action_id = action_id
+                self._in_flight_task_id = current_ids.task_id
+                self._in_flight_run_id = current_ids.run_id
+                if not manual:
+                    self._attached_task_id = current_ids.task_id
+                    self._attached_run_id = current_ids.run_id
                 try:
                     handler = self._handlers.get(tool_name)
                     if handler is not None:
@@ -156,6 +255,9 @@ class Arbiter:
                     self._backend.estop()
                     raise
                 finally:
+                    self._active_action_id = None
+                    self._in_flight_task_id = None
+                    self._in_flight_run_id = None
                     self._backend.cancel_event = None
                     self._backend.check_segment = None
                     self._backend.check_point = None
@@ -173,5 +275,8 @@ class Arbiter:
                         outcome="error" if error else "ok",
                         reason=error,
                         embodiment_id=self._backend.embodiment_id,
+                        task_id=current_ids.task_id,
+                        run_id=current_ids.run_id,
+                        action_id=action_id,
                     )
                 )

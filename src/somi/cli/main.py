@@ -249,12 +249,13 @@ def run(
                         continue
 
                     t0 = time.perf_counter()
-                    result = rt.brain.run(
-                        user_input,
-                        save_experience=False,
-                        on_event=on_event,
-                        replay_feedback=replay.feedback(),
-                    )
+                    with rt.arbiter.task_context(ids.task_id, ids.run_id):
+                        result = rt.brain.run(
+                            user_input,
+                            save_experience=False,
+                            on_event=on_event,
+                            replay_feedback=replay.feedback(),
+                        )
                 except SomiError as exc:
                     console.print(str(exc), markup=False)
                     continue

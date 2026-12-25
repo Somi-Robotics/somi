@@ -75,6 +75,12 @@ class PrivacyPolicy(BaseModel):
     default_data_level: DataLevel = "semantic"
 
 
+class CoordinationPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    peer_pause_on_takeover: bool = True
+
+
 class Charter(VersionedModel):
     """Human-readable safety & privacy charter (``charter.yaml``)."""
 
@@ -85,6 +91,7 @@ class Charter(VersionedModel):
     limits: MotionLimits = Field(default_factory=MotionLimits)
     forbidden_zones: list[ForbiddenZone] = Field(default_factory=list)
     privacy: PrivacyPolicy = Field(default_factory=PrivacyPolicy)
+    coordination: CoordinationPolicy = Field(default_factory=CoordinationPolicy)
 
     @classmethod
     def from_yaml(cls, path: Path) -> Charter:
