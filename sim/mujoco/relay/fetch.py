@@ -1,5 +1,6 @@
 """Fetch pinned MuJoCo assets on demand, checking Git blob IDs before writing."""
 
+import argparse
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +27,18 @@ def fetch(name: str) -> None:
         path.write_bytes(data)
 
 
+def selected_files(model: str) -> list[str]:
+    prefixes = {"vx300s": "trossen_vx300s/", "g1": "unitree_g1/", "all": ""}
+    files = [name for name in LOCK["files"] if name.startswith(prefixes[model])]
+    if not files:
+        raise ValueError(f"No pinned files found for {model}")
+    return files
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=("vx300s", "g1", "all"), default="all")
+    files = selected_files(parser.parse_args().model)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(fetch, LOCK["files"]))
-    print(f"Verified {len(LOCK['files'])} assets")
+        list(pool.map(fetch, files))
+    print(f"Verified {len(files)} assets")

@@ -81,6 +81,9 @@ class Guard:
                 else:
                     reject(key)
             value = values[key]
+            if value is None and not param.required:
+                values.pop(key, None)
+                continue
             allowed = {"float": (float, int), "int": (int,), "bool": (bool,), "str": (str,)}
             if type(value) not in allowed[param.type]:
                 reject(key)

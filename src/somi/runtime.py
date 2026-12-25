@@ -13,7 +13,13 @@ from somi.bus import SomiBus, SomiNode
 from somi.core.errors import ConfigError, PluginError, SomiError
 from somi.core.identity import IdentityScope, RobotIdentity
 from somi.guard import Charter, Guard
-from somi.hal import BodyProfile, MuJoCoArm6DOFBackend, MuJoCoTabletopBackend, RobotBackend
+from somi.hal import (
+    BodyProfile,
+    MuJoCoArm6DOFBackend,
+    MuJoCoTabletopBackend,
+    MuJoCoVX300SBackend,
+    RobotBackend,
+)
 from somi.memory import ExperienceEngine, MemoryStore
 from somi.memory.store import atomic_write
 from somi.reflect import approve_experience
@@ -26,6 +32,8 @@ CARTESIAN_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interfac
 CARTESIAN_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
 ARM6DOF_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 ARM6DOF_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
+VX300S_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "interface.yaml"
+VX300S_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "body.yaml"
 VISION_IF = REPO_ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
 EXP_ENGINE_IF = REPO_ROOT / "plugins" / "capabilities" / "experience_engine" / "interface.yaml"
 
@@ -73,9 +81,9 @@ class SomiRuntime:
         robot_id: str | None = None,
         world_id: str | None = None,
     ) -> SomiRuntime:
-        if body not in ("cartesian", "arm6dof"):
+        if body not in ("cartesian", "arm6dof", "vx300s"):
             raise ConfigError(
-                f"unknown body: {body!r} (expected 'cartesian' or 'arm6dof')",
+                f"unknown body: {body!r} (expected 'cartesian', 'arm6dof', or 'vx300s')",
                 body=body,
             )
         ensure_vault(space_dir)
@@ -89,8 +97,12 @@ class SomiRuntime:
                 raise
             brain_config = None
 
-        driver_if = ARM6DOF_IF if body == "arm6dof" else CARTESIAN_IF
-        body_yaml = ARM6DOF_BODY if body == "arm6dof" else CARTESIAN_BODY
+        if body == "vx300s":
+            driver_if, body_yaml = VX300S_IF, VX300S_BODY
+        elif body == "arm6dof":
+            driver_if, body_yaml = ARM6DOF_IF, ARM6DOF_BODY
+        else:
+            driver_if, body_yaml = CARTESIAN_IF, CARTESIAN_BODY
 
         registry = CapabilityRegistry()
         if vision:
@@ -108,9 +120,13 @@ class SomiRuntime:
             )
         )
         audit = AuditLogger(space_dir / "audit" / audit_filename, identity)
-        backend: RobotBackend = (
-            MuJoCoArm6DOFBackend(gui=gui) if body == "arm6dof" else MuJoCoTabletopBackend(gui=gui)
-        )
+        backend: RobotBackend
+        if body == "vx300s":
+            backend = MuJoCoVX300SBackend(gui=gui)
+        elif body == "arm6dof":
+            backend = MuJoCoArm6DOFBackend(gui=gui)
+        else:
+            backend = MuJoCoTabletopBackend(gui=gui)
         backend.identity = identity
         guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
         arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)

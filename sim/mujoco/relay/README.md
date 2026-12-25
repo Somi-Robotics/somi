@@ -1,6 +1,6 @@
 # Somi Relay · MuJoCo 模型资产
 
-在 Somi 项目根目录、已安装 MuJoCo 的 Python 环境下运行。首次下载约 43 MB，已有文件离线核对。脚本核对固定上游版本的 Git blob ID，遇到本地修改会停止，定制模型请另存。
+在 Somi 项目根目录、已安装 MuJoCo 的 Python 环境下运行。完整下载约 43 MB。仅运行单臂示例时可用 `python sim/mujoco/relay/fetch.py --model vx300s`，仅下载 G1 时用 `--model g1`，已有文件离线核对。脚本核对固定上游版本的 Git blob ID，遇到本地修改会停止，定制模型请另存。
 
 ```bash
 python sim/mujoco/relay/fetch.py
