@@ -1,0 +1,255 @@
+"""Bus adapter attaching a single SomiRuntime to a SomiBus."""
+
+from __future__ import annotations
+
+from collections import deque
+from threading import RLock
+from typing import TYPE_CHECKING, Any
+
+from somi.arbiter.arbiter import Priority
+from somi.audit.logger import AuditEvent
+from somi.bus.base import SomiBus
+from somi.bus.models import BusMessage, NodeDescriptor, Subscription
+from somi.core.errors import ConfigError, GuardRejectionError, SomiError
+
+if TYPE_CHECKING:
+    from somi.runtime import SomiRuntime
+
+_MAX_PAUSED_TASKS = 128
+
+
+class SomiNode:
+    """Exposes a :class:`SomiRuntime` on a :class:`SomiBus` while keeping local safety intact.
+
+    Every incoming remote tool call goes through the robot's own
+    ``IdentityScope -> Arbiter.dispatch -> Guard -> AuditLogger`` pipeline.
+    """
+
+    def __init__(self, runtime: SomiRuntime, bus: SomiBus) -> None:
+        robot_id = runtime.identity.robot.robot_id
+        if "__" in robot_id:
+            raise ConfigError(
+                f"robot_id must not contain '__': {robot_id!r}",
+                robot_id=robot_id,
+            )
+        self._runtime = runtime
+        self._bus = bus
+        self._robot_id = robot_id
+        self._world_id = runtime.identity.robot.world_id
+        self._lock = RLock()
+        self._paused_order: deque[str] = deque()
+        self._paused_tasks: set[str] = set()
+        self._closed = False
+
+        self._bus.register_node(self.descriptor())
+        self._subs: list[Subscription] = [
+            self._bus.advertise_service(f"robots/{robot_id}/call", self._handle_call),
+            self._bus.advertise_service(f"robots/{robot_id}/state", self._handle_state),
+            self._bus.advertise_service(f"robots/{robot_id}/pause_task", self._handle_pause),
+            self._bus.advertise_service(f"robots/{robot_id}/resume_task", self._handle_resume),
+            self._bus.advertise_service(f"robots/{robot_id}/finish_task", self._handle_finish),
+            self._bus.subscribe(f"worlds/{self._world_id}/events/takeover", self._on_peer_takeover),
+        ]
+        runtime.arbiter.add_takeover_listener(self._on_local_takeover)
+        runtime.arbiter.add_release_listener(self._on_local_release)
+
+    @property
+    def robot_id(self) -> str:
+        return self._robot_id
+
+    @property
+    def world_id(self) -> str:
+        return self._world_id
+
+    def descriptor(self) -> NodeDescriptor:
+        rt = self._runtime
+        return NodeDescriptor(
+            robot_id=self._robot_id,
+            world_id=self._world_id,
+            embodiment_id=rt.backend.embodiment_id,
+            mount_pose=rt.identity.robot.mount_pose,
+            tools=rt.registry.list_tools(),
+            capabilities=list(rt.body_profile.capabilities),
+            human_active=rt.arbiter.human_active,
+            active_task_id=rt.arbiter.active_task_id,
+        )
+
+    def _record_paused_task(self, task_id: str) -> None:
+        with self._lock:
+            if task_id in self._paused_tasks:
+                return
+            if len(self._paused_order) >= _MAX_PAUSED_TASKS:
+                oldest = self._paused_order.popleft()
+                self._paused_tasks.discard(oldest)
+            self._paused_order.append(task_id)
+            self._paused_tasks.add(task_id)
+
+    def _is_task_paused(self, task_id: str | None) -> bool:
+        if task_id is None:
+            return False
+        with self._lock:
+            return task_id in self._paused_tasks
+
+    def resume_task(self, task_id: str) -> bool:
+        """Explicitly clear a paused task latch once no peer remains in human takeover mode."""
+        if not task_id:
+            return False
+        for peer in self._bus.discover_nodes(world_id=self._world_id):
+            if peer.human_active:
+                raise GuardRejectionError(
+                    f"Cannot resume task {task_id!r} while {peer.robot_id!r} is in human takeover",
+                    rule="bus.peer_human_active",
+                )
+        with self._lock:
+            if task_id not in self._paused_tasks:
+                return False
+            self._paused_tasks.discard(task_id)
+            with_order = deque(t for t in self._paused_order if t != task_id)
+            self._paused_order = with_order
+            return True
+
+    def _on_local_takeover(self, interrupted_task_id: str | None, reason: str) -> None:
+        if self._closed:
+            return
+        self._bus.update_node(self.descriptor())
+        self._bus.publish(
+            f"worlds/{self._world_id}/events/takeover",
+            {
+                "robot_id": self._robot_id,
+                "task_id": interrupted_task_id,
+                "reason": reason,
+            },
+            sender_id=self._robot_id,
+            world_id=self._world_id,
+            task_id=interrupted_task_id,
+        )
+
+    def _on_local_release(self) -> None:
+        if self._closed:
+            return
+        self._bus.update_node(self.descriptor())
+
+    def _on_peer_takeover(self, message: BusMessage) -> None:
+        if self._closed or message.sender_id == self._robot_id:
+            return
+        if message.world_id != self._world_id:
+            return
+        if not self._runtime.guard.charter.coordination.peer_pause_on_takeover:
+            return
+        task_id = message.payload.get("task_id") or message.task_id
+        if not isinstance(task_id, str) or not task_id:
+            return
+        self._record_paused_task(task_id)
+        self._runtime.arbiter.pause_task(
+            task_id,
+            reason=f"peer takeover on {message.sender_id}",
+        )
+
+    def _handle_call(self, request: dict[str, Any]) -> dict[str, Any]:
+        tool = str(request["tool"])
+        args = dict(request.get("args", {}))
+        actor = str(request.get("actor", request.get("caller_id", "coordinator")))
+        priority = Priority(int(request.get("priority", Priority.BRAIN)))
+        task_id_raw = request.get("task_id")
+        task_id = str(task_id_raw) if task_id_raw is not None else None
+
+        rt = self._runtime
+        try:
+            with rt.identity.run(task_id=task_id) as ids:
+                if self._is_task_paused(task_id):
+                    reason = f"Task {task_id!r} paused due to peer takeover"
+                    rt.audit.record(
+                        AuditEvent(
+                            event_type="guard_reject",
+                            actor=actor,
+                            tool=tool,
+                            args=args,
+                            outcome="rejected",
+                            reason=reason,
+                            rule="bus.peer_takeover",
+                            embodiment_id=rt.backend.embodiment_id,
+                            task_id=ids.task_id,
+                            run_id=ids.run_id,
+                        )
+                    )
+                    raise GuardRejectionError(
+                        reason,
+                        rule="bus.peer_takeover",
+                        tool=tool,
+                    )
+                result = rt.arbiter.dispatch(tool, args, actor=actor, priority=priority)
+                resp: dict[str, Any] = {
+                    "ok": True,
+                    "result": result,
+                    "ids": ids.model_dump(),
+                }
+        except SomiError as exc:
+            resp = {
+                "ok": False,
+                "error": exc.to_dict(),
+                "code": exc.code,
+                "rule": getattr(exc, "rule", None),
+            }
+
+        self._bus.publish(
+            f"worlds/{self._world_id}/robots/{self._robot_id}/tool_call",
+            {
+                "tool": tool,
+                "actor": actor,
+                "ok": resp["ok"],
+                "code": resp.get("code"),
+            },
+            sender_id=self._robot_id,
+            world_id=self._world_id,
+            task_id=task_id,
+        )
+        return resp
+
+    def _handle_state(self, _request: dict[str, Any]) -> dict[str, Any]:
+        rt = self._runtime
+        state = rt.arbiter.dispatch("get_body_state", {}, actor="bus")
+        return {
+            **state,
+            "human_active": rt.arbiter.human_active,
+            "active_task_id": rt.arbiter.active_task_id,
+        }
+
+    def _handle_pause(self, request: dict[str, Any]) -> dict[str, Any]:
+        task_id = str(request.get("task_id", ""))
+        reason = str(request.get("reason", "peer takeover"))
+        if not task_id:
+            return {"paused": False, "reason": "missing task_id"}
+        self._record_paused_task(task_id)
+        paused = self._runtime.arbiter.pause_task(task_id, reason=reason)
+        return {"paused": paused, "task_id": task_id}
+
+    def _handle_resume(self, request: dict[str, Any]) -> dict[str, Any]:
+        task_id = str(request.get("task_id", ""))
+        if not task_id:
+            return {"ok": False, "resumed": False, "reason": "missing task_id"}
+        try:
+            resumed = self.resume_task(task_id)
+            return {"ok": True, "resumed": resumed, "task_id": task_id}
+        except SomiError as exc:
+            return {
+                "ok": False,
+                "resumed": False,
+                "error": exc.to_dict(),
+                "code": exc.code,
+                "rule": getattr(exc, "rule", None),
+            }
+
+    def _handle_finish(self, request: dict[str, Any]) -> dict[str, Any]:
+        task_id_raw = request.get("task_id")
+        task_id = str(task_id_raw) if task_id_raw else None
+        self._runtime.arbiter.unbind_task(task_id)
+        return {"ok": True, "task_id": task_id}
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for sub in self._subs:
+            sub.unsubscribe()
+        self._subs.clear()
+        self._bus.unregister_node(self._robot_id)
