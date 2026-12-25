@@ -4,10 +4,26 @@
 
 ## 开发流程
 
-1. Fork 并创建分支：`feat/…`、`fix/…`、`docs/…`
-2. 环境：`conda env create -f environment.yml && conda activate somi && make install`
-3. 推送前：`make check`
-4. 提交 PR 并填写模板
+1. 每个 PR 聚焦一项改动。外部贡献者可先 Fork，维护者可在主仓库创建分支。
+2. 从最新的 `main` 创建短期分支，例如 `git switch -c fix/gripper-contact`。
+3. 在仓库根目录依次运行 `conda env create -f environment.yml`、`conda activate somi` 和 `make install`。
+4. 运行 `make check` 和 `ruff format --check .`。涉及 VX300S 时先运行 `python sim/mujoco/relay/fetch.py --model vx300s`，确保模型测试实际执行。
+5. 向 `main` 提交 PR，关联相关 Issue，附测试结果并说明跳过的检查。提交和截图中请移除密钥、私有日志与用户空间数据。
+6. 审阅和 CI 通过后优先使用 **Squash and merge**。PR 标题遵循下方提交规范。确认其他 PR 不再依赖已合并的开发分支后清理该分支。
+
+## 分支命名
+
+用小写英文、一个斜杠和短横线，建议不超过 30 个字符。名称描述工作内容，开始开发时再创建分支。
+
+| 用途 | 示例 |
+|---|---|
+| 功能与修复 | `feat/body-model`、`fix/gripper-contact` |
+| 仿真与探索实验 | `sim/relay-cart`、`exp/wrist-vision` |
+| 日常维护 | `docs/quickstart`、`test/reachability`、`perf/rendering`、`refactor/runtime` |
+| 自动依赖更新 | `deps/ci-<摘要>`、`deps/python-<摘要>` |
+| 版本准备与紧急修复 | `release/0.1`、`hotfix/guard` |
+
+日常开发统一合入 `main`。需要并行维护多个版本时再建立发布分支。正式发布使用语义化版本标签，例如 `v0.1.0-alpha`，并维护[变更日志](../../CHANGELOG.md)。
 
 ## 提交信息（Conventional Commits）
 
@@ -18,7 +34,7 @@ fix(hal): 修复 MuJoCo 夹爪力单位
 
 ## 核心原则（Review 必查）
 
-- **单一出口**：一切动作经 Guard → 仲裁，插件不得直接操作后端。
+- **单一出口**：一切动作经 Arbiter → Guard → Backend，插件不得直接操作后端。
 - **单位与坐标系**：物理量禁止裸数字。
 - **格式带版本**：每个文件含 `schema: somi.<kind>/v<N>`。
 - **安全层不调用模型**：`somi.guard`、`somi.arbiter` 中禁止调用 LLM。
@@ -32,7 +48,7 @@ fix(hal): 修复 MuJoCo 夹爪力单位
 
 ## 规范 / 格式变更
 
-需先提交 [RFC](../rfcs/README.md)。
+涉及 `interface.yaml`、`charter.yaml`、经验文件格式或能力词汇的改动需先提交 [RFC](../rfcs/README.md)。
 
 ## 许可
 

@@ -1,0 +1,20 @@
+name: Experiment / 实验
+description: Propose or reproduce a simulation experiment / 设计或复现仿真实验
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question and comparison / 问题与对照组
+    validations: { required: true }
+  - type: textarea
+    id: setup
+    attributes:
+      label: Reproduction setup / 复现条件
+      description: Revision, body, scene, seed, model and commands / 版本、本体、场景、种子、模型和命令
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Metrics and evidence / 指标与证据
+      description: Define success and include failures or unknowns. Remove private data / 明确成功条件，保留失败和未知结果，移除私人数据
+    validations: { required: true }

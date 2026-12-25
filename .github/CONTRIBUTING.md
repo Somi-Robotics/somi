@@ -6,10 +6,26 @@ Thanks for your interest in Somi!
 
 ## Development workflow
 
-1. Fork and branch: `feat/…`, `fix/…`, `docs/…`
-2. Set up: `conda env create -f environment.yml && conda activate somi && make install`
-3. Before pushing: `make check`
-4. Open a pull request and fill in the template
+1. Pick a focused change. External contributors can fork Somi. Maintainers can branch in this repository.
+2. Start from the latest `main` and create a short-lived branch, for example `git switch -c fix/gripper-contact`.
+3. Run `conda env create -f environment.yml`, `conda activate somi` and `make install` from the repository root.
+4. Run `make check` and `ruff format --check .`. For VX300S changes, first run `python sim/mujoco/relay/fetch.py --model vx300s` so the asset tests run.
+5. Open a PR against `main`. Link related issues, include test results and flag any skipped checks. Keep credentials, private logs and local vaults out of diffs and screenshots.
+6. After review and passing checks, prefer **Squash and merge**. Use a Conventional Commit title for the PR. Delete the merged topic branch once no other PR depends on it.
+
+## Branch names
+
+Use lowercase English words, one slash and hyphens. Aim for 30 characters or fewer. Describe the change, not the author. Create branches only when work starts.
+
+| Purpose | Examples |
+|---|---|
+| Features and fixes | `feat/body-model`, `fix/gripper-contact` |
+| Simulation and experiments | `sim/relay-cart`, `exp/wrist-vision` |
+| Maintenance | `docs/quickstart`, `test/reachability`, `perf/rendering`, `refactor/runtime` |
+| Automated dependencies | `deps/ci-<digest>`, `deps/python-<digest>` |
+| Release preparation and urgent patches | `release/0.1`, `hotfix/guard` |
+
+Keep `main` as the default integration branch. Use release branches only for parallel maintenance. Mark published versions with SemVer tags such as `v0.1.0-alpha` and record changes in [CHANGELOG](../CHANGELOG.md).
 
 ## Commit messages (Conventional Commits)
 
@@ -21,7 +37,7 @@ docs(spec): clarify interface.yaml v1 fields
 
 ## Core principles (checked in review)
 
-- **Single exit** — every action goes through Guard → Arbiter. Plugins never touch backends directly.
+- **Single exit** — every action goes through Arbiter → Guard → Backend. Plugins never touch backends directly.
 - **Units and frames** — no bare numbers for physical quantities.
 - **Versioned formats** — every file carries `schema: somi.<kind>/v<N>`.
 - **Safety never calls a model** — no LLM calls inside `somi.guard` or `somi.arbiter`.
