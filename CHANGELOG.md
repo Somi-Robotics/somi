@@ -7,7 +7,17 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ### Changed
 - Human takeover cancels pending motion and planning. Use `/takeover` before `/nudge`.
   Releasing control does not resume the interrupted task.
+- Task control now tracks separate `task_id`, `run_id`, and `action_id` lifecycles so human
+  takeover during LLM thinking gaps still pauses same-task peers.
 - `somi init --force` restores missing template files and preserves existing data.
+- `examples/pick_place_demo.py` now executes through `Arbiter -> Guard -> Backend`, supports
+  `--body cartesian | arm6dof | vx300s`, verifies `holding_object` on `vx300s`, and aborts if the
+  intentional out-of-range check is not rejected.
+- `examples/llm_pick_place.py` now defaults to `vx300s`, adds `--space` and `--no-task-hints`,
+  distinguishes model replies from turn-limit exhaustion (non-zero exit), and removes forced
+  `os._exit(0)` on GUI teardown so exceptions are never masked.
+- Updated bilingual READMEs to reflect Phase 1 status, architecture models, and quick-start
+  pick-and-place commands (including on-demand `vx300s` asset fetching).
 - New experience notes embed replay steps and scene observations. Legacy notes remain
   readable. Old task-name JSON caches are ignored. Run and review the task again
   to enable replay. Editing a reviewed note invalidates its replay approval.
@@ -17,6 +27,26 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   do not establish physical safety or verify arbitrary task goals.
 
 ### Added
+- Multi-robot communication bus (`somi.bus`): transport-agnostic `SomiBus` abstraction,
+  thread-safe `InMemoryBus` (topic pub/sub, services, node discovery), `SomiNode` runtime
+  adapter, and `BusToolRouter` with `<robot_id>__<tool_name>` namespaced tool aggregation
+- Coordinated same-task peer pause (`CoordinationPolicy.peer_pause_on_takeover`), explicit
+  `resume_task` / `finish_task` bus services, and `peer_pause` audit events
+- Multi-robot instance identity schema (`robot_id`, `world_id`, `mount_pose`), `IdentityScope`,
+  and scoped `task_id` / `run_id` / `action_id` correlation across runtime, CLI, TUI, and audit logs
+- Relay-aligned Trossen ViperX 300S backend (`sim_vx300s_v1`, `body="vx300s"`): uses unmodified
+  pinned Menagerie meshes with on-demand `sim/mujoco/relay/fetch.py --model vx300s`, optional
+  gripper `yaw_rad` rotation, static gravity feedforward, swept-link forbidden-zone preflight,
+  9-pad `holding_object` contact detection, and first-person `wrist_cam` (+ `top_cam`, `side_cam`)
+- Standalone `vx300s` GitHub Actions CI job with cached Menagerie arm assets and OSMesa rendering
+- Somi Relay four-robot static & S-curve transport scene (`sim/mujoco/relay/`), pinned Menagerie
+  asset lock/verification, parameterized solid-bottom cup/peg fixtures (`fixture.py`), and
+  rendering quality presets (`--quality fast | balanced | high`)
+- Public repository boundary guard (`scripts/check_public_tree.py`) integrated into CI
+- Draft RFCs and updated bilingual architecture documentation:
+  - `RFC-0001`: Embodiment Model, Controller boundary, and runtime-bound Capability Contracts
+  - `RFC-0002`: Local-first spatial reference frames, uncertainty-inflated Guard envelopes, and
+    four-level spatial epistemic confidence
 - Project skeleton, Apache-2.0 license, governance files (CoC, security, contributing)
 - Bilingual documentation (English canonical, Simplified Chinese)
 - CI (lint, type check, tests on Python 3.10–3.12), pre-commit, Makefile
@@ -34,6 +64,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - TUI interactive `/` slash-command popup menu, per-turn `📋 Copy` buttons, and `/copy` full-session clipboard export
 
 ### Fixed
+- Preserved owning `robot_id` / `world_id` and explicit `task_id` / `run_id` / `action_id` in
+  `AuditLogger.record()` during cross-thread bus callbacks
+- Eliminated timing flake in `test_charter_can_disable_peer_pause` using explicit start/release/cancel events
+- Allowed optional (`required: false`) interface parameters passed explicitly as `null` to normalize cleanly in `Guard`
+- Removed forced `os._exit(0)` in `somi run`, `somi tui`, and demo scripts so GUI exit errors surface cleanly
 - Prevented 6-DOF arm links from interfering with blue-cube RGB-D color segmentation
 - Enabled real physical collisions on 6-DOF arm links (`link2`–`link5`, `wrist_palm`) with adjacent joint exclusions and swept-link forbidden-zone preflight checks
 - Marked read-only query tools (`check_reachability`, `get_body_state`, etc.) so `Guard` no longer rejects harmless queries while still enforcing all motion bounds
