@@ -23,11 +23,13 @@ Somi 是一个**本地优先、接口自描述、模型不可信假设**的开�
 ## 架构
 
 ```text
-L5 交互层   CLI · 人工接管 · 经验审阅
-L4 认知层   Brain(LLM) · 经验检索 · 反思
-L3 接口层   能力注册表 · MCP Tool Server
-L2 安全层   Guard · 仲裁(Human > Guard > Cache > Brain) · 审计
-L1 执行层   Driver / Capability 插件 · 后端(MuJoCo → ROS 2 → 真机)
+L5 交互层        CLI / TUI · 人工接管 · 经验审阅
+L4 认知层        Brain(LLM) · 经验引擎 · 轨迹缓存
+L3 接口与契约    能力注册表 · 运行时绑定契约 · MCP Tool Server
+L2 安全与仲裁    Guard · 仲裁(Human > Guard > Cache > Brain) · 审计
+L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS 2 → 真机)
+                 （可选 SomiBus 支持多机器人节点发现与路由）
+横切基础模型     Embodiment Model · Spatial Model（局部优先） · 最小 World Model
 ```
 
 详见 [docs/zh-CN/architecture](docs/zh-CN/architecture/README.md)。

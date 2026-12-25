@@ -28,11 +28,13 @@ Somi is an open, **local-first**, **self-describing** and **model-untrusted** ru
 ## Architecture
 
 ```text
-L5 Interaction    CLI · human takeover · experience review
-L4 Cognition      Brain (LLM) · experience retrieval · reflection
-L3 Interface      capability registry · MCP tool server
-L2 Safety         Guard · arbiter (Human > Guard > Cache > Brain) · audit
-L1 Execution      driver / capability plugins · backends (MuJoCo → ROS 2 → hardware)
+L5 Interaction            CLI / TUI · human takeover · experience review
+L4 Cognition              Brain (LLM) · Experience Engine · trajectory cache
+L3 Interface & Contracts  capability registry · runtime-bound contracts · MCP
+L2 Safety & Arbitration   Guard · Arbiter (Human > Guard > Cache > Brain) · Audit
+L1 Execution & Control    Driver / Capability · Controller · Body HAL (MuJoCo → ROS 2 → hardware)
+                          (+ optional SomiBus for multi-robot node discovery & routing)
+Cross-cutting models      Embodiment Model · Spatial Model (local-first) · minimal World Model
 ```
 
 See [docs/en/architecture](docs/en/architecture/README.md).
