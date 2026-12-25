@@ -1,0 +1,20 @@
+name: Robot integration / 身体接入
+description: Propose a new robot or simulator backend / 提议接入机器人或仿真后端
+body:
+  - type: textarea
+    id: platform
+    attributes:
+      label: Body and backend / 身体与后端
+      description: Include model, simulator or hardware, source and asset license / 型号、仿真器或硬件、来源及资产许可
+    validations: { required: true }
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Controls and observations / 控制与感知
+      description: Joints, sensors, units, frames, limits and stop behavior / 关节、传感器、单位、参考系、限制与停止行为
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Minimal test and expected result / 最小测试与预期结果
+    validations: { required: true }
