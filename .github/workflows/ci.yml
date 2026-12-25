@@ -13,8 +13,8 @@ jobs:
   lint:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.10" }
       - run: pip install -e ".[dev]"
       - run: python scripts/check_public_tree.py
@@ -31,9 +31,9 @@ jobs:
     env:
       MUJOCO_GL: osmesa
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y libosmesa6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "${{ matrix.python-version }}" }
       - run: pip install -e ".[dev]"
       - run: pytest --cov=somi --cov-report=xml
@@ -43,12 +43,12 @@ jobs:
     env:
       MUJOCO_GL: osmesa
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.10" }
       - run: sudo apt-get update && sudo apt-get install -y libosmesa6
       - run: pip install -e ".[dev]"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: sim/mujoco/relay/vendor/trossen_vx300s
           key: vx300s-${{ hashFiles('sim/mujoco/relay/menagerie.lock.json') }}
