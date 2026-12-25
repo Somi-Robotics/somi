@@ -1,4 +1,12 @@
 repos:
+  - repo: local
+    hooks:
+      - id: public-tree
+        name: Check public Git index
+        entry: python3 scripts/check_public_tree.py
+        language: system
+        always_run: true
+        pass_filenames: false
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
