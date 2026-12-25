@@ -199,6 +199,15 @@ class MuJoCoArm6DOFBackend(MuJoCoBaseBackend):
             "motion": {"estopped": self._estopped},
         }
 
+    def _orientation_error_rad(self) -> float:
+        """Compute angular error (rad) between current ``_ik_data`` gripper Z and downward."""
+        cur_z = self._ik_data.site_xmat[self._site_id].reshape(3, 3)[:, 2]
+        nz = float(np.linalg.norm(cur_z))
+        if nz < 1e-9:
+            return 0.0
+        cos_theta = float(np.clip(np.dot(cur_z / nz, np.array([0.0, 0.0, -1.0])), -1.0, 1.0))
+        return round(float(np.arccos(cos_theta)), 4)
+
     def check_reachability(self, x: float, y: float, z: float) -> dict[str, Any]:
         """Non-executing IK reachability check (does not move the robot)."""
         target = np.array([x, y, z], dtype=np.float64)
@@ -207,21 +216,44 @@ class MuJoCoArm6DOFBackend(MuJoCoBaseBackend):
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)
+            ori_err = self._orientation_error_rad()
             return {
                 "reachable": True,
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "estimated_error_m": err,
+                "orientation_error_rad": ori_err,
+                "failure_kind": None,
                 "reason": "IK converged within tolerance",
             }
-        except PluginError as exc:
+        except PluginError:
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)
+            ori_err = self._orientation_error_rad()
+            if err >= 0.015:
+                kind = "position_unreachable"
+                reason = (
+                    f"Target position unreachable (pos_err={err:.4f}m, ori_err={ori_err:.4f}rad)"
+                )
+            elif ori_err >= 0.02:
+                kind = "orientation_unreachable"
+                reason = (
+                    "Target position reachable but downward orientation cannot be satisfied "
+                    f"within joint limits (ori_err={ori_err:.4f}rad)"
+                )
+            else:
+                kind = "ik_not_converged"
+                reason = (
+                    "IK did not converge within tolerance "
+                    f"(pos_err={err:.4f}m, ori_err={ori_err:.4f}rad)"
+                )
             return {
                 "reachable": False,
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "estimated_error_m": err,
-                "reason": exc.message,
+                "orientation_error_rad": ori_err,
+                "failure_kind": kind,
+                "reason": reason,
             }
 
     def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:

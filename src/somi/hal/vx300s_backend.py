@@ -277,9 +277,10 @@ class MuJoCoVX300SBackend(MuJoCoBaseBackend):
         return float(math.atan2(y_axis[1], y_axis[0]))
 
     def _detect_held_object(self) -> str | None:
-        """Detect object held across all 9 collision pads on each ViperX finger."""
+        """Detect movable object held across all 9 collision pads on each ViperX finger."""
         if self._left_finger_bid < 0 or self._right_finger_bid < 0:
             return None
+        robot_root_id = int(self._model.body_rootid[self._left_finger_bid])
         left_hits: set[str] = set()
         right_hits: set[str] = set()
         for i in range(int(self._data.ncon)):
@@ -288,13 +289,13 @@ class MuJoCoVX300SBackend(MuJoCoBaseBackend):
             b2 = int(self._model.geom_bodyid[int(con.geom2)])
             if b1 == self._left_finger_bid or b2 == self._left_finger_bid:
                 other = b2 if b1 == self._left_finger_bid else b1
-                if other != self._right_finger_bid:
+                if self._is_graspable_body(other, robot_root_id):
                     name = mujoco.mj_id2name(self._model, mujoco.mjtObj.mjOBJ_BODY, other)
                     if name:
                         left_hits.add(name)
             if b1 == self._right_finger_bid or b2 == self._right_finger_bid:
                 other = b2 if b1 == self._right_finger_bid else b1
-                if other != self._left_finger_bid:
+                if self._is_graspable_body(other, robot_root_id):
                     name = mujoco.mj_id2name(self._model, mujoco.mjtObj.mjOBJ_BODY, other)
                     if name:
                         right_hits.add(name)
@@ -492,6 +493,27 @@ class MuJoCoVX300SBackend(MuJoCoBaseBackend):
             "motion": {"estopped": self._estopped},
         }
 
+    def _orientation_error_rad(self, yaw_rad: float | None) -> float:
+        """Compute worst-case angular error (rad) of current ``_ik_data`` pinch pose."""
+
+        def _angle(a: Any, b: Any) -> float:
+            na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+            if na < 1e-9 or nb < 1e-9:
+                return 0.0
+            return float(math.acos(float(np.clip(np.dot(a / na, b / nb), -1.0, 1.0))))
+
+        cur_mat = self._ik_data.site_xmat[self._site_id].reshape(3, 3)
+        tilt_err = _angle(cur_mat[:, 0], np.array([0.0, 0.0, -1.0], dtype=np.float64))
+        yaw_err = (
+            _angle(
+                cur_mat[:, 1],
+                np.array([math.cos(yaw_rad), math.sin(yaw_rad), 0.0], dtype=np.float64),
+            )
+            if yaw_rad is not None
+            else 0.0
+        )
+        return round(max(tilt_err, yaw_err), 4)
+
     def check_reachability(
         self, x: float, y: float, z: float, yaw_rad: float | None = None
     ) -> dict[str, Any]:
@@ -501,23 +523,46 @@ class MuJoCoVX300SBackend(MuJoCoBaseBackend):
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)
+            ori_err = self._orientation_error_rad(yaw_rad)
             return {
                 "reachable": True,
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "yaw_rad": round(yaw_rad, 4) if yaw_rad is not None else None,
                 "estimated_error_m": err,
+                "orientation_error_rad": ori_err,
+                "failure_kind": None,
                 "reason": "IK converged within tolerance",
             }
-        except PluginError as exc:
+        except PluginError:
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)
+            ori_err = self._orientation_error_rad(yaw_rad)
+            if err >= 0.015:
+                kind = "position_unreachable"
+                reason = (
+                    f"Target position unreachable (pos_err={err:.4f}m, ori_err={ori_err:.4f}rad)"
+                )
+            elif ori_err >= 0.02:
+                kind = "orientation_unreachable"
+                reason = (
+                    "Target position reachable but requested orientation/yaw cannot be satisfied "
+                    f"within joint limits (ori_err={ori_err:.4f}rad; try adjusting yaw_rad)"
+                )
+            else:
+                kind = "ik_not_converged"
+                reason = (
+                    "IK did not converge within tolerance "
+                    f"(pos_err={err:.4f}m, ori_err={ori_err:.4f}rad)"
+                )
             return {
                 "reachable": False,
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "yaw_rad": round(yaw_rad, 4) if yaw_rad is not None else None,
                 "estimated_error_m": err,
-                "reason": exc.message,
+                "orientation_error_rad": ori_err,
+                "failure_kind": kind,
+                "reason": reason,
             }
 
     def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:

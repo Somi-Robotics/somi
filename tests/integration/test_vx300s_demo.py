@@ -84,10 +84,40 @@ def test_vx300s_yaw_wrist_cam_and_guard_preflight(tmp_path: Path) -> None:
             "check_reachability", {"x": 0.20, "y": 0.20, "z": 0.18, "yaw_rad": None}
         )
         assert reach_null["reachable"] is True
+        assert reach_null["failure_kind"] is None
 
-        # Unreachable pose returns False cleanly without throwing
+        # Experiment E regression: position reachable, yaw=0 orientation unreachable
+        ori_bad = rt.arbiter.dispatch(
+            "check_reachability", {"x": -0.05, "y": 0.25, "z": 0.14, "yaw_rad": 0.0}
+        )
+        assert ori_bad["reachable"] is False
+        assert ori_bad["failure_kind"] == "orientation_unreachable"
+        assert ori_bad["orientation_error_rad"] > 0.02
+        assert "yaw" in ori_bad["reason"]
+
+        ori_ok = rt.arbiter.dispatch(
+            "check_reachability", {"x": -0.05, "y": 0.25, "z": 0.14, "yaw_rad": math.pi / 2}
+        )
+        assert ori_ok["reachable"] is True
+        assert ori_ok["failure_kind"] is None
+
+        # Unreachable pose returns position_unreachable cleanly without throwing
         far = rt.arbiter.dispatch("check_reachability", {"x": 0.55, "y": 0.55, "z": 0.55})
         assert far["reachable"] is False
+        assert far["failure_kind"] == "position_unreachable"
+        assert far["estimated_error_m"] > 0.1
+
+        # Experiment G regression: closing fingers against static table must NOT report 'world'
+        rt.arbiter.dispatch(
+            "move_to_pose", {"x": 0.0, "y": 0.10, "z": 0.12, "yaw_rad": 0.0, "speed_scale": 0.4}
+        )
+        rt.arbiter.dispatch(
+            "move_to_pose", {"x": 0.0, "y": 0.10, "z": 0.03, "yaw_rad": 0.0, "speed_scale": 0.3}
+        )
+        rt.arbiter.dispatch("set_gripper", {"state": "close", "force_limit": 20.0})
+        empty_state = rt.arbiter.dispatch("get_body_state", {})
+        assert empty_state["gripper"]["holding_object"] is None
+        rt.arbiter.dispatch("set_gripper", {"state": "open", "force_limit": 20.0})
 
         # Swept-link forbidden zone around elevated upper_forearm_link blocks move
         elbow_pos = rt.backend._body_pos("upper_forearm_link")  # type: ignore[attr-defined]
