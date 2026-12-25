@@ -18,7 +18,7 @@ Somi 是一个**本地优先、接口自描述、模型不可信假设**的开�
 - 🔌 **换身、换脑，不换魂**：Driver / Capability / Brain 都是插件，经验永远属于你。
 
 > [!WARNING]
-> 当前处于 **Phase 0（骨架与规范）**，API 与文件格式可能随时变化，请勿用于真机。
+> 当前处于 **Phase 1（仿真原型，验收中）**，API 与文件格式可能随时变化，请勿用于真机。
 
 ## 架构
 
@@ -43,6 +43,24 @@ conda env create -f environment.yml
 conda activate somi
 make check                  # 代码检查 + 类型检查 + 测试
 somi --lang zh-CN version   # 切换命令行语言（或设置 SOMI_LANG=zh-CN）
+```
+
+## 运行抓放示例
+
+从仓库根目录运行。默认笛卡尔臂无需模型密钥或额外资产。VX300S 只需下载一次机械臂模型，重复执行下载命令会校验已有文件。
+
+```bash
+python examples/pick_place_demo.py
+python sim/mujoco/relay/fetch.py --model vx300s
+python examples/pick_place_demo.py --body vx300s
+```
+
+脚本会打印越界拒绝与方块终态。桌面环境可加 `--gui`，无窗口环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。
+
+大模型示例默认使用 VX300S。按 `.env.example` 配置模型服务，运行会向该服务发送请求。以下命令关闭任务步骤提示，并为每次运行创建独立空间。模型回复仍需独立判分，达到轮次上限时返回非零状态。
+
+```bash
+python examples/llm_pick_place.py --vision --no-task-hints --space "$(mktemp -d)/space"
 ```
 
 ## 审阅经验和轨迹
@@ -85,8 +103,8 @@ tests/                测试
 
 | 阶段 | 内容 | 状态 |
 | :-- | :-- | :-- |
-| 0 | 骨架、规范 v0.1、MuJoCo 抓放场景 | 🚧 |
-| 1 | MVP 闭环：接口 → LLM → Guard → 接管 → 经验 | ⏳ |
+| 0 | 骨架、规范 v0.1、MuJoCo 抓放场景 | ✅ |
+| 1 | MVP 闭环：接口 → LLM → Guard → 接管 → 经验 | 🚧 |
 | 2 | 第二本体、通信总线、插件化、权限与隐私 | ⏳ |
 | 3 | 真机、开发者工具、社区 | ⏳ |
 

@@ -23,7 +23,7 @@ Somi is an open, **local-first**, **self-describing** and **model-untrusted** ru
 - 🔌 **Swap the body, swap the brain, keep the soul** — drivers, capabilities and brains are plugins; your experience stays yours.
 
 > [!WARNING]
-> Somi is in **Phase 0 (skeleton & specs)**. APIs and file formats will change without notice. Do not use on real hardware yet.
+> Somi is in **Phase 1 (simulation prototype under evaluation)**. APIs and file formats will change without notice. Do not use on real hardware yet.
 
 ## Architecture
 
@@ -49,6 +49,24 @@ conda activate somi
 make check          # lint + type check + tests
 somi version
 somi --lang zh-CN version   # switch CLI language
+```
+
+## Run a pick-and-place demo
+
+Run from the repository root. The default Cartesian arm needs no API key or extra assets. Fetch the VX300S arm once and rerun the fetch command to verify local files.
+
+```bash
+python examples/pick_place_demo.py
+python sim/mujoco/relay/fetch.py --model vx300s
+python examples/pick_place_demo.py --body vx300s
+```
+
+The script prints the rejected command and final cube position. Add `--gui` on a desktop. Headless runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library.
+
+The LLM example defaults to VX300S. Configure the provider using `.env.example`. This sends requests to the provider. The following command disables task hints and creates a fresh workspace for each run. Evaluate the outcome independently of the model reply. Exhausting the turn budget returns a nonzero exit status.
+
+```bash
+python examples/llm_pick_place.py --vision --no-task-hints --space "$(mktemp -d)/space"
 ```
 
 ## Review knowledge and trajectories
@@ -84,8 +102,8 @@ tests/                unit & integration tests
 
 | Phase | Scope | Status |
 | :-- | :-- | :-- |
-| 0 | Skeleton, specs v0.1, MuJoCo pick-and-place scene | 🚧 |
-| 1 | MVP loop: interface → LLM → Guard → takeover → experience | ⏳ |
+| 0 | Skeleton, specs v0.1, MuJoCo pick-and-place scene | ✅ |
+| 1 | MVP loop: interface → LLM → Guard → takeover → experience | 🚧 |
 | 2 | Second embodiment, comms bus, plugins, permissions & privacy | ⏳ |
 | 3 | Real hardware, developer tooling, community | ⏳ |
 
