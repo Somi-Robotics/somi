@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import shutil
 import subprocess
 import time
@@ -663,5 +662,3 @@ class SomiTUI(App[None]):
     def on_unmount(self) -> None:
         self._arbiter.takeover("TUI shutdown")
         self._backend.close()
-        if self._gui:
-            os._exit(0)

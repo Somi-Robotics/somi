@@ -11,10 +11,12 @@ from somi.hal.body_profile import (
 )
 from somi.hal.mujoco_backend import DEFAULT_SCENE, MuJoCoTabletopBackend
 from somi.hal.mujoco_base import MuJoCoBaseBackend
+from somi.hal.vx300s_backend import VX300S_VENDOR_XML, MuJoCoVX300SBackend
 
 __all__ = [
     "ARM6DOF_SCENE",
     "DEFAULT_SCENE",
+    "VX300S_VENDOR_XML",
     "BodyIdentity",
     "BodyMotion",
     "BodyProfile",
@@ -23,5 +25,6 @@ __all__ = [
     "MuJoCoArm6DOFBackend",
     "MuJoCoBaseBackend",
     "MuJoCoTabletopBackend",
+    "MuJoCoVX300SBackend",
     "RobotBackend",
 ]

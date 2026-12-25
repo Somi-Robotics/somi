@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import platform
 import shutil
 import sys
@@ -101,7 +100,9 @@ def init(
 @app.command(help="Interactive multi-turn robot session / 交互式多轮控制会话")
 def run(
     space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
-    body: str = typer.Option("cartesian", "--body", help="Robot body: cartesian | arm6dof"),
+    body: str = typer.Option(
+        "cartesian", "--body", help="Robot body: cartesian | arm6dof | vx300s"
+    ),
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(
         False,
@@ -293,14 +294,12 @@ def run(
                     )
     finally:
         rt.close()
-        if gui:
-            os._exit(0)
 
 
 @app.command(help="Full-screen TUI (OpenCode/Antigravity style) / 全屏终端图形界面")
 def tui(
     space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
-    body: str = typer.Option("arm6dof", "--body", help="Robot body: cartesian | arm6dof"),
+    body: str = typer.Option("arm6dof", "--body", help="Robot body: cartesian | arm6dof | vx300s"),
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(True, "--vision/--no-vision", help="Pure-vision RGB-D mode"),
     max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),

@@ -8,14 +8,14 @@ tools:
     summary: >-
       Detect tabletop objects (center pos_m, size_m, top_z_m) purely from RGB-D camera
       in base_link frame (+x=right, -x=left, +y=up/back, -y=down/front, +z=up).
-      Use 'side_cam' (on arm6dof) to inspect occluded, fallen, or held objects.
+      Use 'wrist_cam' (on vx300s) for close-up first-person views or 'side_cam' to inspect occlusion.
     capability: perception.detect
     params:
       camera:
         type: str
         default: top_cam
         required: false
-        description: "'top_cam' (overhead) or 'side_cam' (angled side view)"
+        description: "'top_cam' (overhead), 'side_cam' (angled side view), or 'wrist_cam' (on vx300s)"
     safety: { risk: low, requires_trust: L1, read_only: true }
     examples:
       - { call: "detect_objects_vision()", note: overhead tabletop scan }

@@ -1,0 +1,182 @@
+"""Integration tests for the Somi Relay-aligned ViperX 300S backend and upgraded demos."""
+
+from __future__ import annotations
+
+import importlib.util
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from somi.audit import AuditLogger
+from somi.brain import BrainConfig, OpenAIBrain
+from somi.core.errors import GuardRejectionError
+from somi.guard import AxisLimit, ForbiddenZone
+from somi.hal import VX300S_VENDOR_XML
+from somi.runtime import SomiRuntime
+
+ROOT = Path(__file__).resolve().parents[2]
+PICK_PLACE_DEMO = ROOT / "examples" / "pick_place_demo.py"
+
+
+def _load_demo_module():
+    spec = importlib.util.spec_from_file_location("pick_place_demo", PICK_PLACE_DEMO)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_pick_place_demo_cartesian_uses_arbiter_and_audits(tmp_path: Path) -> None:
+    demo = _load_demo_module()
+    audit_path = tmp_path / "cart.jsonl"
+    final_scene = demo.run_demo(body="cartesian", gui=False, audit_path=audit_path)
+    cube = final_scene["red_cube"]["pos_m"]
+    tray = final_scene["tray"]["pos_m"]
+    assert math.hypot(cube[0] - tray[0], cube[1] - tray[1]) < 0.05
+
+    events = AuditLogger(audit_path).read_all()
+    assert any(e.event_type == "guard_reject" for e in events)
+    assert any(e.event_type == "tool_call" and e.action_id is not None for e in events)
+
+
+@pytest.mark.skipif(
+    not VX300S_VENDOR_XML.exists(),
+    reason="Menagerie vx300s vendor assets not fetched locally",
+)
+def test_vx300s_yaw_wrist_cam_and_guard_preflight(tmp_path: Path) -> None:
+    rt = SomiRuntime.build(
+        space_dir=tmp_path / "space",
+        body="vx300s",
+        vision=True,
+        include_task_hints=False,
+        require_brain=False,
+    )
+    try:
+        assert rt.backend.embodiment_id == "sim_vx300s_v1"
+
+        # Verify pure-vision cameras: top_cam, side_cam, and first-person wrist_cam
+        top = rt.arbiter.dispatch("detect_objects_vision", {"camera": "top_cam"})["objects"]
+        side = rt.arbiter.dispatch("detect_objects_vision", {"camera": "side_cam"})["objects"]
+        assert {"red_cube", "blue_cube", "yellow_cup", "tray"}.issubset(top.keys())
+        assert "red_cube" in side
+
+        # Move above red_cube with yaw_rad=0.0, verify wrist_cam & orientation
+        ok_yaw0 = rt.arbiter.dispatch(
+            "move_to_pose", {"x": 0.25, "y": 0.20, "z": 0.16, "yaw_rad": 0.0, "speed_scale": 0.5}
+        )
+        assert math.dist(ok_yaw0["reached_pos_m"], [0.25, 0.20, 0.16]) < 0.03
+        assert abs(math.sin(ok_yaw0["gripper_yaw_rad"])) < 0.15
+
+        wrist = rt.arbiter.dispatch("detect_objects_vision", {"camera": "wrist_cam"})["objects"]
+        assert "red_cube" in wrist
+
+        # Rotate gripper by +90 deg (yaw_rad=pi/2) and confirm finger axis rotates cleanly
+        ok_yaw90 = rt.arbiter.dispatch(
+            "move_to_pose",
+            {"x": 0.25, "y": 0.20, "z": 0.16, "yaw_rad": math.pi / 2, "speed_scale": 0.5},
+        )
+        assert abs(math.cos(ok_yaw90["gripper_yaw_rad"])) < 0.15
+
+        # Explicit null optional yaw_rad must normalize cleanly
+        reach_null = rt.arbiter.dispatch(
+            "check_reachability", {"x": 0.20, "y": 0.20, "z": 0.18, "yaw_rad": None}
+        )
+        assert reach_null["reachable"] is True
+
+        # Unreachable pose returns False cleanly without throwing
+        far = rt.arbiter.dispatch("check_reachability", {"x": 0.55, "y": 0.55, "z": 0.55})
+        assert far["reachable"] is False
+
+        # Swept-link forbidden zone around elevated upper_forearm_link blocks move
+        elbow_pos = rt.backend._body_pos("upper_forearm_link")  # type: ignore[attr-defined]
+        zone = ForbiddenZone(
+            name="overhead_pipe",
+            x=AxisLimit(min=elbow_pos[0] - 0.05, max=elbow_pos[0] + 0.05),
+            y=AxisLimit(min=elbow_pos[1] - 0.05, max=elbow_pos[1] + 0.05),
+            z=AxisLimit(min=elbow_pos[2] - 0.05, max=elbow_pos[2] + 0.05),
+        )
+        rt.guard._charter = rt.charter.model_copy(update={"forbidden_zones": [zone]})
+        with pytest.raises(GuardRejectionError, match="overhead_pipe"):
+            rt.arbiter.dispatch("move_to_pose", {"x": 0.20, "y": 0.20, "z": 0.18})
+
+        # Verify BodyProfile summary in prompt mentions orientation_control and wrist_cam
+        brain = OpenAIBrain(
+            config=BrainConfig(api_key="test"),
+            registry=rt.registry,
+            arbiter=rt.arbiter,
+            embodiment_id=rt.backend.embodiment_id,
+            body_profile=rt.body_profile,
+            charter=rt.charter,
+            include_task_hints=False,
+            client=SimpleNamespace(),
+        )
+        prompt = brain.build_system_prompt()
+        assert "wrist_cam" in prompt
+        assert "sim_vx300s_v1" in prompt
+        assert "Task hint — for pick-and-place" not in prompt
+    finally:
+        rt.close()
+
+
+@pytest.mark.skipif(
+    not VX300S_VENDOR_XML.exists(),
+    reason="Menagerie vx300s vendor assets not fetched locally",
+)
+def test_pick_place_demo_vx300s_end_to_end(tmp_path: Path) -> None:
+    demo = _load_demo_module()
+    audit_path = tmp_path / "vx300s.jsonl"
+    final_scene = demo.run_demo(body="vx300s", gui=False, audit_path=audit_path)
+    cube = final_scene["red_cube"]["pos_m"]
+    tray = final_scene["tray"]["pos_m"]
+    assert math.hypot(cube[0] - tray[0], cube[1] - tray[1]) < 0.05
+
+    events = AuditLogger(audit_path).read_all()
+    assert any(e.event_type == "guard_reject" for e in events)
+    assert any(e.embodiment_id == "sim_vx300s_v1" and e.event_type == "tool_call" for e in events)
+
+
+@pytest.mark.parametrize("missing_xml", [True, False])
+def test_vx300s_missing_assets_give_download_command(tmp_path, missing_xml):
+    from somi.core.errors import ConfigError
+    from somi.hal.vx300s_backend import _build_vx300s_tabletop_xml
+
+    xml = tmp_path / "vx300s.xml"
+    if not missing_xml:
+        xml.write_text('<mujoco><asset><mesh file="missing.stl"/></asset></mujoco>')
+    with pytest.raises(ConfigError, match=r"fetch\.py --model vx300s"):
+        _build_vx300s_tabletop_xml(xml)
+
+
+@pytest.mark.parametrize("failure", ["exception", "turn_limit", "reply"])
+def test_llm_gui_exit_status(monkeypatch, failure, capsys):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    spec = importlib.util.spec_from_file_location("llm_demo", ROOT / "examples/llm_pick_place.py")
+    assert spec and spec.loader
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    rt = Mock()
+    rt.body_profile.sensors = []
+    rt.identity.run.return_value = nullcontext(SimpleNamespace(task_id="task", run_id="run"))
+    rt.arbiter.task_context.return_value = nullcontext()
+    rt.brain.run.return_value = SimpleNamespace(completed=failure == "reply", turns=1, reply="test")
+    monkeypatch.setattr(demo.SomiRuntime, "build", Mock(return_value=rt))
+    monkeypatch.setattr("sys.argv", ["llm_pick_place.py", "--gui"])
+    monkeypatch.setattr(demo, "time", Mock())
+    # Keep the test runner alive even if a hard exit is reintroduced.
+    monkeypatch.setattr("os._exit", lambda code: pytest.fail(f"hard exit {code}"))
+    if failure == "exception":
+        rt.brain.run.side_effect = RuntimeError("model unavailable")
+        with pytest.raises(RuntimeError, match="model unavailable"):
+            demo.main()
+    elif failure == "turn_limit":
+        with pytest.raises(SystemExit) as exc:
+            demo.main()
+        assert exc.value.code == 1
+    else:
+        demo.main()
+        assert "outcome unverified" in capsys.readouterr().out
+    rt.close.assert_called_once_with()

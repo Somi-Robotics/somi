@@ -37,3 +37,21 @@ jobs:
         with: { python-version: "${{ matrix.python-version }}" }
       - run: pip install -e ".[dev]"
       - run: pytest --cov=somi --cov-report=xml
+
+  vx300s:
+    runs-on: ubuntu-22.04
+    env:
+      MUJOCO_GL: osmesa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.10" }
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - run: pip install -e ".[dev]"
+      - uses: actions/cache@v4
+        with:
+          path: sim/mujoco/relay/vendor/trossen_vx300s
+          key: vx300s-${{ hashFiles('sim/mujoco/relay/menagerie.lock.json') }}
+      - run: python sim/mujoco/relay/fetch.py --model vx300s
+      - run: test -s sim/mujoco/relay/vendor/trossen_vx300s/vx300s.xml
+      - run: pytest -q tests/integration/test_vx300s_demo.py
