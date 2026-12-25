@@ -3,6 +3,7 @@
 from somi.guard.charter import (
     AxisLimit,
     Charter,
+    CoordinationPolicy,
     ForbiddenZone,
     MotionLimits,
     PrivacyPolicy,
@@ -13,6 +14,7 @@ from somi.guard.guard import Guard
 __all__ = [
     "AxisLimit",
     "Charter",
+    "CoordinationPolicy",
     "ForbiddenZone",
     "Guard",
     "MotionLimits",

@@ -16,6 +16,7 @@ AuditEventType = Literal[
     "guard_reject",
     "human_takeover",
     "human_release",
+    "peer_pause",
     "estop",
 ]
 
@@ -36,6 +37,7 @@ class AuditEvent(BaseModel):
     world_id: str | None = None
     task_id: str | None = None
     run_id: str | None = None
+    action_id: str | None = None
 
 
 class AuditLogger:
@@ -52,7 +54,17 @@ class AuditLogger:
 
     def record(self, event: AuditEvent) -> None:
         if self.identity:
-            event = event.model_copy(update=self.identity.current.model_dump())
+            # Always keep robot/world pinned to the owning runtime, while preserving
+            # explicit task_id/run_id passed by cross-thread events (e.g. peer_pause).
+            updates: dict[str, Any] = {
+                "robot_id": event.robot_id or self.identity.robot.robot_id,
+                "world_id": event.world_id or self.identity.robot.world_id,
+            }
+            if event.task_id is None:
+                updates["task_id"] = self.identity.current.task_id
+            if event.run_id is None:
+                updates["run_id"] = self.identity.current.run_id
+            event = event.model_copy(update=updates)
         with self._path.open("a", encoding="utf-8") as f:
             f.write(event.model_dump_json() + "\n")
             f.flush()

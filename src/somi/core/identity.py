@@ -93,6 +93,10 @@ class IdentityScope:
             task_id=task_id if task_id is not None else uuid4().hex,
         )
 
+    def new_action_id(self) -> str:
+        """Generate a unique identifier for a single dispatched action."""
+        return uuid4().hex
+
     @property
     def current(self) -> RunIds:
         return self._active.get() or self._session
