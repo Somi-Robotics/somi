@@ -9,6 +9,7 @@ from pathlib import Path
 from somi.arbiter import Arbiter
 from somi.audit import AuditLogger
 from somi.brain import BrainConfig, OpenAIBrain
+from somi.bus import SomiBus, SomiNode
 from somi.core.errors import ConfigError, PluginError, SomiError
 from somi.core.identity import IdentityScope, RobotIdentity
 from somi.guard import Charter, Guard
@@ -54,6 +55,7 @@ class SomiRuntime:
     exp_engine: ExperienceEngine
     brain: OpenAIBrain | None
     brain_config: BrainConfig | None
+    bus_node: SomiNode | None = None
 
     @classmethod
     def build(
@@ -152,7 +154,17 @@ class SomiRuntime:
             brain_config=brain_config,
         )
 
+    def connect_bus(self, bus: SomiBus) -> SomiNode:
+        """Attach this runtime to a :class:`SomiBus` as a :class:`SomiNode`."""
+        if self.bus_node is not None:
+            self.bus_node.close()
+        self.bus_node = SomiNode(self, bus)
+        return self.bus_node
+
     def close(self) -> None:
+        if self.bus_node is not None:
+            self.bus_node.close()
+            self.bus_node = None
         self.backend.close()
 
 
