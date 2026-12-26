@@ -34,9 +34,9 @@ class MuJoCoBaseBackend(RobotBackend):
 
     def _launch_viewer_if_requested(self, gui: bool) -> None:
         if gui:
-            from mujoco import viewer as mj_viewer
+            from somi.hal.viewer_support import launch_passive_viewer
 
-            self._viewer = mj_viewer.launch_passive(self._model, self._data)
+            self._viewer = launch_passive_viewer(self._model, self._data)
 
     def _joint_qpos_adr(self, name: str) -> int:
         jid = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, name)

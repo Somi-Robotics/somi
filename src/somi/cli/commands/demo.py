@@ -115,6 +115,9 @@ def demo_run(
             raise typer.BadParameter(
                 t("cli.unavailable", demo=demo_id, options=sorted(unsupported))
             )
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
         rc = reg.run(
             **options,
             body=body or reg.spec.default_body,

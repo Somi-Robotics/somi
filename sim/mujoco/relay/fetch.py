@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
-LOCK = json.loads((ROOT / "menagerie.lock.json").read_text())
+LOCK = json.loads((ROOT / "menagerie.lock.json").read_text(encoding="utf-8"))
 BASE = "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/"
 
 

@@ -45,7 +45,9 @@ def test_pick_place_demo_cartesian_uses_arbiter_and_audits(tmp_path: Path) -> No
     not VX300S_VENDOR_XML.exists(),
     reason="Menagerie vx300s vendor assets not fetched locally",
 )
-def test_vx300s_yaw_wrist_cam_and_guard_preflight(tmp_path: Path) -> None:
+def test_vx300s_yaw_wrist_cam_and_guard_preflight(
+    tmp_path: Path, require_offscreen_gl: None
+) -> None:
     rt = SomiRuntime.build(
         space_dir=tmp_path / "space",
         body="vx300s",

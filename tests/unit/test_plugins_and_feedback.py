@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,13 +70,15 @@ def test_static_validation_upgrade_rollback_and_remove(tmp_path, monkeypatch):
     code = src / "backend.py"
     marker = tmp_path / "activated"
     code.write_text(
-        code.read_text() + f"\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        code.read_text(encoding="utf-8")
+        + f"\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n",
+        encoding="utf-8",
     )
     validate_plugin_dir(src)
     reg = install_plugin(src)
     assert not marker.exists()
     before = (reg.plugin_dir / "backend.py").read_bytes()
-    code.write_text(code.read_text() + "\n# update\n")
+    code.write_text(code.read_text(encoding="utf-8") + "\n# update\n", encoding="utf-8")
     original = Path.rename
 
     def fail_candidate(self, dest):
@@ -92,9 +95,15 @@ def test_static_validation_upgrade_rollback_and_remove(tmp_path, monkeypatch):
     assert (reg.plugin_dir / "backend.py").read_bytes() == code.read_bytes()
     assert not marker.exists()
     root = reg.plugin_dir.parent
-    (root / "linked").symlink_to(reg.plugin_dir, target_is_directory=True)
+    bad_names = ["unmanaged", "", "bad/id", "UPPER"]
+    try:
+        (root / "linked").symlink_to(reg.plugin_dir, target_is_directory=True)
+        bad_names.insert(0, "linked")
+    except OSError:
+        if sys.platform != "win32":
+            raise
     (root / "unmanaged").mkdir()
-    for name in ("linked", "unmanaged", "", "bad/id", "UPPER"):
+    for name in bad_names:
         with pytest.raises(ConfigError):
             remove_plugin(name)
     assert reg.plugin_dir.exists()
@@ -108,7 +117,10 @@ def test_conflicting_contribution_rejected_before_install(tmp_path, monkeypatch)
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     src = scaffold_plugin(tmp_path / "src", "extra")
     manifest = src / "plugin.yaml"
-    manifest.write_text(manifest.read_text().replace("  - id: extra_demo", "  - id: pick_place"))
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("  - id: extra_demo", "  - id: pick_place"),
+        encoding="utf-8",
+    )
     with pytest.raises(ConfigError, match="Duplicate demo"):
         install_plugin(src)
     assert "extra" not in PluginCatalog.discover().plugins

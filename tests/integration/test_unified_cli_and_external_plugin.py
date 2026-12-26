@@ -103,12 +103,12 @@ def test_declared_capability_is_registered_and_guarded(tmp_path, monkeypatch):
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     src = scaffold_plugin(tmp_path / "plugins", "sensor_bot")
     path = src / "plugin.yaml"
-    spec = yaml.safe_load(path.read_text())
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     spec["robots"][0]["capabilities"] = ["sample_sensor"]
     spec["capabilities"] = [
         dict(id="sample_sensor", interface="sensor.yaml", entrypoint="sensor.py:build")
     ]
-    path.write_text(yaml.safe_dump(spec))
+    path.write_text(yaml.safe_dump(spec), encoding="utf-8")
     (src / "sensor.yaml").write_text("""schema: somi.interface/v1
 plugin: {id: sample_sensor, kind: capability, version: 0.1.0}
 tools:

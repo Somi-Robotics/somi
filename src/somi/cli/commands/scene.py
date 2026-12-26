@@ -99,6 +99,9 @@ def scene_launch(
             if not reg.spec.supports_drive or (drive and parked):
                 raise typer.BadParameter("Choose one supported driving layout")
             options = {"drive": drive, "parked": parked}
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
         rc = reg.launch(
             **options,
             gui=gui,

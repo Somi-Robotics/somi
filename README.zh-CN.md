@@ -36,14 +36,22 @@ L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS
 
 ## 快速开始
 
-环境：Ubuntu 22.04 · Python 3.10+ · Conda（推荐）
+使用 Python 3.10+，推荐 Conda。Linux 已完成本地测试。原生 Windows 和 macOS 处于实验支持阶段，桌面窗口仍待实机验证。
+
+运行 `somi doctor` 检查图形配置。该命令不会打开窗口。若误用了 Linux 的图形环境变量，在 macOS 运行 `unset MUJOCO_GL`，在 PowerShell 运行 `Remove-Item Env:MUJOCO_GL`。Windows CI 的 OpenGL 探测失败时，任务摘要会列出跳过的渲染测试。
 
 ```bash
 conda env create -f environment.yml
 conda activate somi
-make check                  # 代码检查 + 类型检查 + 测试
+make check                  # 代码检查 + 类型检查 + 测试（Linux/macOS）
 somi --lang zh-CN version   # 切换命令行语言（或设置 SOMI_LANG=zh-CN）
 ```
+
+在没有 `make` 的环境（如 Windows PowerShell）中，可直接依次运行 `ruff check .`、`mypy` 与 `pytest`。
+
+平台说明：
+- **macOS（`--gui`）**：MuJoCo 被动窗口需要通过 `mjpython` 启动。Somi 在检测到 `--gui` 且当前环境包含 `mjpython` 时会自动转发运行，也可以手动执行 `mjpython -m somi.cli.main ... --gui`。macOS 上请勿设置 `MUJOCO_GL=egl` 或 `osmesa`。
+- **Windows**：建议使用 Windows Terminal / PowerShell 运行 `somi tui`。在有显卡驱动的桌面环境可直接 `--gui`（原生 WGL），请勿设置 `MUJOCO_GL=egl` 或 `osmesa`。
 
 ## 统一命令与演示
 
@@ -59,12 +67,16 @@ somi demo run pick_place --body vx300s
 somi demo run dual_handover --gui
 ```
 
-桌面环境可加 `--gui`，无窗口环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。原有的 `examples/` 脚本和 `sim/mujoco/relay/fetch.py` 继续保留兼容。
+桌面环境可加 `--gui`，无窗口 Linux 环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。原有的 `examples/` 脚本和 `sim/mujoco/relay/fetch.py` 继续保留兼容。
 
 运行大模型抓放示例（按 `.env.example` 配置模型服务）：
 
 ```bash
+# Linux / macOS
 somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$(mktemp -d)/space"
+
+# Windows PowerShell
+somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$env:TEMP\somi_clean"
 ```
 
 ## 工作空间

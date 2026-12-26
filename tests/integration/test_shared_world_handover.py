@@ -165,7 +165,9 @@ def test_shared_zone_mutex_blocks_peer_when_zone_registered(tmp_path: Path) -> N
         session.close()
 
 
-def test_dual_vx300s_midair_physical_handover_end_to_end(tmp_path: Path) -> None:
+def test_dual_vx300s_midair_physical_handover_end_to_end(
+    tmp_path: Path, require_offscreen_gl: None
+) -> None:
     examples_dir = str(Path(__file__).resolve().parents[2] / "examples")
     if examples_dir not in sys.path:
         sys.path.insert(0, examples_dir)
@@ -474,17 +476,17 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
             KnowledgeEntry("b", "pending-tip"),
         ],
     ).to_markdown()
-    source.write_text(content)
+    source.write_text(content, encoding="utf-8")
     result = runner.invoke(app, args)
     assert result.exit_code == 1 and create.call_count == 2, result.output
     path = next((tmp_path / "home").rglob("report.json"))
-    assert "fake-key" not in path.read_text()
-    a, b = json.loads(path.read_text())["trials"]
+    assert "fake-key" not in path.read_text(encoding="utf-8")
+    a, b = json.loads(path.read_text(encoding="utf-8"))["trials"]
     assert a["layout"] == b["layout"]
     for row in (a, b):
         assert row["model_completed"] and not row["passed"]
         assert "midair" in row["failed"] and row["tokens"] == 27
     assert not (path.parent / a["case"] / rel).exists()
-    notes = (path.parent / b["case"] / rel).read_text()
+    notes = (path.parent / b["case"] / rel).read_text(encoding="utf-8")
     assert "approved-tip" in notes and "pending-tip" not in notes
-    assert source.read_text() == content
+    assert source.read_text(encoding="utf-8") == content

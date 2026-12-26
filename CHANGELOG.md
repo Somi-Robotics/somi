@@ -32,6 +32,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   do not establish physical safety or verify arbitrary task goals.
 
 ### Added
+- Cross-platform Windows and macOS support:
+  - Centralized MuJoCo viewer launcher (`somi.hal.viewer_support`) with automatic macOS `mjpython`
+    re-exec for `--gui` commands/scripts and actionable error messages when unavailable.
+  - `graphics` diagnostics row in `somi doctor` (checking `MUJOCO_GL` misuse and macOS `mjpython`).
+  - macOS `pbcopy` clipboard support in `SomiTUI._copy_text` alongside OSC 52 and `clip.exe`.
+  - GitHub Actions `cross-platform` CI job testing `macos-latest` and `windows-latest`.
 - Shared MuJoCo simulation for two VX300S arms, with coordinated task control,
   per-arm vision, collision checks and a direct mid-air handover demo.
 - Plugin discovery and unified CLI commands for scenes, robots, demos and assets.

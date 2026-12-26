@@ -135,12 +135,23 @@ def doctor(
         table.add_column("DETAIL")
 
         table.add_row("python", "[green]OK[/green]", sys.version.split()[0])
+        from somi.hal.viewer_support import gl_backend_status
+
+        gl_status, gl_detail = gl_backend_status()
+        from rich.text import Text
+
         try:
             import mujoco
 
             table.add_row("mujoco", "[green]OK[/green]", str(mujoco.__version__))
-        except ImportError:
-            table.add_row("mujoco", "[red]MISSING[/red]", "pip install mujoco")
+        except ModuleNotFoundError as exc:
+            table.add_row("mujoco", "[red]MISSING[/red]", Text(f"Missing module: {exc.name}"))
+        except (ImportError, RuntimeError, OSError, AttributeError, ValueError) as exc:
+            gl_status = "[yellow]WARN[/yellow]"
+            reset = "Remove-Item Env:MUJOCO_GL" if sys.platform == "win32" else "unset MUJOCO_GL"
+            gl_detail = f"Check MUJOCO_GL and graphics drivers. Reset with {reset}"
+            table.add_row("mujoco", "[red]ERROR[/red]", Text(str(exc)))
+        table.add_row("graphics", gl_status, Text(gl_detail))
 
         api_key = values.get("SOMI_LLM_API_KEY", "").strip()
         llm_ok = bool(api_key and api_key != "your-api-key-here")
@@ -230,6 +241,9 @@ def run(
     ),
 ) -> None:
     with cli_errors(), model_choice(model):
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
         space = resolve_space(space)
         rt = SomiRuntime.build(
             space_dir=space,
@@ -480,6 +494,9 @@ def tui(
         raise typer.BadParameter(i18n.t("cli.exclusive"))
 
     with cli_errors(), model_choice(model):
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
         space = resolve_space(space)
         cat = get_catalog()
         resolved_scene = cat.try_get_scene(scene) if scene is not None else None

@@ -225,9 +225,9 @@ class SharedMuJoCoWorld:
 
     def _launch_viewer_if_requested(self, gui: bool) -> None:
         if gui:
-            from mujoco import viewer as mj_viewer
+            from somi.hal.viewer_support import launch_passive_viewer
 
-            self._viewer = mj_viewer.launch_passive(self.model, self.data)
+            self._viewer = launch_passive_viewer(self.model, self.data)
             with self._viewer.lock():
                 mujoco.mjv_defaultFreeCamera(self.model, self._viewer.cam)
 

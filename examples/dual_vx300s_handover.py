@@ -22,6 +22,9 @@ def main() -> int:
     )
     parser.add_argument("--space", type=Path, default=None, help="Base vault directory")
     args = parser.parse_args()
+    from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+    maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
 
     hold_s: float | None = float(args.hold_seconds) if args.hold_seconds is not None else None
 

@@ -120,6 +120,9 @@ def main() -> None:
         help="Optional JSONL audit log path",
     )
     args = parser.parse_args()
+    from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+    maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
     run_demo(body=args.body, gui=args.gui, audit_path=args.audit_path)
 
 

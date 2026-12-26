@@ -41,15 +41,23 @@ See [docs/en/architecture](docs/en/architecture/README.md).
 
 ## Quick start
 
-Requirements: Ubuntu 22.04 · Python 3.10+ · Conda (recommended)
+Use Python 3.10+ (Conda recommended). Linux is the tested baseline. Native Windows and macOS support is experimental pending desktop verification.
+
+Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows CI job reports skipped rendering tests in its summary if the OpenGL probe fails.
 
 ```bash
 conda env create -f environment.yml
 conda activate somi
-make check          # lint + type check + tests
+make check          # lint + type check + tests (Linux/macOS)
 somi version
 somi --lang zh-CN version   # switch CLI language
 ```
+
+Without `make` (e.g. Windows PowerShell), run `ruff check .`, `mypy`, and `pytest` directly.
+
+Platform notes:
+- **macOS (`--gui`)**: MuJoCo's passive viewer requires `mjpython`. Somi automatically re-launches `--gui` commands through `mjpython` when available in your environment, or you can invoke `mjpython -m somi.cli.main ... --gui` directly. Do not set `MUJOCO_GL=egl`/`osmesa` on macOS.
+- **Windows**: Use Windows Terminal / PowerShell for `somi tui`. Native WGL handles `--gui` directly when GPU drivers are available; do not set `MUJOCO_GL=egl`/`osmesa`.
 
 ## Unified CLI & demos
 
@@ -65,12 +73,16 @@ somi demo run pick_place --body vx300s
 somi demo run dual_handover --gui
 ```
 
-Add `--gui` on a desktop. Headless runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. The standalone scripts in `examples/` and `sim/mujoco/relay/fetch.py` remain available.
+Add `--gui` on a desktop. Headless Linux runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. The standalone scripts in `examples/` and `sim/mujoco/relay/fetch.py` remain available.
 
 For a natural-language run (configure the provider using `.env.example`):
 
 ```bash
+# Linux / macOS
 somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$(mktemp -d)/space"
+
+# Windows PowerShell
+somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$env:TEMP\somi_clean"
 ```
 
 ## Workspaces

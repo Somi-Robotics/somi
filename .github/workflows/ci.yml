@@ -75,3 +75,62 @@ jobs:
       - run: python sim/mujoco/relay/fetch.py --model vx300s
       - run: test -s sim/mujoco/relay/vendor/trossen_vx300s/vx300s.xml
       - run: pytest -q tests/integration/test_vx300s_demo.py tests/integration/test_shared_world_handover.py
+
+  cross-platform:
+    env:
+      PYTHONUTF8: "1"
+      SOMI_ALLOW_GL_SKIP: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: pip install -e ".[dev]"
+      - run: python scripts/check_public_tree.py
+      - run: python sim/mujoco/relay/fetch.py --model vx300s
+      - name: Verify macOS launcher
+        if: runner.os == 'macOS'
+        run: mjpython -c "from somi.hal.viewer_support import is_macos_mjpython_active; assert is_macos_mjpython_active()"
+      - run: pytest -q -rs --junitxml=platform-results.xml
+      - name: Report skipped tests
+        if: always()
+        shell: python
+        run: |
+          import os, pathlib, xml.etree.ElementTree as ET
+          report = pathlib.Path("platform-results.xml")
+          if report.exists():
+              cases = ET.parse(report).findall(".//testcase")
+              skipped = [case for case in cases if case.find("skipped") is not None]
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                  print(f"### {os.environ['RUNNER_OS']} — {len(cases)} tests, {len(skipped)} skipped", file=out)
+                  for case in skipped:
+                      print(f"- {case.get('name')} — {case.find('skipped').get('message')}", file=out)
+              if skipped:
+                  print(f"::warning::{len(skipped)} skipped tests. See job summary.")
+      - name: Build wheel
+        shell: python
+        run: |
+          import os, subprocess, sys
+          dist = os.path.join(os.environ["RUNNER_TEMP"], "dist")
+          subprocess.check_call([sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", dist, "."])
+      - name: Install and smoke-test wheel outside checkout
+        shell: python
+        working-directory: ${{ runner.temp }}
+        run: |
+          import glob, os, subprocess, sys
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "dist", "somi-*.whl"))
+          assert len(wheels) == 1, wheels
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "--force-reinstall", wheels[0]])
+          for cmd in (
+              ["somi", "doctor"],
+              ["somi", "init", "vault"],
+              ["somi", "robot", "info", "vx300s"],
+              ["somi", "scene", "check", "tabletop"],
+              ["somi", "demo", "run", "pick_place", "--body", "cartesian", "--audit-path", "actions.jsonl"],
+          ):
+              subprocess.check_call(cmd)
+          assert os.path.getsize("actions.jsonl") > 0

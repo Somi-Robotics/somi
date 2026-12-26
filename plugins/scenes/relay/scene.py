@@ -53,9 +53,9 @@ def launch(
         return 0
     model, data = assemble.load(parked=parked, travel=drive, quality=quality)
     if gui:
-        from mujoco import viewer as mj_viewer
+        from somi.hal.viewer_support import launch_passive_viewer
 
-        with mj_viewer.launch_passive(model, data) as viewer:
+        with launch_passive_viewer(model, data) as viewer:
             with viewer.lock():
                 mujoco.mjv_defaultFreeCamera(model, viewer.cam)
             for _ in range(0 if drive else max(0, steps)):

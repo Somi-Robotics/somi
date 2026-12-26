@@ -65,6 +65,9 @@ def main() -> None:
         help="Print the exact system prompt and tool schemas sent to the LLM",
     )
     args = parser.parse_args()
+    from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+    maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
     args.space = resolve_space(args.space)
 
     console = Console()

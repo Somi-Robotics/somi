@@ -6,6 +6,7 @@ import contextlib
 import math
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from threading import Event
@@ -277,6 +278,12 @@ class SomiTUI(App[None]):
 
     def _copy_text(self, text: str) -> None:
         self.copy_to_clipboard(text)
+        if sys.platform == "darwin":
+            pbcopy = shutil.which("pbcopy")
+            if pbcopy:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run([pbcopy], input=text.encode("utf-8"), check=False, timeout=2)
+                return
         clip = shutil.which("clip.exe")
         if clip:
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):

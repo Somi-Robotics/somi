@@ -322,10 +322,13 @@ if __name__ == "__main__":
     elif args.drive:
         import time
 
-        import mujoco.viewer
+        import mujoco
 
+        from somi.hal.viewer_support import launch_passive_viewer, maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=True, script_path=Path(__file__).resolve())
         model, data = load(travel=True, quality=args.quality)
-        with mujoco.viewer.launch_passive(model, data) as viewer:
+        with launch_passive_viewer(model, data) as viewer:
             with viewer.lock():
                 mujoco.mjv_defaultFreeCamera(model, viewer.cam)
             last = time.monotonic()

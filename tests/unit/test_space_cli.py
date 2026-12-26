@@ -33,9 +33,11 @@ def test_checkout_from_any_directory(tmp_path, monkeypatch):
     repo = tmp_path / "somi"
     ensure_vault(repo / "somi_space")
     (repo / "pyproject.toml").touch()
-    (repo / ".env").write_text("SOMI_LLM_API_KEY=test-secret\nSOMI_LLM_MODEL=fixture")
+    (repo / ".env").write_text(
+        "SOMI_LLM_API_KEY=test-secret\nSOMI_LLM_MODEL=fixture", encoding="utf-8"
+    )
     monkeypatch.setattr(workspace, "RESOURCE_ROOT", repo)
-    (tmp_path / ".env").write_text("SOMI_LLM_MODEL=unrelated")
+    (tmp_path / ".env").write_text("SOMI_LLM_MODEL=unrelated", encoding="utf-8")
     for cwd in (tmp_path, repo, repo / "somi_space"):
         monkeypatch.chdir(cwd)
         assert cli("space", "path") == str(repo / "somi_space")
@@ -67,7 +69,7 @@ def test_named_space(tmp_path, monkeypatch):
     assert cli("space", "use", "--reset") == str(default)
     for args in (["create", "../bad"], ["create", "research"], ["use", "missing"]):
         assert runner.invoke(app, ["space", *args]).exit_code == 2
-    (home / "config.yaml").write_text("active_space: [")
+    (home / "config.yaml").write_text("active_space: [", encoding="utf-8")
     assert runner.invoke(app, ["space", "path"]).exit_code == 2
 
 
@@ -75,9 +77,9 @@ def test_scene_first_and_env_override(tmp_path, monkeypatch):
     path = scene_space("dual_handover")
     assert workspace.is_vault(path.parent.parent)
     assert not (tmp_path / "somi_space").exists()
-    (tmp_path / "home/.env").write_text("SOMI_LLM_MODEL=global")
+    (tmp_path / "home/.env").write_text("SOMI_LLM_MODEL=global", encoding="utf-8")
     assert effective_model() == "global"
     env = tmp_path / "custom"
-    env.write_text("SOMI_LLM_MODEL=custom")
+    env.write_text("SOMI_LLM_MODEL=custom", encoding="utf-8")
     monkeypatch.setenv("SOMI_ENV_FILE", str(env))
     assert effective_model() == "custom"

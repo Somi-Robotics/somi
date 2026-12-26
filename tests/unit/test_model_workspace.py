@@ -28,7 +28,9 @@ def preferences(tmp_path, monkeypatch):
     for key in ("SOMI_LANG", "SOMI_LLM_MODEL", "SOMI_LLM_API_KEY", "SOMI_LLM_BASE_URL"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SOMI_ENV_FILE", str(tmp_path / ".env"))
-    Path(".env").write_text("SOMI_LLM_API_KEY=offline-key\nSOMI_LLM_MODEL=file-model\n")
+    Path(".env").write_text(
+        "SOMI_LLM_API_KEY=offline-key\nSOMI_LLM_MODEL=file-model\n", encoding="utf-8"
+    )
     yield
     i18n.set_lang(old)
 
@@ -38,7 +40,7 @@ def test_model_precedence_and_demo(monkeypatch):
     assert runner.invoke(app, ["model", "alias", "short", "provider/model-v1"]).exit_code == 0
     assert runner.invoke(app, ["model", "use", "short"]).exit_code == 0
     assert effective_model() == "provider/model-v1"
-    assert "offline-key" not in Path("home/models.json").read_text()
+    assert "offline-key" not in Path("home/models.json").read_text(encoding="utf-8")
     monkeypatch.setenv("SOMI_LLM_MODEL", "env-model")
     assert effective_model() == "env-model"
     seen = []
