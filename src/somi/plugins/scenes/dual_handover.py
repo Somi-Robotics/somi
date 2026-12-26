@@ -332,6 +332,7 @@ def build_dual_vx300s_runtimes(
         arm_right = build_arm("arm_right", RIGHT_STATION)
         rollback.callback(arm_right.close)
         bus = InMemoryBus()
+        arm_left.arbiter.leases = arm_right.arbiter.leases = bus.leases
         arm_left.connect_bus(bus)
         arm_right.connect_bus(bus)
         router = BusToolRouter(bus, world_id=world_id, caller_id="coordinator")

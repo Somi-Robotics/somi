@@ -477,3 +477,30 @@ def test_shared_brain_factory_without_model_config(make_runtime):
     factory.return_value.close.assert_called_once_with()
     cleanup.assert_called_once_with()
     assert all(session._interrupted not in rt.arbiter._takeover_listeners for rt in members)
+
+
+def test_control_precedes_blocked_ordinary_subscriber(make_runtime):
+    from concurrent.futures import ThreadPoolExecutor
+
+    bus = InMemoryBus()
+    entered, gate = Event(), Event()
+
+    def congested(message):
+        entered.set()
+        gate.wait(3)
+
+    bus.subscribe("*takeover", congested)
+    left = make_runtime("left", world_id="lab")
+    right = make_runtime("right", world_id="lab")
+    for arm in (left, right):
+        arm.connect_bus(bus)
+        arm.arbiter.bind_task("shared")
+    token = right.arbiter.token
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(left.arbiter.takeover)
+        try:
+            assert entered.wait(2)
+            assert token.is_set() and not right.arbiter.human_active
+        finally:
+            gate.set()
+        pending.result()

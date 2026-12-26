@@ -9,10 +9,15 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import mujoco
 
 from somi.contracts.brain import BrainConfig
+from somi.contracts.observation import Observation
+from somi.core.evidence import EvidenceStore
+from somi.core.leases import Mode
+from somi.core.tasks import Task
 from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
@@ -35,6 +40,7 @@ def _detect_object_local(
     session: DualVX300SSession,
     robot_id: str,
     obj_name: str,
+    run: str,
     task_id: str,
     *,
     camera: str = "top_cam",
@@ -43,6 +49,7 @@ def _detect_object_local(
         f"{robot_id}__detect_objects_vision",
         {"camera": camera},
         task_id=task_id,
+        bound_run_id=run,
     )
     objects = res.get("objects", {})
     if obj_name not in objects:
@@ -58,10 +65,77 @@ def _block_yaw_deg(session: DualVX300SSession) -> float:
 
 
 def run_scripted_handover(
-    session: DualVX300SSession, *, task_id: str = "task_handover_01"
+    session: DualVX300SSession,
+    *,
+    task_id: str = "task_handover_01",
+    journal: Task | None = None,
+    receipt_timeout_s: float = 10.0,
+) -> dict[str, Any]:
+    """Reserve the block and the transfer volume for the scripted trial."""
+    if journal and (
+        journal.ids.task_id != task_id
+        or journal.ids.world_id != session.router.world_id
+        or journal.state != "running"
+        or journal.revision != 1
+    ):
+        raise ValueError("Handover requires a fresh matching task")
+    run = journal.ids.run_id if journal else uuid4().hex
+    needs: dict[str, Mode] = {
+        "object/red_cube": "exclusive",
+        "zone/handover": "exclusive",
+        "body/arm_left": "exclusive",
+        "body/arm_right": "exclusive",
+    }
+    try:
+        with (
+            session.bus.leases.reserve(run, needs, 60_000_000_000),
+            session.arm_left.arbiter.task_context(task_id, run),
+            session.arm_right.arbiter.task_context(task_id, run),
+        ):
+            return _transfer(session, task_id, run, journal, receipt_timeout_s)
+    except BaseException as exc:
+        if journal:
+            journal.interrupt(type(exc).__name__)
+        raise
+
+
+def _transfer(
+    session: DualVX300SSession,
+    task_id: str,
+    run: str,
+    journal: Task | None,
+    receipt_timeout_s: float,
 ) -> dict[str, Any]:
     """Run pure-vision aligned mid-air handover across two arms on one physics clock."""
     router = session.router
+    evidence = EvidenceStore(router.world_id, "coordinator")
+    for arm in ("arm_left", "arm_right"):
+        evidence.share(arm, "gripper", "red_cube", allow=True)
+
+    def grip(arm: str) -> dict[str, Any]:
+        state = router.dispatch(arm + "__get_body_state", {}, task_id=task_id, bound_run_id=run)
+        observation = Observation(
+            world=state["world_id"],
+            observer=state["robot_id"],
+            subject="red_cube",
+            sensor="gripper",
+            frame=arm + "/base_link",
+            domain=state["clock_domain"],
+            sequence=state["body_seq"],
+            body_seq=state["body_seq"],
+            sampled_ns=state["sampled_ns"],
+            tick=state["tick"],
+            ttl_ns=1_000_000_000,
+            calibration="sim-contact",
+            point=state["end_effector"]["position_m"],
+            error_m=None,
+            relation=("held_by", arm, state["gripper"]["holding_object"] == "red_cube"),
+        )
+        received = evidence.receive(observation, sender=arm)
+        if journal:
+            journal.checkpoint("grip", sample=received.model_dump(), action=state["action_id"])
+        return state
+
     t0 = time.monotonic()
 
     # 1. Verify neither arm can solve the full cross-station task alone.
@@ -74,11 +148,13 @@ def run_scripted_handover(
         "arm_left__check_reachability",
         {"x": float(tray_in_left[0]), "y": float(tray_in_left[1]), "z": 0.08},
         task_id=task_id,
+        bound_run_id=run,
     )
     right_far = router.dispatch(
         "arm_right__check_reachability",
         {"x": float(cube_in_right[0]), "y": float(cube_in_right[1]), "z": 0.08},
         task_id=task_id,
+        bound_run_id=run,
     )
     print(
         f"[check] arm_left->tray reachable={left_far['reachable']} | "
@@ -88,7 +164,7 @@ def run_scripted_handover(
         raise RuntimeError("Expected cross-station targets to be unreachable by a single arm")
 
     # 2. arm_left detects red block + PCA grasp yaw, grips left end straight.
-    cube_left = _detect_object_local(session, "arm_left", "red_cube", task_id)
+    cube_left = _detect_object_local(session, "arm_left", "red_cube", run, task_id)
     left_grasp_yaw = float(cube_left["grasp_yaw_rad"])
     # Parallel jaws are equivalent modulo pi, but rotating a held block by pi swaps ends.
     left_grasp_yaw %= math.pi
@@ -101,22 +177,30 @@ def run_scripted_handover(
         f"pick_end=({pick_x:.3f}, {pick_y:.3f})"
     )
     router.dispatch(
-        "arm_left__set_gripper", {"state": "open", "force_limit": 28.0}, task_id=task_id
+        "arm_left__set_gripper",
+        {"state": "open", "force_limit": 28.0},
+        task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_left__move_to_pose",
         {"x": pick_x, "y": pick_y, "z": 0.14, "speed_scale": 0.4, "yaw_rad": left_grasp_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_left__move_to_pose",
         {"x": pick_x, "y": pick_y, "z": 0.028, "speed_scale": 0.25, "yaw_rad": left_grasp_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
-        "arm_left__set_gripper", {"state": "close", "force_limit": 30.0}, task_id=task_id
+        "arm_left__set_gripper",
+        {"state": "close", "force_limit": 30.0},
+        task_id=task_id,
+        bound_run_id=run,
     )
-    st_left = router.dispatch("arm_left__get_body_state", {}, task_id=task_id)
+    st_left = router.dispatch("arm_left__get_body_state", {}, task_id=task_id, bound_run_id=run)
     held_left = st_left["gripper"]["holding_object"]
     print(f"[arm_left] holding_object={held_left!r}")
     if held_left != "red_cube":
@@ -130,6 +214,7 @@ def run_scripted_handover(
         "arm_left__move_to_pose",
         {"x": pick_x, "y": pick_y, "z": 0.20, "speed_scale": 0.35, "yaw_rad": left_grasp_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_left__move_to_pose",
@@ -141,6 +226,7 @@ def run_scripted_handover(
             "yaw_rad": math.pi / 2.0,
         },
         task_id=task_id,
+        bound_run_id=run,
     )
     mid_cube_w = session.world.body_world_pos("red_cube")
     print(f"[handover] arm_left holding mid-air red_cube_world={mid_cube_w}")
@@ -148,8 +234,12 @@ def run_scripted_handover(
         raise RuntimeError(f"Expected mid-air hold z > 0.13 m, got {mid_cube_w}")
 
     # 4. arm_right detects exposed right half via its own RGB-D camera and aligns yaw.
-    cube_right = _detect_object_local(session, "arm_right", "red_cube", task_id, camera="top_cam")
-    side_det = _detect_object_local(session, "arm_right", "red_cube", task_id, camera="side_cam")
+    cube_right = _detect_object_local(
+        session, "arm_right", "red_cube", run, task_id, camera="top_cam"
+    )
+    side_det = _detect_object_local(
+        session, "arm_right", "red_cube", run, task_id, camera="side_cam"
+    )
     right_grasp_yaw = float(cube_right["grasp_yaw_rad"]) % math.pi
     rx = float(cube_right["bbox_max_m"][0]) - 0.036
     ry = float(cube_right["pos_m"][1])
@@ -161,24 +251,37 @@ def run_scripted_handover(
     )
 
     router.dispatch(
-        "arm_right__set_gripper", {"state": "open", "force_limit": 28.0}, task_id=task_id
+        "arm_right__set_gripper",
+        {"state": "open", "force_limit": 28.0},
+        task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_right__move_to_pose",
         {"x": rx, "y": ry, "z": rz + 0.09, "speed_scale": 0.4, "yaw_rad": right_grasp_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_right__move_to_pose",
         {"x": rx, "y": ry, "z": rz, "speed_scale": 0.2, "yaw_rad": right_grasp_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
+    close_id = run + "-close"
+    if journal:
+        journal.checkpoint("await_close", action_id=close_id)
+    session.bus.leases.check(run)
     router.dispatch(
-        "arm_right__set_gripper", {"state": "close", "force_limit": 30.0}, task_id=task_id
+        "arm_right__set_gripper",
+        {"state": "close", "force_limit": 30.0},
+        task_id=task_id,
+        bound_run_id=run,
+        action_id=close_id,
+        timeout_s=receipt_timeout_s,
     )
-
-    st_left_dual = router.dispatch("arm_left__get_body_state", {}, task_id=task_id)
-    st_right_dual = router.dispatch("arm_right__get_body_state", {}, task_id=task_id)
+    st_left_dual = grip("arm_left")
+    st_right_dual = grip("arm_right")
     dual_w = session.world.body_world_pos("red_cube")
     print(
         f"[handover] dual-hold: left={st_left_dual['gripper']['holding_object']!r} "
@@ -194,11 +297,20 @@ def run_scripted_handover(
             f"right={st_right_dual['gripper']['holding_object']!r}, pos={dual_w}"
         )
 
+    session.bus.leases.check(run)
+    if set(evidence.relations("red_cube", "held_by")) != {"arm_left", "arm_right"}:
+        raise RuntimeError("Dual hold evidence missing")
     # 5. arm_left releases in mid-air and retreats; arm_right keeps holding the block.
     router.dispatch(
-        "arm_left__set_gripper", {"state": "open", "force_limit": 24.0}, task_id=task_id
+        "arm_left__set_gripper",
+        {"state": "open", "force_limit": 24.0},
+        task_id=task_id,
+        bound_run_id=run,
     )
-    st_after = router.dispatch("arm_right__get_body_state", {}, task_id=task_id)
+    grip("arm_left")
+    st_after = grip("arm_right")
+    if set(evidence.relations("red_cube", "held_by")) != {"arm_right"}:
+        raise RuntimeError("Release not confirmed")
     after_w = session.world.body_world_pos("red_cube")
     print(
         f"[handover] after left release: right={st_after['gripper']['holding_object']!r} "
@@ -221,15 +333,17 @@ def run_scripted_handover(
             "yaw_rad": math.pi / 2.0,
         },
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_left__move_to_pose",
         {"x": -0.10, "y": 0.12, "z": 0.24, "speed_scale": 0.4},
         task_id=task_id,
+        bound_run_id=run,
     )
 
     # 6. arm_right detects green tray and places the block centered and straight.
-    tray_det = _detect_object_local(session, "arm_right", "tray", task_id, camera="top_cam")
+    tray_det = _detect_object_local(session, "arm_right", "tray", run, task_id, camera="top_cam")
     angle = float(tray_det["yaw_rad"])
     place_yaw = math.pi / 2 + angle
     place_x = float(tray_det["pos_m"][0]) + 0.048 * math.cos(angle)
@@ -238,19 +352,25 @@ def run_scripted_handover(
         "arm_right__move_to_pose",
         {"x": place_x, "y": place_y, "z": 0.20, "speed_scale": 0.35, "yaw_rad": place_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_right__move_to_pose",
         {"x": place_x, "y": place_y, "z": 0.042, "speed_scale": 0.2, "yaw_rad": place_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
-        "arm_right__set_gripper", {"state": "open", "force_limit": 20.0}, task_id=task_id
+        "arm_right__set_gripper",
+        {"state": "open", "force_limit": 20.0},
+        task_id=task_id,
+        bound_run_id=run,
     )
     router.dispatch(
         "arm_right__move_to_pose",
         {"x": place_x, "y": place_y, "z": 0.20, "speed_scale": 0.35, "yaw_rad": place_yaw},
         task_id=task_id,
+        bound_run_id=run,
     )
     router.finish_task(task_id)
 

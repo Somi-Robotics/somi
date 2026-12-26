@@ -5,11 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from time import monotonic_ns
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from somi.core.identity import IdentityScope
+from somi.core.timeline import CLOCK_DOMAIN
 
 AuditEventType = Literal[
     "tool_call",
@@ -27,6 +29,9 @@ class AuditEvent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    domain: str = ""
+    monotonic_ns: int = 0
+    sequence: int = 0
     event_type: AuditEventType
     actor: str
     tool: str | None = None
@@ -51,6 +56,7 @@ class AuditLogger:
 
     def __init__(self, path: Path, identity: IdentityScope | None = None) -> None:
         self.identity = identity
+        self._seq = 0
         self._path = path.absolute()
         self._lock = _FILE_LOCKS[hash(self._path.resolve()) % len(_FILE_LOCKS)]
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,11 +78,15 @@ class AuditLogger:
             if event.run_id is None:
                 updates["run_id"] = self.identity.current.run_id
             event = event.model_copy(update=updates)
-        line = event.model_dump_json() + "\n"
+
         # Windows append handles can race between seeking to EOF and writing.
         # Hold through close so buffered bytes are visible to the next reader.
         with self._lock, self._path.open("a", encoding="utf-8") as f:
-            f.write(line)
+            self._seq += 1
+            stamped = event.model_copy(
+                update=dict(domain=CLOCK_DOMAIN, sequence=self._seq, monotonic_ns=monotonic_ns())
+            )
+            f.write(stamped.model_dump_json() + "\n")
 
     def read_all(self) -> list[AuditEvent]:
         with self._lock:

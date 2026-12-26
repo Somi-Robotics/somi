@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from threading import Event, RLock
+from time import monotonic, monotonic_ns
 from typing import Any
 
 from somi.contracts.control import Priority
@@ -12,7 +13,9 @@ from somi.contracts.driver import RobotBackend
 from somi.core.audit.logger import AuditEvent, AuditLogger
 from somi.core.errors import GuardRejectionError
 from somi.core.identity import IdentityScope
+from somi.core.leases import Leases
 from somi.core.registry.registry import CapabilityRegistry
+from somi.core.timeline import CLOCK_DOMAIN
 from somi.safety.guard.guard import Guard
 
 
@@ -39,6 +42,8 @@ class Arbiter:
         self._registry = registry
         self._audit = audit
         self._execution = RLock()
+        self.action_seq = 0
+        self.leases = Leases()
         self._transition = RLock()
         self._token = Event()
         self._human_active = False
@@ -253,11 +258,15 @@ class Arbiter:
         actor: str = "brain",
         priority: Priority = Priority.BRAIN,
         token: Event | None = None,
+        action_id: str | None = None,
+        expected_seq: int | None = None,
+        deadline: float | None = None,
+        watchdog: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         token = token or self._token
         manual = priority == Priority.HUMAN
         current_ids = self.identity.current
-        action_id = self.identity.new_action_id()
+        action_id = action_id or self.identity.new_action_id()
         error = ""
         try:
             self.ensure_active(token, manual=manual)
@@ -269,22 +278,68 @@ class Arbiter:
                 self.ensure_active(token, manual=manual)
                 if tool_name in self._revoked:
                     raise GuardRejectionError("Capability revoked", rule="plugin.revoked")
+                if deadline is not None and monotonic() >= deadline:
+                    raise GuardRejectionError("Expired action", rule="bus.deadline")
+                if expected_seq is not None and expected_seq != self.action_seq:
+                    raise GuardRejectionError("Stale action sequence", rule="bus.stale_state")
+                if not manual and tool_name not in (
+                    "get_body_state",
+                    "check_reachability",
+                    "estop",
+                    "stop_motion",
+                    "detect_objects_vision",
+                ):
+                    self.leases.admit_write(f"body/{current_ids.robot_id}", current_ids.run_id)
+                self.action_seq += 1
                 args = validated
-                if tool_name == "move_to_pose" and self._guard.charter.forbidden_zones:
-                    self._guard.check_path(self._backend.state()["ee_pos_m"], args, actor)
+                if (
+                    tool_name in ("move_to_pose", "check_reachability")
+                    and self._guard.charter.forbidden_zones
+                ):
+                    if tool_name == "move_to_pose":
+                        self._guard.check_path(self._backend.state()["ee_pos_m"], args, actor)
                     self._backend.check_segment = lambda start, end: self._guard.check_path(
                         start, dict(zip("xyz", end, strict=True)), actor
                     )
                     self._backend.check_point = lambda pt: self._guard.check_point(pt, actor)
 
+                if (
+                    tool_name
+                    not in (
+                        "get_body_state",
+                        "check_reachability",
+                        "detect_objects_vision",
+                        "stop_motion",
+                        "estop",
+                    )
+                    and not manual
+                ):
+                    # Recheck occupancy on every cooperative driver step.
+                    upstream = watchdog
+
+                    def check_motion() -> None:
+                        if upstream is not None:
+                            upstream()
+                        self.leases.admit_write(f"body/{current_ids.robot_id}", current_ids.run_id)
+
+                    watchdog = check_motion
+                self._backend.watchdog = watchdog
                 self._backend.cancel_event = token
                 self._active_action_id = action_id
                 self._in_flight_task_id = current_ids.task_id
                 self._in_flight_run_id = current_ids.run_id
-                if not manual:
+                if not manual and (
+                    self._attached_task_id is None
+                    or self._attached_task_id == current_ids.task_id
+                    or tool_name
+                    not in ("get_body_state", "check_reachability", "detect_objects_vision")
+                ):
                     self._attached_task_id = current_ids.task_id
                     self._attached_run_id = current_ids.run_id
                 try:
+                    if watchdog is not None:
+                        watchdog()
+                    sampled = monotonic_ns()
                     handler = self._handlers.get(tool_name)
                     if handler is not None:
                         with self._activity:
@@ -295,17 +350,45 @@ class Arbiter:
                             self._active_handler = tool_name
                         result = handler(args)
                     else:
-                        result = self._backend.execute(tool_name, args)
+                        try:
+                            result = self._backend.execute(tool_name, args)
+                        except GuardRejectionError as exc:
+                            if tool_name != "check_reachability":
+                                raise
+                            result = {
+                                "reachable": True,
+                                "path_allowed": False,
+                                "reason": str(exc),
+                                "failure_kind": exc.rule,
+                            }
+                    if tool_name == "get_body_state":
+                        result = {
+                            **result,
+                            "body_seq": self.action_seq,
+                            "sampled_ns": sampled,
+                            "clock_domain": CLOCK_DOMAIN,
+                            "action_id": action_id,
+                        }
                     if tool_name == "check_reachability":
                         allowed, c_reason = self._guard.evaluate_pose(
                             float(args["x"]), float(args["y"]), float(args["z"])
                         )
+                        path_ok = result.get("path_allowed", True)
+                        if self._guard.charter.forbidden_zones and allowed:
+                            try:
+                                self._guard.check_path(
+                                    self._backend.state()["ee_pos_m"], args, actor
+                                )
+                            except GuardRejectionError as exc:
+                                path_ok = False
+                                result.update(reason=str(exc), failure_kind=exc.rule)
                         kin_ok = bool(result.get("reachable"))
                         result = {
                             **result,
                             "kinematic_reachable": kin_ok,
                             "charter_allowed": allowed,
-                            "reachable": kin_ok and allowed,
+                            "reachable": kin_ok and allowed and path_ok,
+                            "path_allowed": path_ok,
                             "reason": result.get("reason", "") if allowed else c_reason,
                         }
                     self.ensure_active(token, manual=manual)
@@ -319,6 +402,7 @@ class Arbiter:
                     self._active_action_id = None
                     self._in_flight_task_id = None
                     self._in_flight_run_id = None
+                    self._backend.watchdog = None
                     self._backend.cancel_event = None
                     self._backend.check_segment = None
                     self._backend.check_point = None

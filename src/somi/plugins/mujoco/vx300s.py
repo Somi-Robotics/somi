@@ -466,25 +466,9 @@ class MuJoCoVX300SBackend(TabletopBackend):
         }
         return {"objects": objects}
 
-    def move_to_pose(
-        self,
-        x: float,
-        y: float,
-        z: float,
-        speed_scale: float = 0.3,
-        yaw_rad: float | None = None,
-    ) -> dict[str, Any]:
-        self._loss_at_start = self._world.last_loss
-        self._estopped = False
-        with self._world.lock:
-            q_start = np.array([self._data.qpos[a] for a in self._qpos_adrs], dtype=np.float64)
-        target = np.array([x, y, z], dtype=np.float64)
-        q_target = self._solve_ik(target, yaw_rad=yaw_rad)
-        dist = float(np.linalg.norm(q_target - q_start))
-        speed_rps = max(0.2, 1.8 * float(speed_scale))
-        duration = max(0.3, dist / speed_rps)
-        steps = max(40, int(duration / float(self._model.opt.timestep)))
-
+    def _preflight(
+        self, q_start: np.ndarray[Any, Any], q_target: np.ndarray[Any, Any], steps: int
+    ) -> None:
         need_local = self.check_segment is not None or self.check_point is not None
         need_shared = self._world.zones.has_zones()
         need_peer = self._world.has_peer_robots(self._robot_root_id)
@@ -516,6 +500,27 @@ class MuJoCoVX300SBackend(TabletopBackend):
                     prev_local = pt_local
                 self._check_ik_links_against_zones()
                 prev_world = pt_world
+
+    def move_to_pose(
+        self,
+        x: float,
+        y: float,
+        z: float,
+        speed_scale: float = 0.3,
+        yaw_rad: float | None = None,
+    ) -> dict[str, Any]:
+        self._loss_at_start = self._world.last_loss
+        self._estopped = False
+        with self._world.lock:
+            q_start = np.array([self._data.qpos[a] for a in self._qpos_adrs], dtype=np.float64)
+        target = np.array([x, y, z], dtype=np.float64)
+        q_target = self._solve_ik(target, yaw_rad=yaw_rad)
+        dist = float(np.linalg.norm(q_target - q_start))
+        speed_rps = max(0.2, 1.8 * float(speed_scale))
+        duration = max(0.3, dist / speed_rps)
+        steps = max(40, int(duration / float(self._model.opt.timestep)))
+
+        self._preflight(q_start, q_target, steps)
 
         for i in range(1, steps + 1):
             self.check_cancelled()
@@ -600,6 +605,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
 
     def get_body_state(self) -> dict[str, Any]:
         with self._world.lock:
+            tick = self._world.tick
             ee = [round(float(v), 4) for v in self._ee_pos()]
             grasp = self._grasp_state()
             bounds = self._gripper_bounds()
@@ -612,6 +618,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
             "embodiment_id": self.embodiment_id,
             **self.identity.current.model_dump(),
             "mount_pose": self.identity.robot.mount_pose.model_dump(mode="json"),
+            "tick": tick,
             "end_effector": {
                 "position_m": ee,
                 "gripper_yaw_rad": yaw,
@@ -659,7 +666,11 @@ class MuJoCoVX300SBackend(TabletopBackend):
         target_local = np.array([x, y, z], dtype=np.float64)
         yaw_world = self._station.local_to_world_yaw(yaw_rad) if yaw_rad is not None else None
         try:
-            self._solve_ik(target_local, yaw_rad=yaw_rad)
+            with self._world.lock:
+                start = np.array([self._data.qpos[a] for a in self._qpos_adrs])
+            goal = self._solve_ik(target_local, yaw_rad=yaw_rad)
+            duration = max(0.3, float(np.linalg.norm(goal - start)) / 0.54)
+            self._preflight(start, goal, max(40, int(duration / float(self._model.opt.timestep))))
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._station.world_to_local_pos(self._ik_data.site_xpos[self._site_id])
             err = round(float(np.linalg.norm(reached - target_local)), 4)

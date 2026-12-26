@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from somi.contracts.body import BodyProfile
@@ -14,19 +15,23 @@ from somi.contracts.memory import BrainMemory, ExperienceScorer, TopicStore
 from somi.contracts.perception import RGBDDetector
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.bus import SomiBus, SomiNode
+from somi.core.controller import MotionController
 from somi.core.errors import ConfigError, PluginError
+from somi.core.evidence import EvidenceStore
 from somi.core.extensions.catalog import PluginCatalog
 from somi.core.extensions.lifecycle import ManagedCapability
 from somi.core.extensions.permissions import CapabilityHost, authorize, load_grants
 from somi.core.extensions.process import process_handlers
 from somi.core.files import atomic_write
 from somi.core.identity import IdentityScope, MountPose, RobotIdentity
+from somi.core.leases import Leases
 from somi.core.lifecycle import startup
 from somi.core.memory import ExperienceEngine, MemoryStore
 from somi.core.reflect import approve_experience
 from somi.core.reflect.reflector import replayable
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
+from somi.core.skills import Skills
 from somi.plugins.brains.factory import build_brain, resolve_brain_config
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
@@ -60,6 +65,20 @@ class SomiRuntime:
     bus_node: SomiNode | None = None
     _closed: bool = field(default=False, init=False)
     _plugins: dict[str, tuple[str, set[str], ExitStack]] = field(default_factory=dict, init=False)
+
+    skills: Skills = field(default_factory=Skills, init=False)
+
+    @property
+    def leases(self) -> Leases:
+        return self.arbiter.leases
+
+    @cached_property
+    def evidence(self) -> EvidenceStore:
+        return EvidenceStore(self.identity.robot.world_id, self.identity.robot.robot_id)
+
+    @cached_property
+    def controller(self) -> MotionController:
+        return MotionController(self)
 
     @classmethod
     def build(

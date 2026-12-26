@@ -98,15 +98,34 @@ class Guard:
                 reject(key)
         return values
 
-    def check_path(self, start: list[float], args: dict[str, Any], actor: str) -> None:
+    def check_path(
+        self, start: list[float], args: dict[str, Any], actor: str, *, margin: float = 0
+    ) -> None:
+        if not math.isfinite(margin) or margin < 0:
+            raise ValueError("Invalid path uncertainty")
+        if margin:
+            ws = self._charter.workspace
+            for i, k in enumerate("xyz"):
+                bound = getattr(ws, k)
+                if (
+                    min(start[i], args[k]) - margin < bound.min_si()
+                    or max(start[i], args[k]) + margin > bound.max_si()
+                ):
+                    self._reject(
+                        "Uncertain workspace boundary",
+                        rule="workspace.uncertainty",
+                        actor=actor,
+                        tool="move_to_pose",
+                        args=args,
+                    )
         # 线段与轴对齐禁区的相交区间，边界接触也拒绝。
         for zone in self._charter.forbidden_zones:
             bounds = (zone.x, zone.y, zone.z)
             if zone.frame != self._charter.workspace.frame or segment_intersects_box(
                 start,
                 [args["x"], args["y"], args["z"]],
-                [bound.min_si() for bound in bounds],
-                [bound.max_si() for bound in bounds],
+                [bound.min_si() - margin for bound in bounds],
+                [bound.max_si() + margin for bound in bounds],
             ):
                 self._reject(
                     f"Path may enter {zone.name}",

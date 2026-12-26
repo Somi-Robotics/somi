@@ -20,9 +20,12 @@ class RobotBackend(ABC):
 
     check_segment: Callable[[list[float], list[float]], None] | None = None
     check_point: Callable[[list[float]], None] | None = None
+    watchdog: Callable[[], None] | None = None
     cancel_event: Event | None = None
 
     def check_cancelled(self) -> None:
+        if self.watchdog is not None:
+            self.watchdog()
         if self.cancel_event is not None and self.cancel_event.is_set():
             from somi.core.errors import PluginError
 

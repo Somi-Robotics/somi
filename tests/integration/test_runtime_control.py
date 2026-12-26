@@ -1,0 +1,241 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import pytest
+
+from somi.contracts.evaluation import Evaluation
+from somi.contracts.skill import MotionSkill
+from somi.core.bus import BusToolRouter, InMemoryBus
+from somi.core.errors import GuardRejectionError, PluginError
+from somi.core.runtime import SomiRuntime
+from somi.core.tasks import Task
+
+
+@pytest.fixture
+def rt(tmp_path):
+    r = SomiRuntime.build(
+        space_dir=tmp_path / "vault", robot_id="arm", body="cartesian", brain_mode="disabled"
+    )
+    try:
+        yield r
+    finally:
+        r.close()
+
+
+def install(rt):
+    book = rt.skills
+    for rev in (1, 2):
+        skill = MotionSkill(
+            name="shift",
+            revision=rev,
+            embodiment=rt.backend.embodiment_id,
+            payload="empty",
+            calibration="sim",
+            max_distance_m=0.10,
+            step_m=0.025,
+            tolerance_m=0.012,
+            timeout_s=5,
+            uncertainty_m=0.001,
+            requires_grasp=False,
+        )
+        book.propose(skill, "author")
+
+        def verify(s):
+            return str(s.revision), Evaluation("passed")
+
+        with pytest.raises(ValueError):
+            book.verify("shift", rev, reviewer="author", validate=verify)
+        book.verify("shift", rev, reviewer="tester", validate=verify)
+        book.activate("shift", rev)
+    book.revoke("shift", 2)
+    with pytest.raises(ValueError):
+        book.activate("shift", 2)
+    book.activate("shift", 1)
+
+
+def test_relative_5cm_once_and_profile(rt):
+    install(rt)
+    ids = rt.identity.new_run()
+    start = rt.backend.state()["ee_pos_m"]
+
+    def shift():
+        return rt.controller.move(
+            "shift", (0.05, 0, 0), ids=ids, payload="empty", calibration="sim"
+        )
+
+    end = shift()
+    assert end[0] == pytest.approx(start[0] + 0.05, abs=0.012)
+    with pytest.raises(PluginError, match="Existing run"):
+        shift()
+    assert rt.backend.state()["ee_pos_m"] == pytest.approx(end)
+    assert len(rt.skills.errors(rt.backend.embodiment_id, "empty", "sim")) == 2
+    assert not rt.skills.errors(rt.backend.embodiment_id, "loaded", "sim")
+    assert Task(rt.space_dir / "audit", ids, recover=True).state == "unverified"
+
+
+def test_driver_interrupt_during_steps(rt):
+    install(rt)
+    ids = rt.identity.new_run()
+    count = 0
+
+    def resistance_ok():
+        nonlocal count
+        count += 1
+        return count < 25
+
+    with pytest.raises(PluginError, match="interrupted"):
+        rt.controller.move(
+            "shift",
+            (0.05, 0, 0),
+            ids=ids,
+            payload="empty",
+            calibration="sim",
+            interlock=resistance_ok,
+        )
+    assert rt.backend.state()["estopped"]
+    assert Task(rt.space_dir / "audit", ids, recover=True).state == "interrupted"
+
+
+def test_receipt_loss_retry_and_restart(rt):
+    bus = InMemoryBus()
+    rt.connect_bus(bus)
+    router = BusToolRouter(bus)
+    state = router.dispatch("arm__get_body_state", {})
+    start = state["end_effector"]["position_m"]
+    entered, release = Event(), Event()
+
+    def delay(message):
+        entered.set()
+        release.wait(3)
+
+    sub = bus.subscribe("*tool_call", delay)
+
+    def call(timeout):
+        return router.dispatch(
+            "arm__move_to_pose",
+            dict(x=start[0] + 0.05, y=start[1], z=start[2]),
+            action_id="one",
+            expected_seq=state["body_seq"],
+            timeout_s=timeout,
+        )
+
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(call, 0.2)
+        try:
+            assert entered.wait(2)
+            duplicate = pool.submit(call, 3)
+            with pytest.raises(PluginError, match="outcome unknown"):
+                first.result()
+            assert bus.action_status("one")["status"] == "pending"
+        finally:
+            release.set()
+        assert duplicate.result() == call(1)
+    sub.unsubscribe()
+    assert rt.arbiter.action_seq == 2
+    assert bus.action_status("one")["status"] == "received"
+    with pytest.raises(GuardRejectionError, match="Stale"):
+        router.dispatch("arm__get_body_state", {}, expected_seq=1)
+    rt.connect_bus(bus)
+    with pytest.raises(PluginError, match="conflict"):
+        call(1)
+
+
+def test_queued_call_pins_node_and_heartbeat(rt, monkeypatch):
+    from somi.core.bus import memory_bus
+
+    now = memory_bus.monotonic()
+    monkeypatch.setattr(memory_bus, "monotonic", lambda: now)
+    bus = InMemoryBus()
+    rt.connect_bus(bus)
+    router = BusToolRouter(bus)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        gate = Event()
+        pool.submit(gate.wait, 3)
+        queued = router.submit(
+            pool,
+            "arm__get_body_state",
+            {},
+            task_id="test",
+            action_id="old",
+            expected_seq=0,
+            timeout_s=2,
+        )
+        rt.connect_bus(bus)
+        gate.set()
+        with pytest.raises(PluginError, match="Stale generation"):
+            queued.result()
+        state = router.submit(
+            pool,
+            "arm__get_body_state",
+            {},
+            task_id="test",
+            action_id="new",
+            expected_seq=0,
+            timeout_s=2,
+        ).result()
+        assert state == bus.last_state("arm", max_age_ns=10**9)
+        bus.heartbeat("arm", bus.get_node("arm").generation, 1)
+        now += 2
+        assert bus.last_state("arm", max_age_ns=10**9) is None
+        with pytest.raises(PluginError, match="heartbeat"):
+            router.dispatch("arm__get_body_state", {})
+
+
+def test_lease_blocks_competing_motion_and_preserves_takeover(rt):
+    key = "body/arm"
+    rt.leases.acquire("other", {key: "exclusive"}, 10**9)
+    with pytest.raises(GuardRejectionError, match="reserved"):
+        rt.arbiter.dispatch("move_to_pose", dict(x=0.1, y=0, z=0.2))
+    rt.arbiter.takeover()
+    assert rt.arbiter.human_active
+    rt.arbiter.release()
+    rt.leases.release("other", uncertain=True)
+    rt.arbiter.dispatch("stop_motion", {})
+    with pytest.raises(GuardRejectionError, match="unconfirmed"):
+        rt.arbiter.dispatch("move_to_pose", dict(x=0.1, y=0, z=0.2))
+
+
+def test_cancel_is_terminal(rt):
+    install(rt)
+    ids = rt.identity.new_run()
+    cancel = Event()
+    cancel.set()
+    with pytest.raises(PluginError):
+        rt.controller.move(
+            "shift", (0.05, 0, 0), ids=ids, payload="empty", calibration="sim", cancel=cancel
+        )
+    assert Task(rt.space_dir / "audit", ids, recover=True).state == "cancelled"
+
+
+def test_cancel_one_driver_action(rt, monkeypatch):
+    bus = InMemoryBus()
+    rt.connect_bus(bus)
+    router = BusToolRouter(bus)
+    gate, entered = Event(), Event()
+    step = rt.backend._step
+
+    def delayed(*args, **kwargs):
+        entered.set()
+        gate.wait(3)
+        return step(*args, **kwargs)
+
+    monkeypatch.setattr(rt.backend, "_step", delayed)
+    with ThreadPoolExecutor() as pool:
+        job = router.submit(
+            pool,
+            "arm__move_to_pose",
+            dict(x=0.1, y=0, z=0.2),
+            task_id="task",
+            action_id="move",
+            expected_seq=0,
+            timeout_s=3,
+        )
+        try:
+            assert entered.wait(2)
+            assert not bus.cancel_action("next")
+            assert bus.cancel_action("move")
+        finally:
+            gate.set()
+        with pytest.raises(PluginError, match="cancelled"):
+            job.result()
+    assert router.dispatch("arm__get_body_state", {}, action_id="next")["action_id"] == "next"

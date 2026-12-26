@@ -545,3 +545,42 @@ def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatc
     )
     assert stats["blank"]["physical_rate"] is None
     assert stats["blank"]["unverified"] == 1 and stats["paired"]["count"] == 0
+
+
+def test_delayed_close_receipt_never_releases_left_arm(tmp_path: Path) -> None:
+    from somi.core.tasks import Task
+    from somi.plugins.demos.handover import run_scripted_handover
+
+    pair = build_dual_vx300s_runtimes(tmp_path)
+    ids = pair.arm_left.identity.new_run()
+    task = Task(tmp_path / "audit", ids)
+    key = ids.run_id + "-close"
+    arrived, deliver = Event(), Event()
+
+    def delay(message):
+        if message.payload.get("action_id") == key:
+            arrived.set()
+            deliver.wait(5)
+
+    pair.bus.subscribe("*tool_call", delay)
+    try:
+        with pytest.raises(PluginError, match="outcome unknown"):
+            run_scripted_handover(pair, task_id=ids.task_id, journal=task, receipt_timeout_s=0.5)
+        assert arrived.wait(2)
+        assert pair.bus.action_status(key)["status"] == "pending"
+        assert task.state == "interrupted"
+        for arm in (pair.arm_left, pair.arm_right):
+            state = arm.arbiter.dispatch("get_body_state", {})
+            assert state["gripper"]["holding_object"] == "red_cube"
+        with pytest.raises(GuardRejectionError):
+            pair.bus.leases.acquire("next", {"zone/handover": "exclusive"}, 10000)
+        deliver.set()
+        for _ in range(100):
+            if pair.bus.action_status(key)["status"] == "received":
+                break
+            time.sleep(0.01)
+        assert pair.bus.action_status(key)["response"]["ok"]
+        assert task.state == "interrupted"
+    finally:
+        deliver.set()
+        pair.close()

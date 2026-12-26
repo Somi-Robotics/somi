@@ -46,6 +46,9 @@ class BusMessage(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    sequence: int = 0
+    clock_domain: str = ""
+    sampled_ns: int = 0
     msg_id: str = Field(default_factory=lambda: uuid4().hex)
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     topic: str
@@ -61,6 +64,7 @@ class NodeDescriptor(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    generation: str = Field(default_factory=lambda: uuid4().hex)
     robot_id: str
     world_id: str
     embodiment_id: str

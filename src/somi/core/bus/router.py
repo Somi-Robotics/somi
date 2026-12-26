@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import math
+from concurrent.futures import Executor, Future
+from copy import deepcopy
+from time import monotonic
 from typing import Any
 
 from somi.contracts.capability import InterfaceSpec, PluginMeta
@@ -89,6 +93,43 @@ class BusToolRouter:
     def to_mcp_tools(self) -> list[dict[str, Any]]:
         return self.build_registry().to_mcp_tools()
 
+    def submit(
+        self,
+        executor: Executor,
+        namespaced_tool: str,
+        args: dict[str, Any],
+        *,
+        action_id: str,
+        task_id: str,
+        expected_seq: int,
+        timeout_s: float,
+        bound_run_id: str | None = None,
+    ) -> Future[dict[str, Any]]:
+        """Queue on a caller-owned thread executor. Queue time counts against the deadline."""
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("Invalid timeout")
+        deadline = monotonic() + timeout_s
+        robot, _ = parse_namespaced_tool(namespaced_tool)
+        generation = self._bus.get_node(robot).generation
+        payload = deepcopy(args)
+
+        def do_call() -> dict[str, Any]:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise PluginError("Action expired before dispatch")
+            return self.dispatch(
+                namespaced_tool,
+                payload,
+                action_id=action_id,
+                task_id=task_id,
+                generation=generation,
+                expected_seq=expected_seq,
+                timeout_s=remaining,
+                bound_run_id=bound_run_id,
+            )
+
+        return executor.submit(do_call)
+
     def dispatch(
         self,
         namespaced_tool: str,
@@ -98,19 +139,30 @@ class BusToolRouter:
         bound_run_id: str | None = None,
         actor: str | None = None,
         priority: Priority = Priority.BRAIN,
+        generation: str | None = None,
+        action_id: str | None = None,
+        expected_seq: int | None = None,
+        timeout_s: float = 10.0,
     ) -> dict[str, Any]:
         """Route a namespaced tool call to the owning robot node over the bus."""
         robot_id, tool_name = parse_namespaced_tool(namespaced_tool)
         node = self._bus.get_node(robot_id)
+        if generation is not None and node.generation != generation:
+            raise PluginError("Stale generation")
         if node.world_id != self._world_id:
             raise PluginError(
                 f"robot {robot_id!r} belongs to world {node.world_id!r}, not {self._world_id!r}",
                 robot_id=robot_id,
                 world_id=node.world_id,
             )
+        if action_id is not None and not action_id.strip():
+            raise PluginError("Empty action id")
         resp = self._bus.call_service(
             f"robots/{robot_id}/call",
             {
+                "generation": node.generation,
+                "action_id": action_id,
+                "expected_seq": expected_seq,
                 "tool": tool_name,
                 "args": args,
                 "actor": actor if actor is not None else self._caller_id,
@@ -119,6 +171,7 @@ class BusToolRouter:
                 "task_id": task_id,
                 "bound_run_id": bound_run_id,
             },
+            timeout_s=timeout_s,
         )
         if resp.get("ok"):
             result: dict[str, Any] = resp["result"]

@@ -18,12 +18,14 @@ import mujoco
 
 from somi import __version__
 from somi.contracts.brain import BrainConfig
-from somi.contracts.evaluation import Evaluator, require_all
+from somi.contracts.evaluation import Evaluation, Evaluator, require_all
 from somi.contracts.knowledge import TopicDocument
 from somi.core.errors import ConfigError, SomiError
 from somi.core.files import atomic_write
+from somi.core.identity import RunIds
 from somi.core.memory.experience_engine import ExperienceEngine
 from somi.core.runtime import ensure_vault
+from somi.core.tasks import Task
 from somi.core.workspace import env_file
 from somi.plugins.demos.handover import run_scripted_handover
 from somi.plugins.demos.handover_score import HandoverJudge
@@ -114,7 +116,7 @@ def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
         assert session.brain is not None
         token = session.token
         try:
-            with session.task(session.identity.new_run(), token):
+            with session.task(RunIds.model_validate(row["ids"]), token):
                 result = session.brain.run(TASK, token=token, on_event=event)
             row["model_completed"] = result.completed
             row["turns"] = result.turns
@@ -146,6 +148,9 @@ def trial(
     start = time.monotonic()
     pair = build_dual_vx300s_runtimes(root, layout=layout)
     try:
+        ids = RunIds(robot_id="coordinator", world_id=pair.router.world_id)
+        row["ids"] = ids.model_dump()
+        task = Task(root / "audit", ids)
         judge = HandoverJudge(pair.world)
         pair.world.tick_observer = judge.observe
         try:
@@ -153,13 +158,25 @@ def trial(
                 coordinate(pair, config, row)
             else:
                 with (root / "script.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
-                    run_scripted_handover(pair)
+                    run_scripted_handover(pair, task_id=ids.task_id, journal=task)
         except Exception as exc:
             # Provider exception text may include credentials. Keep only its type.
             row["error"] = type(exc).__name__
             if not config:
                 row["detail"] = exc.message if isinstance(exc, SomiError) else str(exc)
         row.update(judge.score(evaluator))
+        if task.state == "running":
+            task.finish(
+                Evaluation(row["evaluation"], tuple(row["failed"])),
+                model=row["model_completed"],
+                robot=None if config else "error" not in row,
+                evidence={
+                    "checks": row["checks"],
+                    "ticks": row["grip_ticks"],
+                    "error": row.get("error"),
+                },
+            )
+        row["task_state"] = task.state
         if "error" in row:
             row["failed"].append(row["error"])
         if row["model_completed"] is False:

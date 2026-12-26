@@ -1,0 +1,200 @@
+from math import pi
+
+import pytest
+
+from somi.contracts.evaluation import Evaluation
+from somi.contracts.observation import Observation
+from somi.core.errors import GuardRejectionError
+from somi.core.evidence import Anchor, EvidenceStore
+from somi.core.identity import RunIds
+from somi.core.leases import Leases
+from somi.core.station import StationPose
+from somi.core.tasks import Task
+from somi.core.timeline import CLOCK_DOMAIN
+
+
+def test_peer_snapshot_alignment_and_revocation():
+    now = 20
+    store = EvidenceStore("room", "right", lambda: now)
+    hand = Observation(
+        world="room",
+        observer="right",
+        subject="right/tool",
+        sensor="encoder",
+        frame="right/base",
+        domain=CLOCK_DOMAIN,
+        sequence=3,
+        sampled_ns=15,
+        ttl_ns=10,
+        body_seq=10,
+        calibration="v1",
+        error_m=0.002,
+        point=(1, 1, 0),
+    )
+    camera = hand.model_copy(
+        update=dict(observer="left", sensor="camera", frame="left/base", point=(1.001, 0, 0))
+    )
+    anchor = Anchor("left/base", "right/base", StationPose((1, 0, 0), pi / 2), "v1", 30, 0.001, 10)
+    own = store.receive(hand, sender="right")
+    with pytest.raises(ValueError):
+        store.receive(camera, sender="left")
+    store.share("left", "camera", "right/tool", allow=True)
+    for changes in (
+        {"domain": "other"},
+        {"subject": "wrong"},
+        {"world": "other"},
+        {"sampled_ns": 21},
+    ):
+        with pytest.raises(ValueError):
+            store.receive(camera.model_copy(update=changes), sender="left")
+    peer = store.receive(camera, sender="left")
+    with pytest.raises(ValueError):
+        store.receive(camera, sender="left")
+    assert anchor.resolve(camera, "right/base", now, vector=True) == pytest.approx((0, 1.001, 0))
+    assert store.compare(own, peer, anchor, skew_ns=1) == pytest.approx((0, 0.001, 0))
+    store.share("left", "camera", "right/tool", allow=False)
+    store.share("left", "camera", "right/tool", allow=True)
+    with pytest.raises(ValueError):
+        store.compare(own, peer, anchor, skew_ns=1)
+    for i, change in enumerate((dict(body_seq=11), dict(point=(2, 0, 0)), dict(error_m=None)), 4):
+        bad = store.receive(camera.model_copy(update=dict(sequence=i, **change)), sender="left")
+        with pytest.raises(ValueError):
+            store.compare(own, bad, anchor, skew_ns=1)
+    now = 25
+    assert not store.relations("right/tool", "observed_by")
+
+
+def test_source_backed_relations():
+    store = EvidenceStore("room", "hand", lambda: 10)
+    for i, (subject, kind, target, present) in enumerate(
+        [
+            ("pen", "inside", "cup", True),
+            ("cup", "supported_by", "tray", True),
+            ("cup", "held_by", "hand", True),
+            ("cup", "supported_by", "tray", False),
+        ]
+    ):
+        o = Observation(
+            world="room",
+            observer="hand",
+            subject=subject,
+            sensor=kind,
+            frame="base",
+            domain=CLOCK_DOMAIN,
+            sequence=i,
+            sampled_ns=10,
+            ttl_ns=20,
+            body_seq=i,
+            calibration="sim",
+            error_m=None,
+            point=(0, 0, 0),
+            relation=(kind, target, present),
+        )
+        store.receive(o, sender="hand")
+    assert "cup" in store.relations("pen", "inside")
+    assert not store.relations("cup", "supported_by")
+    assert "hand" in store.relations("cup", "held_by")
+
+
+def test_lease_atomicity_expiry_and_reinspection():
+    now = 0
+    pool = Leases(lambda: now)
+    pool.acquire("first", {"cart": "exclusive", "camera": "shared"}, 10)
+    pool.acquire("observer", {"camera": "shared"}, 20)
+    with pytest.raises(GuardRejectionError):
+        pool.acquire("second", {"arm": "exclusive", "cart": "exclusive"}, 10)
+    pool.acquire("third", {"arm": "exclusive"}, 20)
+    now = 11
+    with pytest.raises(GuardRejectionError):
+        pool.acquire("second", {"cart": "exclusive"}, 10)
+    with pytest.raises(ValueError):
+        pool.confirm_clear("cart", lambda: False)
+    pool.confirm_clear("cart", lambda: True)
+    pool.acquire("second", {"cart": "exclusive"}, 10)
+    pool.renew("second", 20)
+    with pytest.raises(GuardRejectionError):
+        pool.check("observer")
+
+
+def test_recovery_no_automatic_replay(tmp_path):
+    ids = RunIds(robot_id="r", world_id="w")
+    original = Task(tmp_path, ids)
+    original.checkpoint("waiting", action_id="close")
+    task = Task(tmp_path, ids, recover=True)
+    assert task.state == "interrupted"
+    with pytest.raises(ValueError):
+        task.reassess(lambda: {"held": False}, lambda e: e["held"])
+    task.reassess(lambda: {"held": False}, lambda e: not e["held"])
+    task.cancel("operator")
+    with pytest.raises(ValueError):
+        Task(tmp_path, ids, recover=True).reassess(lambda: {"held": True}, lambda _: True)
+    task = Task(tmp_path, RunIds(robot_id="r", world_id="w"))
+    task.finish(Evaluation("passed"), robot=True, model=True, evidence={})
+    assert task.state == "unverified"
+
+
+def test_calibration_held_out_payload_and_body_isolation():
+    from somi.contracts.skill import PerformanceSample
+    from somi.core.skills import Skills
+
+    book = Skills()
+    sample = PerformanceSample(
+        run_id="first",
+        embodiment="arm",
+        payload="cup",
+        calibration="A",
+        target=(0, 0, 0),
+        measured=(0.01, 0, 0),
+    )
+    book.record(sample)
+    candidate = book.candidate("arm", "cup", "A")
+    for update in (
+        {},
+        {"run_id": "new", "payload": "pen"},
+        {"run_id": "new", "embodiment": "tdcr"},
+        {"run_id": "new", "calibration": "B"},
+    ):
+        assert (
+            book.validate_candidate(candidate, sample.model_copy(update=update)).status
+            == "unverified"
+        )
+    other = sample.model_copy(
+        update={"run_id": "new", "target": (1, 0, 0), "measured": (1.01, 0, 0)}
+    )
+    assert book.validate_candidate(candidate, other).status == "passed"
+    assert (
+        book.validate_candidate(candidate, other.model_copy(update={"measured": (1, 0, 0)})).status
+        == "failed"
+    )
+
+
+def test_wall_clock_rollback_and_frozen_tick_do_not_extend_timeout(monkeypatch):
+    from datetime import datetime, timezone
+    from threading import Event
+
+    from somi.core.bus import InMemoryBus, models
+    from somi.core.errors import PluginError
+
+    class Earlier(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2000, 1, 1, tzinfo=timezone.utc)
+
+    bus = InMemoryBus()
+    first = bus.publish("sample", {"tick": 12}, sender_id="r")
+    monkeypatch.setattr(models, "datetime", Earlier)
+    second = bus.publish("sample", {"tick": 12}, sender_id="r")
+    assert first.timestamp > second.timestamp
+    assert first.sequence < second.sequence and first.sampled_ns <= second.sampled_ns
+    gate = Event()
+
+    def blocked(request):
+        gate.wait(2)
+        return {}
+
+    bus.advertise_service("wait", blocked)
+    try:
+        with pytest.raises(PluginError, match="outcome unknown"):
+            bus.call_service("wait", {}, timeout_s=0.03)
+    finally:
+        gate.set()

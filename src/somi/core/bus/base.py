@@ -36,6 +36,19 @@ class SomiBus(ABC):
     def subscribe(self, topic_pattern: str, callback: MessageCallback) -> Subscription:
         """Subscribe to topics matching a glob pattern (e.g. ``worlds/*/events/*``)."""
 
+    def subscribe_control(self, topic: str, callback: MessageCallback) -> Subscription:
+        return self.subscribe(topic, callback)
+
+    def announce_takeover(self, node: NodeDescriptor, task_id: str | None, reason: str) -> None:
+        self.update_node(node)
+        self.publish(
+            f"worlds/{node.world_id}/events/takeover",
+            {"robot_id": node.robot_id, "task_id": task_id, "reason": reason},
+            sender_id=node.robot_id,
+            world_id=node.world_id,
+            task_id=task_id,
+        )
+
     @abstractmethod
     def advertise_service(self, service: str, handler: ServiceHandler) -> Subscription:
         """Register a request/reply handler for ``service``."""

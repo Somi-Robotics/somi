@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from threading import RLock
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from somi.contracts.control import Priority
 from somi.core.audit.logger import AuditEvent
@@ -33,6 +34,7 @@ class SomiNode:
                 f"robot_id must not contain '__': {robot_id!r}",
                 robot_id=robot_id,
             )
+        self._generation = uuid4().hex
         self._runtime = runtime
         self._bus = bus
         self._robot_id = robot_id
@@ -54,7 +56,7 @@ class SomiNode:
             ):
                 service = self._bus.advertise_service(f"robots/{robot_id}/{operation}", handler)
                 cleanup.callback(service.unsubscribe)
-            sub = self._bus.subscribe(
+            sub = self._bus.subscribe_control(
                 f"worlds/{self._world_id}/events/takeover", self._on_peer_takeover
             )
             cleanup.callback(sub.unsubscribe)
@@ -80,6 +82,7 @@ class SomiNode:
         rt = self._runtime
         tools = rt.registry.list_tools()
         return NodeDescriptor(
+            generation=self._generation,
             robot_id=self._robot_id,
             world_id=self._world_id,
             embodiment_id=rt.backend.embodiment_id,
@@ -127,18 +130,7 @@ class SomiNode:
     def _on_local_takeover(self, interrupted_task_id: str | None, reason: str) -> None:
         if self._closed:
             return
-        self._bus.update_node(self.descriptor())
-        self._bus.publish(
-            f"worlds/{self._world_id}/events/takeover",
-            {
-                "robot_id": self._robot_id,
-                "task_id": interrupted_task_id,
-                "reason": reason,
-            },
-            sender_id=self._robot_id,
-            world_id=self._world_id,
-            task_id=interrupted_task_id,
-        )
+        self._bus.announce_takeover(self.descriptor(), interrupted_task_id, reason)
 
     def _on_local_release(self) -> None:
         if self._closed:
@@ -162,6 +154,8 @@ class SomiNode:
         )
 
     def _handle_call(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self._closed or request.get("generation", self._generation) != self._generation:
+            raise GuardRejectionError("Expired node", rule="bus.stale_node")
         tool = str(request["tool"])
         args = dict(request.get("args", {}))
         actor = str(request.get("actor", request.get("caller_id", "coordinator")))
@@ -202,7 +196,15 @@ class SomiNode:
                         tool=tool,
                     )
                 result = rt.arbiter.dispatch(
-                    tool, args, actor=actor, priority=priority, token=token
+                    tool,
+                    args,
+                    actor=actor,
+                    priority=priority,
+                    token=token,
+                    action_id=request.get("action_id"),
+                    expected_seq=request.get("expected_seq"),
+                    deadline=request.get("_deadline"),
+                    watchdog=request.get("_watchdog"),
                 )
                 resp: dict[str, Any] = {
                     "ok": True,
@@ -220,6 +222,7 @@ class SomiNode:
         self._bus.publish(
             f"worlds/{self._world_id}/robots/{self._robot_id}/tool_call",
             {
+                "action_id": request.get("action_id"),
                 "tool": tool,
                 "actor": actor,
                 "ok": resp["ok"],
