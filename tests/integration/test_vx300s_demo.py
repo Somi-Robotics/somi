@@ -175,7 +175,7 @@ def test_vx300s_missing_assets_give_download_command(tmp_path, missing_xml):
     xml = tmp_path / "vx300s.xml"
     if not missing_xml:
         xml.write_text('<mujoco><asset><mesh file="missing.stl"/></asset></mujoco>')
-    with pytest.raises(ConfigError, match=r"fetch\.py --model vx300s"):
+    with pytest.raises(ConfigError, match=r"somi asset fetch vx300s"):
         _build_vx300s_tabletop_xml(xml)
 
 

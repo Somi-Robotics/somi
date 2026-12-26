@@ -38,6 +38,26 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest --cov=somi --cov-report=xml
 
+  wheel:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+      - run: pip install "$RUNNER_TEMP"/dist/somi-*.whl
+      - name: Test installed wheel outside checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          somi init vault
+          somi robot info arm6dof
+          somi robot info vx300s
+          somi asset list
+          somi demo info dual_handover
+          somi scene check tabletop
+          somi demo run pick_place --body cartesian --audit-path "$PWD/actions.jsonl"
+          test -s actions.jsonl
+
   vx300s:
     runs-on: ubuntu-22.04
     env:
@@ -54,4 +74,4 @@ jobs:
           key: vx300s-${{ hashFiles('sim/mujoco/relay/menagerie.lock.json') }}
       - run: python sim/mujoco/relay/fetch.py --model vx300s
       - run: test -s sim/mujoco/relay/vendor/trossen_vx300s/vx300s.xml
-      - run: pytest -q tests/integration/test_vx300s_demo.py
+      - run: pytest -q tests/integration/test_vx300s_demo.py tests/integration/test_shared_world_handover.py

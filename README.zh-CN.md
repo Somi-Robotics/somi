@@ -45,22 +45,93 @@ make check                  # 代码检查 + 类型检查 + 测试
 somi --lang zh-CN version   # 切换命令行语言（或设置 SOMI_LANG=zh-CN）
 ```
 
-## 运行抓放示例
+## 统一命令与演示
 
-从仓库根目录运行。默认笛卡尔臂无需模型密钥或额外资产。VX300S 只需下载一次机械臂模型，重复执行下载命令会校验已有文件。
+安装后可在任意目录运行。笛卡尔臂无需密钥或额外资产，默认 VX300S 需先下载模型。wheel 安装使用 `$SOMI_HOME/assets/menagerie`（默认 `~/.somi/assets/menagerie`），可编辑安装沿用源码的 Relay vendor 目录。
 
 ```bash
-python examples/pick_place_demo.py
-python sim/mujoco/relay/fetch.py --model vx300s
-python examples/pick_place_demo.py --body vx300s
+somi doctor
+somi robot list
+somi plugin list
+somi demo run pick_place --body cartesian
+somi asset fetch vx300s
+somi demo run pick_place --body vx300s
+somi demo run dual_handover --gui
 ```
 
-脚本会打印越界拒绝与方块终态。桌面环境可加 `--gui`，无窗口环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。
+桌面环境可加 `--gui`，无窗口环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。原有的 `examples/` 脚本和 `sim/mujoco/relay/fetch.py` 继续保留兼容。
 
-大模型示例默认使用 VX300S。按 `.env.example` 配置模型服务，运行会向该服务发送请求。以下命令关闭任务步骤提示，并为每次运行创建独立空间。模型回复仍需独立判分，达到轮次上限时返回非零状态。
+运行大模型抓放示例（按 `.env.example` 配置模型服务）：
 
 ```bash
-python examples/llm_pick_place.py --vision --no-task-hints --space "$(mktemp -d)/space"
+somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$(mktemp -d)/space"
+```
+
+## 工作空间
+
+```bash
+somi space info
+somi space path
+somi space list
+somi space create research
+somi space use research
+somi space use --reset
+```
+
+创建空间后仍沿用原空间。`use` 将名称保存到 `~/.somi/config.yaml`，下次启动生效。`--reset` 恢复自动选择。优先级依次为 `--space PATH`、`SOMI_SPACE`、已保存的选择、可编辑安装源码目录中已有的 `somi_space/`、`~/.somi/spaces/default`。也可用 `somi init ./my-space` 初始化独立项目。双臂运行记录按机器人存放在所选空间的 `scenes/dual_handover/` 下。
+
+设置 `SOMI_HOME` 可隔离用户目录并停用源码目录回退。模型配置优先使用环境变量。配置文件按 `SOMI_ENV_FILE`、`~/.somi/.env`、可编辑安装源码目录的 `.env` 顺序只读取一份。建议覆盖路径时使用绝对路径，避免受启动目录影响。
+
+## 模型选择与界面语言
+
+在`somi space info` 显示的 `.env` 中配置服务地址和密钥，或导出环境变量。以下别名只选择模型，沿用当前 OpenAI 兼容服务的连接与密钥。请确认服务提供相应模型。
+
+```bash
+somi model list
+somi model info flash
+somi demo run dual_handover --llm --model flash --gui
+somi tui --scene dual_handover --model pro --lang zh-CN --gui
+```
+
+模型优先级从高到低为 `--model`（简写 `-m`）、环境变量 `SOMI_LLM_MODEL`、`somi model use` 保存的默认值、`.env` 与内置默认值。别名 `flash` 和 `pro` 分别对应 `deepseek-flash` 和 `deepseek-v4-pro`。
+
+用 `somi model alias fast provider/model-id` 添加别名，`somi model use fast` 设置默认值，`somi model use --reset` 清除默认值。配置写入 `$SOMI_HOME/models.json`（默认 `~/.somi/models.json`），不保存密钥。`somi model test flash` 会发送一次可能计费的短请求。
+
+在 TUI 中按 F1 查看命令，F6 切换中英文，F8 显示或隐藏侧栏。输入 `/` 后用 ↑↓ 选择、Tab 补全、Enter 确认。`/model` 查看当前模型，`/model pro` 在任务空闲时切换，仅影响本次会话。用 `/lang en` 或 `/lang zh-CN` 指定语言，启动默认语言可通过 `SOMI_LANG` 设置。界面切换保留原始消息和插件数据。
+
+## 双臂接力基准测试
+
+```bash
+somi demo test dual_handover --fixed
+somi demo test dual_handover --runs 10 --seed 100
+somi demo test dual_handover --model flash --runs 10 --seed 100
+somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
+```
+
+前两条离线运行。**后两条会调用模型，可能产生费用。** 每轮重新建立仿真和隔离空间。方块和托盘在水平两轴各随机偏移最多 15 mm，偏航各变化最多 15°。`--fixed` 使用原布局，`--seed N --runs 1` 复现第 N 号布局。种子只控制布局。无窗口 Linux 可按驱动情况设置 `MUJOCO_GL=egl`。
+
+`--model` 直接启用指定模型，`--llm` 使用默认模型，每轮默认最多 40 次决策。`--compare` 在同一布局下交替先后顺序，分别运行空白组和经验组，实际轮数翻倍。经验组可检索 `<space>/scenes/dual_handover/{arm_left,arm_right}/experience` 内经人工批准的 reviewed 或 verified 条目，检索结果可能发给模型服务。没有已批准经验时停止对照。报告统计检索调用次数，无法据此确认模型采纳了经验。
+
+判分器检查方块中心高于 130 mm 时左臂、双臂、右臂依次双指接触。再推进 300 ms 仿真，检查是否松爪、平稳贴盘、完整落在边界内、中心误差小于 25 mm、相对正方形托盘任一边的角度误差小于 5°。模型结束对话与物理判分分别记录。任一轮失败则退出码非零。报告和每臂审计保存在 `$SOMI_HOME/benchmarks/dual_handover/` 或 `--output DIR`，未返回的 Token 用量记为 null。报告可能含本地经验与审计，请勿直接公开。
+
+## 双臂交互
+
+```bash
+somi tui --scene dual_handover --gui
+```
+
+先按上面的命令下载 VX300S 资产。两台机械臂共用一个 MuJoCo 窗口，自然语言任务需要配置模型服务。用 `/robots` 查看成员，`/focus arm_right` 选中右臂。F2 接管选中的机械臂并暂停协作任务，`/takeover all` 接管双臂。F3 交还控制权。等待原任务取消后，输入 `/resume` 再下达新指令，系统不会自动重放中断动作。
+
+## 外部插件（无需修改内核）
+
+只运行可信插件。检查与安装静态读取文件，启动时才解析 Python 模块并以当前用户权限执行。此机制没有进程隔离。可在 `plugin.yaml` 的 `robots[].capabilities` 声明额外能力 ID。能力工厂接收 `backend=` 参数，返回的处理函数必须与接口工具一一对应。
+
+```bash
+somi plugin create my_robot --dir /tmp/plugins
+somi plugin check /tmp/plugins/my_robot
+somi plugin install /tmp/plugins/my_robot
+somi robot info my_robot
+somi demo run my_robot_demo
 ```
 
 ## 审阅经验和轨迹

@@ -1,0 +1,16 @@
+schema: somi.plugin/v1
+id: mujoco_tabletop
+kind: driver
+version: 0.1.0
+name: Tabletop Cartesian Arm
+summary: Built-in 3-DOF MuJoCo Cartesian tabletop robot driver
+robots:
+  - id: cartesian
+    embodiment_id: sim_tabletop_cartesian_v1
+    name: Cartesian Tabletop Arm
+    robot_type: Cartesian Arm
+    dof: 3
+    body: body.yaml
+    interface: interface.yaml
+    entrypoint: backend.py:create_backend
+    summary: Simple deterministic 3-DOF tabletop gantry with parallel gripper

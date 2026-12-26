@@ -11,31 +11,18 @@ from somi.audit import AuditLogger
 from somi.brain import BrainConfig, OpenAIBrain
 from somi.bus import SomiBus, SomiNode
 from somi.core.errors import ConfigError, PluginError, SomiError
-from somi.core.identity import IdentityScope, RobotIdentity
+from somi.core.identity import IdentityScope, MountPose, RobotIdentity
 from somi.guard import Charter, Guard
-from somi.hal import (
-    BodyProfile,
-    MuJoCoArm6DOFBackend,
-    MuJoCoTabletopBackend,
-    MuJoCoVX300SBackend,
-    RobotBackend,
-)
+from somi.hal import BodyProfile, RobotBackend
 from somi.memory import ExperienceEngine, MemoryStore
 from somi.memory.store import atomic_write
+from somi.plugins.catalog import PluginCatalog
 from somi.reflect import approve_experience
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
+from somi.resources import RESOURCE_ROOT
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE_DIR = REPO_ROOT / "somi_space_template"
-CARTESIAN_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
-CARTESIAN_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
-ARM6DOF_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-ARM6DOF_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
-VX300S_IF = REPO_ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "interface.yaml"
-VX300S_BODY = REPO_ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "body.yaml"
-VISION_IF = REPO_ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
-EXP_ENGINE_IF = REPO_ROOT / "plugins" / "capabilities" / "experience_engine" / "interface.yaml"
+TEMPLATE_DIR = RESOURCE_ROOT / "somi_space_template"
 
 
 def ensure_vault(space_dir: Path) -> bool:
@@ -80,12 +67,12 @@ class SomiRuntime:
         require_brain: bool = True,
         robot_id: str | None = None,
         world_id: str | None = None,
+        backend_override: RobotBackend | None = None,
+        mount_pose: MountPose | None = None,
+        catalog: PluginCatalog | None = None,
     ) -> SomiRuntime:
-        if body not in ("cartesian", "arm6dof", "vx300s"):
-            raise ConfigError(
-                f"unknown body: {body!r} (expected 'cartesian', 'arm6dof', or 'vx300s')",
-                body=body,
-            )
+        cat = catalog if catalog is not None else PluginCatalog.discover()
+        robot = cat.get_robot(body)
         ensure_vault(space_dir)
 
         brain_config: BrainConfig | None = None
@@ -97,36 +84,41 @@ class SomiRuntime:
                 raise
             brain_config = None
 
-        if body == "vx300s":
-            driver_if, body_yaml = VX300S_IF, VX300S_BODY
-        elif body == "arm6dof":
-            driver_if, body_yaml = ARM6DOF_IF, ARM6DOF_BODY
-        else:
-            driver_if, body_yaml = CARTESIAN_IF, CARTESIAN_BODY
-
+        driver_if, body_yaml = robot.interface_path, robot.body_path
+        body_profile = BodyProfile.from_yaml(body_yaml)
+        has_rgbd = any(s.type == "rgbd" for s in body_profile.sensors)
         registry = CapabilityRegistry()
-        if vision:
-            registry.load_yaml(driver_if, exclude_tools={"get_scene_objects"})
-            registry.load_yaml(VISION_IF)
-        else:
-            registry.load_yaml(driver_if)
-        registry.load_yaml(EXP_ENGINE_IF)
+        registry.load_yaml(
+            driver_if, exclude_tools={"get_scene_objects"} if vision and has_rgbd else None
+        )
+        # Only the selected robot may opt in to third-party executable capabilities.
+        custom = []
+        for cap in cat.capabilities.values():
+            if cap.plugin.source != "builtin":
+                continue
+            kind = cap.spec.builtin_kind
+            if kind == "experience" or (kind == "vision" and vision and has_rgbd):
+                registry.load_yaml(cap.interface_path)
+        for cap_id in robot.spec.capabilities:
+            cap = cat.get_capability(cap_id)
+            if cap.spec.builtin_kind != "custom" or not cap.spec.entrypoint:
+                raise ConfigError(f"Expected a custom capability factory: {cap_id}")
+            interface = registry.load_yaml(cap.interface_path)
+            if interface.plugin.kind != "capability":
+                raise ConfigError(f"Expected capability interface: {cap_id}")
+            custom.append((cap, {tool.name for tool in interface.tools}))
 
         charter = Charter.from_yaml(space_dir / "charter.yaml")
-        body_profile = BodyProfile.from_yaml(body_yaml)
-        identity = IdentityScope(
-            RobotIdentity.load(
-                space_dir, body_profile.identity.embodiment_id, robot_id=robot_id, world_id=world_id
-            )
+        base_identity = RobotIdentity.load(
+            space_dir, body_profile.identity.embodiment_id, robot_id=robot_id, world_id=world_id
         )
+        if mount_pose is not None:
+            base_identity = base_identity.model_copy(update={"mount_pose": mount_pose})
+        identity = IdentityScope(base_identity)
         audit = AuditLogger(space_dir / "audit" / audit_filename, identity)
-        backend: RobotBackend
-        if body == "vx300s":
-            backend = MuJoCoVX300SBackend(gui=gui)
-        elif body == "arm6dof":
-            backend = MuJoCoArm6DOFBackend(gui=gui)
-        else:
-            backend = MuJoCoTabletopBackend(gui=gui)
+        backend: RobotBackend = (
+            backend_override if backend_override is not None else robot.create_backend(gui=gui)
+        )
         backend.identity = identity
         guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
         arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
@@ -134,6 +126,20 @@ class SomiRuntime:
             space_dir, embodiment_id=backend.embodiment_id, identity=identity
         )
         arbiter.register_handlers(exp_engine.as_tool_handlers())
+        try:
+            for cap, expected in custom:
+                handlers = cap.load_handlers(backend=backend)
+                if (
+                    not isinstance(handlers, dict)
+                    or set(handlers) != expected
+                    or not all(callable(fn) for fn in handlers.values())
+                ):
+                    raise ConfigError(f"Capability {cap.id!r} handlers must match its interface")
+                arbiter.register_handlers(handlers)
+        except BaseException:
+            if backend_override is None:
+                backend.close()
+            raise
         memory = MemoryStore(space_dir)
         traj_dir = space_dir / "cache" / "trajectories"
 
@@ -287,3 +293,12 @@ def handle_review_command(
     op = exp_engine.approve_by_id if approving else exp_engine.reject_by_id
     topic, entry = op(arg)
     return [f"{'Approved' if approving else 'Rejected'} {topic}/{entry.entry_id}"], last_note_path
+
+
+def scene_space(scene_id: str, root: Path | None = None) -> Path:
+    """Initialize the parent vault before creating per-robot scene directories."""
+    from somi.core.workspace import resolve_space
+
+    path = resolve_space(root)
+    ensure_vault(path)
+    return path / "scenes" / scene_id

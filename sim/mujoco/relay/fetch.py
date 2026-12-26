@@ -38,7 +38,13 @@ def selected_files(model: str) -> list[str]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("vx300s", "g1", "all"), default="all")
-    files = selected_files(parser.parse_args().model)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(fetch, files))
+    model = parser.parse_args().model
+    try:
+        from somi.assets.menagerie import fetch_assets
+
+        files = fetch_assets(model)
+    except ImportError:
+        files = selected_files(model)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(fetch, files))
     print(f"Verified {len(files)} assets")

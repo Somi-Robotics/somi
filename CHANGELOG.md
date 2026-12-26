@@ -32,6 +32,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
   do not establish physical safety or verify arbitrary task goals.
 
 ### Added
+- Shared MuJoCo simulation for two VX300S arms, with coordinated task control,
+  per-arm vision, collision checks and a direct mid-air handover demo.
+- Plugin discovery and unified CLI commands for scenes, robots, demos and assets.
+  The bilingual TUI supports multi-robot sessions, model aliases and named workspaces.
+- `somi demo test dual_handover` runs isolated, seeded trials with independent
+  physics scoring, JSON reports and optional paired experience comparisons.
 - Multi-robot communication bus (`somi.bus`): transport-agnostic `SomiBus` abstraction,
   thread-safe `InMemoryBus` (topic pub/sub, services, node discovery), `SomiNode` runtime
   adapter, and `BusToolRouter` with `<robot_id>__<tool_name>` namespaced tool aggregation

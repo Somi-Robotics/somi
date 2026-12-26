@@ -15,7 +15,7 @@ tools:
     summary: >-
       Move the Trossen ViperX 300S 6-DOF arm (same hardware model as Somi Relay) pinch point
       to (x, y, z) with optional gripper horizontal rotation yaw_rad in base_link frame
-      (+x=right, -x=left, +y=up/back, -y=down/front, +z=up). Avoid the center divider at x=0, y=0.25, z<=0.06.
+      (+x=right, -x=left, +y=up/back, -y=down/front, +z=up).
     capability: manipulation.move_to_pose
     params:
       x: { type: float, unit: m, frame: base_link, range: [-0.55, 0.55] }
@@ -36,7 +36,7 @@ tools:
     safety: { risk: medium, requires_trust: L1 }
 
   - name: set_gripper
-    summary: Open or close the ViperX 300S parallel gripper with a force limit
+    summary: Open or close the ViperX 300S parallel gripper with a force limit. Returns grasp_state including contact, pad_x_range_m and stability (tip_only or unknown)
     capability: manipulation.set_gripper
     params:
       state: { type: str, description: "'open' or 'close'" }
@@ -54,7 +54,7 @@ tools:
   - name: get_body_state
     summary: >-
       Query current proprioceptive state (end-effector pose, gripper_yaw_rad,
-      6 joint angles/velocities, gripper opening, holding_object, cameras, estop)
+      6 joint angles/velocities, gripper opening, holding_object, grasp_state, collision_bounds_pinch, cameras, estop)
     capability: proprioception.get_body_state
     params: {}
     safety: { risk: low, requires_trust: L1, read_only: true }

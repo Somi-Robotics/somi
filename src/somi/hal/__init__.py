@@ -11,6 +11,12 @@ from somi.hal.body_profile import (
 )
 from somi.hal.mujoco_backend import DEFAULT_SCENE, MuJoCoTabletopBackend
 from somi.hal.mujoco_base import MuJoCoBaseBackend
+from somi.hal.shared_world import (
+    SharedMuJoCoWorld,
+    SharedZone,
+    SharedZoneCoordinator,
+    StationPose,
+)
 from somi.hal.vx300s_backend import VX300S_VENDOR_XML, MuJoCoVX300SBackend
 
 __all__ = [
@@ -27,4 +33,8 @@ __all__ = [
     "MuJoCoTabletopBackend",
     "MuJoCoVX300SBackend",
     "RobotBackend",
+    "SharedMuJoCoWorld",
+    "SharedZone",
+    "SharedZoneCoordinator",
+    "StationPose",
 ]

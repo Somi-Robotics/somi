@@ -22,10 +22,9 @@ from typing import Any
 
 from rich.console import Console
 
+from somi.core.workspace import env_file, resolve_space
 from somi.reflect import reflect_and_save
 from somi.runtime import SomiRuntime
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
@@ -44,7 +43,7 @@ def main() -> None:
     parser.add_argument(
         "--space",
         type=Path,
-        default=ROOT / "somi_space",
+        default=None,
         help="Path to local somi_space vault (use a temp path for clean blind runs)",
     )
     parser.add_argument("--gui", action="store_true", help="Launch live MuJoCo 3D viewer")
@@ -66,6 +65,7 @@ def main() -> None:
         help="Print the exact system prompt and tool schemas sent to the LLM",
     )
     args = parser.parse_args()
+    args.space = resolve_space(args.space)
 
     console = Console()
     rt = SomiRuntime.build(
@@ -76,7 +76,7 @@ def main() -> None:
         max_turns=args.max_turns,
         include_task_hints=not args.no_task_hints,
         audit_filename="llm_run.jsonl",
-        dotenv_path=ROOT / ".env",
+        dotenv_path=env_file(),
         require_brain=True,
     )
 

@@ -1,0 +1,250 @@
+"""Isolated, paired trials for the dual handover scene."""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+from collections import Counter
+from contextlib import redirect_stdout
+from dataclasses import asdict, replace
+from pathlib import Path
+from statistics import mean
+from tempfile import mkdtemp
+from typing import Any
+
+import mujoco
+
+from somi import __version__
+from somi.brain import BrainConfig
+from somi.core.errors import ConfigError, SomiError
+from somi.core.workspace import env_file
+from somi.demos.handover import run_scripted_handover
+from somi.demos.handover_score import HandoverJudge
+from somi.hal.dual_vx300s_scene import (
+    DualVX300SSession,
+    HandoverLayout,
+    build_dual_vx300s_runtimes,
+    handover_session,
+)
+from somi.memory.experience_engine import ExperienceEngine, TopicDocument
+from somi.memory.store import atomic_write
+from somi.runtime import ensure_vault
+
+TASK = "把左侧的大红色方块在空中直接接力给右臂，并整齐放到右侧绿色托盘上。"
+ARMS = ("arm_left", "arm_right")
+Row = dict[str, Any]
+
+
+def layout_for(seed: int) -> HandoverLayout:
+    rng = random.Random(seed)
+
+    def jitter(p: tuple[float, float, float]) -> tuple[float, float, float]:
+        return p[0] + rng.uniform(-0.015, 0.015), p[1] + rng.uniform(-0.015, 0.015), p[2]
+
+    base = HandoverLayout()
+    return HandoverLayout(
+        jitter(base.cube),
+        jitter(base.tray),
+        math.radians(rng.uniform(-15, 15)),
+        math.radians(rng.uniform(-15, 15)),
+    )
+
+
+def snapshot(space: Path) -> dict[Path, str]:
+    docs: dict[Path, TopicDocument] = {}
+    for arm in ARMS:
+        source = space / "scenes" / "dual_handover" / arm
+        engine = ExperienceEngine(source, embodiment_id="sim_vx300s_v1")
+        for topic, entry in engine.list_all_entries():
+            if entry.human_approved and entry.status in ("reviewed", "verified"):
+                key = Path(arm) / "experience" / (topic + ".md")
+                docs.setdefault(key, TopicDocument(topic, topic)).entries.append(entry)
+    return {path: doc.to_markdown() for path, doc in docs.items()}
+
+
+def prepare(root: Path, notes: dict[Path, str]) -> None:
+    for arm in ARMS:
+        if not ensure_vault(root / arm):
+            raise ConfigError("Benchmark requires a fresh trial directory")
+        for path in (root / arm / "experience").rglob("*.md"):
+            path.unlink()  # Only the template files just created in the new trial.
+    for rel, content in notes.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
+    from openai import OpenAI
+
+    usage: dict[int, int] = {}
+
+    def event(kind: str, data: Row) -> None:
+        if kind == "turn":
+            row["turns"] = data["turn"]
+        elif kind == "usage":
+            usage[data["turn"]] = data["total_tokens"]
+        elif kind == "tool":
+            row["tool_calls"] += 1
+            if data["tool"].endswith(("__search_experience", "__read_experience")):
+                row["experience_queries"] += 1
+
+    with OpenAI(api_key=config.api_key, base_url=config.base_url, max_retries=0) as client:
+        session = handover_session(pair, config, client=client)
+        assert session.brain is not None
+        token = session.token
+        try:
+            with session.task(session.identity.new_run(), token):
+                result = session.brain.run(TASK, token=token, on_event=event)
+            row["model_completed"] = result.completed
+            row["turns"] = result.turns
+        finally:
+            if usage and len(usage) == row["turns"]:
+                row["tokens"] = sum(usage.values())
+
+
+def trial(
+    root: Path, layout: HandoverLayout, config: BrainConfig | None, notes: dict[Path, str]
+) -> Row:
+    prepare(root, notes)
+    row: Row = dict(
+        layout=asdict(layout),
+        turns=0,
+        tokens=None,
+        tool_calls=0,
+        experience_queries=0,
+        model_completed=None,
+        physical_pass=False,
+        failed=[],
+        passed=False,
+    )
+    start = time.monotonic()
+    pair = build_dual_vx300s_runtimes(root, layout=layout)
+    try:
+        judge = HandoverJudge(pair.world)
+        pair.world.tick_observer = judge.observe
+        try:
+            if config:
+                coordinate(pair, config, row)
+            else:
+                with (root / "script.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
+                    run_scripted_handover(pair)
+        except Exception as exc:
+            # Provider exception text may include credentials. Keep only its type.
+            row["error"] = type(exc).__name__
+            if not config:
+                row["detail"] = exc.message if isinstance(exc, SomiError) else str(exc)
+        row.update(judge.score())
+        if "error" in row:
+            row["failed"].append(row["error"])
+        if row["model_completed"] is False:
+            row["failed"].append("turn_limit")
+        row["passed"] = not row["failed"]
+        row["ticks"] = pair.world.tick
+        row["elapsed_s"] = round(time.monotonic() - start, 3)
+        return row
+    finally:
+        pair.close()
+
+
+def summary(rows: list[Row]) -> Row:
+    result: Row = {}
+    for group in sorted({r["group"] for r in rows}):
+        batch = [r for r in rows if r["group"] == group]
+        placed = [r["xy_mm"] for r in batch if "on_tray" not in r["failed"]]
+        result[group] = dict(
+            placed_xy_mean_mm=mean(placed) if placed else None,
+            passes=sum(r["passed"] for r in batch),
+            runs=len(batch),
+            success_rate=mean(r["passed"] for r in batch),
+            physical_rate=mean(r["physical_pass"] for r in batch),
+            failures=dict(Counter(reason for r in batch for reason in r["failed"])),
+            averages={
+                k: mean(r[k] for r in batch) if all(r[k] is not None for r in batch) else None
+                for k in ("elapsed_s", "turns", "tokens", "xy_mm", "yaw_deg", "experience_queries")
+            },
+        )
+    if "reviewed" in result and "blank" in result:
+        pairs = {g: {r["seed"]: r for r in rows if r["group"] == g} for g in ("blank", "reviewed")}
+        seeds = pairs["blank"].keys() & pairs["reviewed"].keys()
+        differences = [
+            int(pairs["reviewed"][k]["passed"]) - int(pairs["blank"][k]["passed"]) for k in seeds
+        ]
+        result["paired"] = dict(
+            count=len(seeds),
+            improved=differences.count(1),
+            regressed=differences.count(-1),
+            unchanged=differences.count(0),
+        )
+    return result
+
+
+def run_benchmark(
+    *,
+    runs: int,
+    seed: int,
+    fixed: bool,
+    llm: bool,
+    compare: bool,
+    max_turns: int,
+    space: Path,
+    output: Path,
+) -> int:
+    notes = snapshot(space) if compare else {}
+    if compare and not notes:
+        raise ConfigError("No approved experience / 双臂空间暂无人工审核通过的经验，未发起调用")
+    config = (
+        replace(BrainConfig.from_env(env_file()), max_turns=max_turns, collect_usage=True)
+        if llm
+        else None
+    )
+    output = output.expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    directory = Path(mkdtemp(prefix="handover-", dir=output))
+    print(f"Report / 报告  {directory}/report.json", flush=True)
+    rows: list[Row] = []
+    report = dict(
+        protocol="dual_handover/v1",
+        somi=__version__,
+        mujoco=mujoco.__version__,
+        model=config.model if config else None,
+        task=TASK if config else None,
+        max_turns=max_turns,
+        seed=seed,
+        fixed=fixed,
+        runs=runs,
+        compare=compare,
+        trials=rows,
+    )
+    for i in range(runs):
+        layout = HandoverLayout() if fixed else layout_for(seed + i)
+        groups = ["blank", "reviewed"] if compare else ["blank" if llm else "script"]
+        if i % 2:
+            groups.reverse()
+        for group in groups:
+            case = f"{seed + i}-{group}"
+            row = trial(directory / case, layout, config, notes if group == "reviewed" else {})
+            row.update(group=group, seed=seed + i, case=case)
+            rows.append(row)
+            stats = summary(rows)
+            atomic_write(
+                directory / "report.json",
+                json.dumps(
+                    dict(report, summary=stats), ensure_ascii=False, indent=2, allow_nan=False
+                )
+                + "\n",
+            )
+            print(
+                case,
+                "PASS" if row["passed"] else "FAIL",
+                row["failed"],
+                f"xy={row['xy_mm']:.2f} mm yaw={row['yaw_deg']:.2f} deg",
+                flush=True,
+            )
+            if config and "error" in row:
+                print("Model run interrupted / 模型运行异常，停止后续调用")
+                return 1
+    print(json.dumps(summary(rows), indent=2))
+    return 0 if all(r["passed"] for r in rows) else 1

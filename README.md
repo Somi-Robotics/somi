@@ -51,22 +51,93 @@ somi version
 somi --lang zh-CN version   # switch CLI language
 ```
 
-## Run a pick-and-place demo
+## Unified CLI & demos
 
-Run from the repository root. The default Cartesian arm needs no API key or extra assets. Fetch the VX300S arm once and rerun the fetch command to verify local files.
+Use the CLI from any directory after installation. Cartesian pick-and-place works offline without a model key. The default VX300S requires a one-time asset download. Wheel installs store assets under `$SOMI_HOME/assets/menagerie` (default `~/.somi/assets/menagerie`). Editable installs use the checkout’s Relay vendor directory.
 
 ```bash
-python examples/pick_place_demo.py
-python sim/mujoco/relay/fetch.py --model vx300s
-python examples/pick_place_demo.py --body vx300s
+somi doctor
+somi robot list
+somi plugin list
+somi demo run pick_place --body cartesian
+somi asset fetch vx300s
+somi demo run pick_place --body vx300s
+somi demo run dual_handover --gui
 ```
 
-The script prints the rejected command and final cube position. Add `--gui` on a desktop. Headless runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library.
+Add `--gui` on a desktop. Headless runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. The standalone scripts in `examples/` and `sim/mujoco/relay/fetch.py` remain available.
 
-The LLM example defaults to VX300S. Configure the provider using `.env.example`. This sends requests to the provider. The following command disables task hints and creates a fresh workspace for each run. Evaluate the outcome independently of the model reply. Exhausting the turn budget returns a nonzero exit status.
+For a natural-language run (configure the provider using `.env.example`):
 
 ```bash
-python examples/llm_pick_place.py --vision --no-task-hints --space "$(mktemp -d)/space"
+somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$(mktemp -d)/space"
+```
+
+## Workspaces
+
+```bash
+somi space info
+somi space path
+somi space list
+somi space create research
+somi space use research
+somi space use --reset
+```
+
+Creating a space leaves the current selection unchanged. `use` saves a name in `~/.somi/config.yaml` for future commands. `--reset` restores automatic selection. The lookup order is `--space PATH`, `SOMI_SPACE`, saved selection, an existing editable checkout’s `somi_space/`, then `~/.somi/spaces/default`. Use `somi init ./my-space` for a separate project. Dual-arm runs keep per-robot data under `scenes/dual_handover/` inside the selected root.
+
+Set `SOMI_HOME` to isolate user data and disable checkout fallback. Shell settings override the selected env file. Somi reads one file, using `SOMI_ENV_FILE`, then `~/.somi/.env`, then the editable checkout’s `.env`. Use absolute paths for directory-independent overrides.
+
+## Models and interface language
+
+Set the endpoint and API key in the file shown by `somi space info` or export them in the shell. Aliases select model IDs on the same OpenAI-compatible endpoint. Availability depends on the provider.
+
+```bash
+somi model list
+somi model info flash
+somi demo run dual_handover --llm --model flash --gui
+somi tui --scene dual_handover --model pro --lang en --gui
+```
+
+Selection order is `--model` (or `-m`), shell `SOMI_LLM_MODEL`, the saved default, `.env`, then the built-in default. The initial aliases are `flash` for `deepseek-flash` and `pro` for `deepseek-v4-pro`.
+
+Use `somi model alias fast provider/model-id` to add an alias, `somi model use fast` to set a default, and `somi model use --reset` to clear it. These settings live in `$SOMI_HOME/models.json` (default `~/.somi/models.json`) without credentials. Running `somi model test flash` sends one short, potentially billable request.
+
+Press F1 for help, F6 to switch languages, and F8 to toggle the sidebar. Type `/`, select with ↑↓, complete with Tab, and confirm with Enter. Use `/model` to inspect the active model, or `/model pro` while idle to change it for this session. Use `/lang en` or `/lang zh-CN` to select a language. Set `SOMI_LANG` for startup. Existing messages and plugin content keep their original text.
+
+## Handover benchmark
+
+```bash
+somi demo test dual_handover --fixed
+somi demo test dual_handover --runs 10 --seed 100
+somi demo test dual_handover --model flash --runs 10 --seed 100
+somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
+```
+
+The first two commands are offline. **The last two send potentially billable model requests.** Each layout has a fresh simulation and vault. The seed controls the starting layout only. Each object varies by up to 15 mm per horizontal axis and 15° in yaw. Use `--fixed` for the original scene and `--seed N --runs 1` to repeat layout N. Use `MUJOCO_GL=egl` on supported headless Linux systems.
+
+`--model` enables model control. `--llm` selects the configured default. The default limit is 40 turns per trial. `--compare` runs twice per layout in alternating order, once without experience and once with access to human-approved reviewed or verified notes from `<space>/scenes/dual_handover/{arm_left,arm_right}/experience`. These notes may be sent to the provider when retrieved. No approved notes means no comparison. The counter tracks retrieval calls, not actual adoption.
+
+MuJoCo checks ordered left, simultaneous and right bilateral contact above 130 mm. After 300 ms of settling, the released block must rest flat and still on the tray, fully within its edges, with center error below 25 mm and yaw error below 5° modulo 90°. Final model responses and physics results are recorded independently. Any failed trial gives a nonzero exit. Reports and per-arm audit files live under `$SOMI_HOME/benchmarks/dual_handover/` or `--output DIR`. Missing token usage is recorded as null. Keep reports private.
+
+## Dual-arm TUI
+
+```bash
+somi tui --scene dual_handover --gui
+```
+
+Fetch the VX300S assets above. The scene uses both arms in one MuJoCo window. Configure a model provider for natural-language tasks. Use `/robots` and `/focus arm_right` to inspect and select a robot. F2 takes over the focused arm and pauses its shared task. Use `/takeover all` for both arms. F3 releases manual control. After cancellation, use `/resume` and give a new instruction. Interrupted actions are never replayed automatically.
+
+## External plugins (no core changes)
+
+Only run trusted plugins. Check and install inspect files without executing entrypoints. Activation runs Python in your process with your permissions. Dotted Python module references are resolved at activation. List extra capability IDs under `robots[].capabilities` in `plugin.yaml`. Each factory receives `backend=` and must return exactly the handlers declared by its interface.
+
+```bash
+somi plugin create my_robot --dir /tmp/plugins
+somi plugin check /tmp/plugins/my_robot
+somi plugin install /tmp/plugins/my_robot
+somi robot info my_robot
+somi demo run my_robot_demo
 ```
 
 ## Review knowledge and trajectories
