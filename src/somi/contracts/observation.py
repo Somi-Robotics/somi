@@ -16,6 +16,11 @@ class Observation(BaseModel):
         str_min_length=1,
         str_strip_whitespace=True,
     )
+    observation_id: str | None = None
+    task_id: str | None = None
+    run_id: str | None = None
+    yaw_rad: float | None = None
+    clock_error_ns: int = Field(default=0, ge=0)
     world: str
     observer: str
     subject: str

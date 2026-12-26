@@ -134,3 +134,11 @@ def benchmark(**kwargs: Any) -> int:
     from somi.plugins.demos.benchmark import run_benchmark
 
     return run_benchmark(**kwargs)
+
+
+def peer_observation(**kwargs: Any) -> int:
+    from somi.core.workspace import home
+    from somi.plugins.demos.peer_observation import run
+
+    kwargs.setdefault("output", home() / "benchmarks" / "peer_observation")
+    return run(**kwargs)

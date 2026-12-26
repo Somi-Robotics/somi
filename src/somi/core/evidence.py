@@ -46,7 +46,15 @@ class Anchor:
 
 
 class EvidenceStore:
-    def __init__(self, world: str, consumer: str, now: Callable[[], int] = monotonic_ns):
+    def __init__(
+        self,
+        world: str,
+        consumer: str,
+        now: Callable[[], int] = monotonic_ns,
+        *,
+        run_id: str | None = None,
+    ):
+        self.run_id = run_id
         self.world, self.consumer, self.now = world, consumer, now
         self._lock = RLock()
         self._permissions: dict[tuple[str, str, str], int] = {}
@@ -85,11 +93,12 @@ class EvidenceStore:
     def _valid(self, e: Evidence, now: int) -> bool:
         o = e.observation
         return (
-            o.world == self.world
+            (self.run_id is None or self.run_id == o.run_id)
+            and o.world == self.world
             and o.domain == CLOCK_DOMAIN
             and e.grant > 0
             and self._grant(o) == e.grant
-            and o.sampled_ns <= e.received_ns <= now < o.sampled_ns + o.ttl_ns
+            and o.sampled_ns <= e.received_ns <= now < o.sampled_ns + o.ttl_ns - o.clock_error_ns
         )
 
     def relations(self, subject: str, kind: Relation) -> dict[str, list[Evidence]]:
@@ -126,10 +135,12 @@ class EvidenceStore:
             if (
                 a.observer != self.consumer
                 or b.observer == self.consumer
+                or a.run_id != b.run_id
+                or a.task_id != b.task_id
                 or a.subject != b.subject
                 or a.body_seq != b.body_seq
                 or a.tick != b.tick
-                or abs(a.sampled_ns - b.sampled_ns) > skew_ns
+                or abs(a.sampled_ns - b.sampled_ns) + a.clock_error_ns + b.clock_error_ns > skew_ns
             ):
                 raise ValueError("Mismatched body snapshots")
             p = anchor.resolve(b, a.frame, now)

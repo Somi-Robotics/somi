@@ -109,6 +109,7 @@ class HandoverLayout:
     tray: tuple[float, float, float] = TRAY_CENTER_WORLD
     cube_yaw: float = 0.0
     tray_yaw: float = 0.0
+    peer_markers: bool = False
 
 
 def build_dual_vx300s_xml(
@@ -233,6 +234,38 @@ def build_dual_vx300s_xml(
 
     for prefix, station in (("arm_left__", LEFT_STATION), ("arm_right__", RIGHT_STATION)):
         arm = _load_prefixed_vx300s(xml_path, prefix, station)
+        if layout.peer_markers and prefix == "arm_right__":
+            gripper = arm.find(".//body[@name='arm_right__gripper_link']")
+            if gripper is None:
+                raise ConfigError("Missing gripper for peer test")
+            from somi.plugins.peer_vision import MARKERS, RADIUS
+
+            for label, point, color in MARKERS:
+                position = " ".join(map(str, point))
+                ET.SubElement(
+                    gripper,
+                    "geom",
+                    name="peer_" + label,
+                    type="sphere",
+                    pos=position,
+                    size=str(RADIUS),
+                    mass="0",
+                    contype="0",
+                    conaffinity="0",
+                    rgba=color,
+                )
+                ET.SubElement(
+                    gripper,
+                    "geom",
+                    name="post_" + label,
+                    type="capsule",
+                    fromto="0 0 0 " + position,
+                    size="0.0015",
+                    mass="0",
+                    contype="0",
+                    conaffinity="0",
+                    rgba="0.25 0.25 0.25 1",
+                )
         for section in ("asset", "default", "worldbody", "actuator", "contact", "equality"):
             src = arm.find(section)
             if src is None:
@@ -311,10 +344,16 @@ def build_dual_vx300s_runtimes(
                 vendor_xml=vendor_xml, shared_world=world, prefix=f"{name}__", station_pose=station
             )
             pending.callback(backend.close)
+            detector = None
+            if layout.peer_markers and name == "arm_left":
+                from somi.plugins.peer_vision import inspect_frame
+
+                detector = inspect_frame
             return SomiRuntime.build(
                 space_dir=base_space_dir / name,
                 body="vx300s",
-                vision=vision,
+                vision=vision and (not layout.peer_markers or name == "arm_left"),
+                vision_detector=detector,
                 max_turns=max_turns,
                 include_task_hints=include_task_hints,
                 brain_mode="required" if require_brain else "disabled",

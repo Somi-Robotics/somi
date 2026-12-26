@@ -113,6 +113,17 @@ somi tui --scene dual_handover --model pro --lang zh-CN --gui
 
 在 TUI 中按 F1 查看命令，F6 切换中英文，F8 显示或隐藏侧栏。输入 `/` 后用 ↑↓ 选择、Tab 补全、Enter 确认。`/model` 查看当前模型，`/model pro` 在任务空闲时切换，仅影响本次会话。用 `/lang en` 或 `/lang zh-CN` 指定语言，启动默认语言可通过 `SOMI_LANG` 设置。界面切换保留原始消息和插件数据。
 
+## 用左腕相机观察右夹爪
+
+~~~bash
+somi demo run peer_observation --gui
+somi demo test peer_observation
+~~~
+
+这个离线实验使用 VX300S 仿真资产。只有左臂处理图像，根据右夹爪专用工装上的三个彩色标记估计夹爪位置和偏航。两臂使用明确标定的局部变换，在同一仿真步核对右臂本体反馈。观测结果只供比较，不会修改运动指令或标定。
+
+每批包含 3 次固定姿态和 12 次扰动，使用 `--fixed` 可只跑固定姿态。JSON 报告保留拒绝样本、异常输入、模拟偏差与配对误差。仿真相机和安装条件均经过理想化，结果不能代表硬件精度。
+
 ## 双臂接力基准测试
 
 ```bash

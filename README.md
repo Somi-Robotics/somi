@@ -119,6 +119,17 @@ Use `somi model alias fast provider/model-id` to add an alias, `somi model use f
 
 Press F1 for help, F6 to switch languages, and F8 to toggle the sidebar. Type `/`, select with ↑↓, complete with Tab, and confirm with Enter. Use `/model` to inspect the active model, or `/model pro` while idle to change it for this session. Use `/lang en` or `/lang zh-CN` to select a language. Set `SOMI_LANG` for startup. Existing messages and plugin content keep their original text.
 
+## See the right gripper from the left wrist
+
+~~~bash
+somi demo run peer_observation --gui
+somi demo test peer_observation
+~~~
+
+This offline simulation uses the VX300S assets. Only the left arm processes images. It locates three coloured markers on a rigid fixture attached to the right gripper. Both arms use an explicit local alignment. The benchmark compares position and yaw with right-arm feedback at the same physics step. It never feeds the estimate back into motion or calibration.
+
+Each batch includes three fixed poses and twelve perturbations. Use `--fixed` for the three fixed samples alone. The JSON report records rejected samples, negative controls, simulated bias and paired errors. The optics and mounting are idealized. These measurements do not establish hardware accuracy.
+
 ## Handover benchmark
 
 ```bash

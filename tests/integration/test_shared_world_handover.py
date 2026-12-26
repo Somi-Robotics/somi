@@ -584,3 +584,33 @@ def test_delayed_close_receipt_never_releases_left_arm(tmp_path: Path) -> None:
     finally:
         deliver.set()
         pair.close()
+
+
+def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
+    from somi.plugins.demos.peer_observation import run
+    from somi.plugins.demos.peer_score import REQUIRED_CONTROLS, summarize
+
+    assert run(output=tmp_path, fixed=True) == 0
+    report = json.loads(next(tmp_path.glob("peer-*/report.json")).read_text())
+    assert report["summary"]["valid"] == 3
+    assert not report["summary"]["false_accepts"]
+    rows = report["rows"]
+    for row in rows:
+        assert set(row["controls"]) == REQUIRED_CONTROLS
+        assert row["measurement"]["sensor"] == "wrist_cam"
+        assert row["measurement"]["tick"] == row["body"]["tick"]
+        assert row["measurement"]["run_id"] == row["ids"]["run_id"]
+        assert row["errors"]["biased_fused"]["mm"] < row["errors"]["biased"]["mm"]
+        assert row["errors"]["peer"]["mm"] < 10
+        assert row["errors"]["peer"]["deg"] < 5
+    assert not summarize(rows, 15)["passed"]
+    rows[0]["controls"]["expired"] = "accepted"
+    assert not summarize(rows, 3)["passed"]
+    del rows[0]["controls"]["expired"]
+    assert not summarize(rows, 3)["passed"]
+    for arm in ("arm_left", "arm_right"):
+        audit = next(tmp_path.glob(f"peer-*/0/{arm}/audit/*.jsonl"))
+        log = _read_audit_events(audit)
+        assert not any(e.get("tool") == "get_scene_objects" for e in log)
+        if arm == "arm_right":
+            assert not any(e.get("tool") == "detect_objects_vision" for e in log)

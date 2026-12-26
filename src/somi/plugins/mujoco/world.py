@@ -12,6 +12,7 @@ import numpy as np
 
 from somi.core.errors import PluginError
 from somi.core.station import FloatArray, StationPose
+from somi.core.timeline import CLOCK_DOMAIN
 from somi.safety.guard.shared_zone import SharedZoneCoordinator
 
 
@@ -193,6 +194,8 @@ class SharedMuJoCoWorld:
     ) -> dict[str, Any]:
         """Render RGB-D from ``camera_mj_name`` with extrinsics in ``station`` local frame."""
         with self.lock:
+            tick = self._tick
+            sampled_ns = time.monotonic_ns()
             cam_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_mj_name)
             if cam_id < 0:
                 raise PluginError(f"unknown camera: {camera_mj_name!r}", camera=logical_name)
@@ -211,6 +214,9 @@ class SharedMuJoCoWorld:
 
         return {
             "camera": logical_name,
+            "tick": tick,
+            "sampled_ns": sampled_ns,
+            "domain": CLOCK_DOMAIN,
             "rgb": rgb,
             "depth": depth,
             "width": width,
