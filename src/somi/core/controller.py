@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from somi.contracts.evaluation import evaluate
 from somi.contracts.observation import XYZ
-from somi.contracts.skill import PerformanceSample
+from somi.contracts.skill import MotionSkill, PerformanceSample
 from somi.contracts.spatial import Displacement
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
@@ -24,6 +24,39 @@ if TYPE_CHECKING:
 class MotionController:
     def __init__(self, runtime: SomiRuntime):
         self.rt = runtime
+
+    def _bind(self, skill: MotionSkill) -> None:
+        """Validate the reviewed recipe against the actual tool contracts."""
+        rt = self.rt
+        required = {"get_body_state": True, "check_reachability": True, "move_to_pose": False}
+        if (
+            set(skill.capabilities) != required.keys()
+            or len(skill.capabilities) != len(required)
+            or rt.body_profile.identity.embodiment_id != skill.embodiment
+            or rt.body_profile.structure.base_frame != "base_link"
+        ):
+            raise PluginError("Unbound motion contract")
+        for name, read_only in required.items():
+            spec = rt.registry.get_tool(name)
+            if spec.safety.read_only != read_only:
+                raise PluginError("Motion contract access mismatch", tool=name)
+            if name == "get_body_state":
+                continue
+            for axis in "xyz":
+                param = spec.params.get(axis)
+                if (
+                    not param
+                    or param.type != "float"
+                    or param.frame != "base_link"
+                    or param.unit != "m"
+                ):
+                    raise PluginError("Invalid motion coordinates", tool=name)
+            if "speed_scale" not in spec.params:
+                raise PluginError("Missing speed control", tool=name)
+            if skill.axes != "base_link":
+                yaw = spec.params.get("yaw_rad")
+                if not yaw or yaw.unit != "rad" or yaw.frame != "base_link":
+                    raise PluginError("Orientation control unavailable", tool=name)
 
     def move(
         self,
@@ -51,8 +84,9 @@ class MotionController:
             or skill.requires_grasp != bool(holding)
         ):
             raise ValueError("Skill outside validated conditions")
-        for capability in skill.capabilities:
-            rt.registry.get_tool(capability)
+        self._bind(skill)
+        if (skill.requires_interlock or skill.requires_grasp) and interlock is None:
+            raise PluginError("Missing required interlock")
         arb = rt.arbiter
         token = arb.token
         deadline = monotonic() + skill.timeout_s
@@ -64,7 +98,7 @@ class MotionController:
                 monotonic() >= deadline
                 or (cancel and cancel.is_set())
                 or rt.skills.current(name) != skill
-                or (interlock and interlock() is not True)
+                or (interlock is not None and interlock() is not True)
             ):
                 raise PluginError("Controller interrupted")
 
@@ -154,8 +188,22 @@ class MotionController:
                             rt.guard.check_path(
                                 list(actual), args, "controller", margin=skill.uncertainty_m
                             )
-                            if not call("check_reachability", args)["reachable"]:
-                                raise PluginError("Waypoint infeasible")
+                            args["speed_scale"] = skill.speed_scale
+                            preview = call("check_reachability", args)
+                            if (
+                                preview.get("feasible") is not True
+                                or preview.get("body_seq") != seq
+                            ):
+                                raise PluginError(
+                                    "Waypoint infeasible", reason=preview.get("failure_kind")
+                                )
+                            task.checkpoint(
+                                "preflight",
+                                waypoint=i,
+                                attempt=attempt,
+                                action_id=preview["action_id"],
+                                prediction=preview["prediction"],
+                            )
                             call("move_to_pose", args)
                             actual, _ = observe()
                             sample = PerformanceSample(

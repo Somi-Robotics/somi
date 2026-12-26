@@ -49,17 +49,24 @@ class MuJoCoTabletopBackend(TabletopBackend):
         }
         return {"objects": objects}
 
+    def _linear_steps(
+        self, start: np.ndarray[Any, Any], target: np.ndarray[Any, Any], speed_scale: float
+    ) -> int:
+        dist = float(np.linalg.norm(target - start))
+        speed_mps = max(0.05, 0.6 * float(speed_scale))
+        duration = max(0.2, dist / speed_mps)
+        dt = float(self._model.opt.timestep)
+        steps = max(20, int(duration / dt))
+
+        return steps
+
     def move_to_pose(
         self, x: float, y: float, z: float, speed_scale: float = 0.3
     ) -> dict[str, Any]:
         self._estopped = False
         start = self._ee_pos()
         target = np.array([x, y, z], dtype=np.float64)
-        dist = float(np.linalg.norm(target - start))
-        speed_mps = max(0.05, 0.6 * float(speed_scale))
-        duration = max(0.2, dist / speed_mps)
-        dt = float(self._model.opt.timestep)
-        steps = max(20, int(duration / dt))
+        steps = self._linear_steps(start, target, speed_scale)
 
         for i in range(1, steps + 1):
             if self._estopped:
@@ -122,7 +129,9 @@ class MuJoCoTabletopBackend(TabletopBackend):
             "motion": {"estopped": self._estopped},
         }
 
-    def check_reachability(self, x: float, y: float, z: float) -> dict[str, Any]:
+    def check_reachability(
+        self, x: float, y: float, z: float, *, speed_scale: float = 0.3
+    ) -> dict[str, Any]:
         """Non-executing reachability check for the Cartesian gantry."""
         in_x = -0.6 <= x <= 0.6
         in_y = -0.6 <= y <= 0.6
@@ -131,6 +140,12 @@ class MuJoCoTabletopBackend(TabletopBackend):
         reason = "within cartesian joint limits" if reachable else "outside cartesian joint limits"
         return {
             "reachable": reachable,
+            "nominal_duration_s": (
+                self._linear_steps(self._ee_pos(), np.array([x, y, z]), speed_scale) + 40
+            )
+            * float(self._model.opt.timestep)
+            if reachable
+            else None,
             "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
             "estimated_error_m": 0.0 if reachable else None,
             "orientation_error_rad": 0.0,

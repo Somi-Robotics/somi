@@ -30,7 +30,9 @@ def test_dispatch(driver):
     if driver is MuJoCoVX300SBackend:
         pose["yaw_rad"] = 1.23
     backend.execute("check_reachability", pose)
-    backend.check_reachability.assert_called_once_with(**pose)
+    backend.check_reachability.assert_called_once_with(**pose, speed_scale=0.3)
+    backend.execute("check_reachability", dict(pose, speed_scale=0.2))
+    backend.check_reachability.assert_called_with(**pose, speed_scale=0.2)
     backend.execute("move_to_pose", dict(pose, speed_scale=0.2))
     backend.move_to_pose.assert_called_with(**pose, speed_scale=0.2)
     with pytest.raises(PluginError, match="unsupported tool"):

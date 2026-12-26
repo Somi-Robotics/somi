@@ -58,10 +58,11 @@ tools:
     safety: { risk: low, requires_trust: L1, read_only: true }
 
   - name: check_reachability
-    summary: Non-executing check whether (x, y, z) in base_link is kinematically reachable and allowed by charter
+    summary: Preview endpoint, charter and sampled path in base_link at intended speed. Recheck before moving. Does not reserve space.
     capability: motion.check_reachability
     params:
       x: { type: float, unit: m, frame: base_link }
       y: { type: float, unit: m, frame: base_link }
       z: { type: float, unit: m, frame: base_link }
+      speed_scale: { type: float, range: [0.05, 1.0], default: 0.3, required: false }
     safety: { risk: low, requires_trust: L1, read_only: true }

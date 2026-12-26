@@ -114,17 +114,12 @@ class MuJoCoArm6DOFBackend(TabletopBackend):
         }
         return {"objects": objects}
 
-    def move_to_pose(
-        self, x: float, y: float, z: float, speed_scale: float = 0.3
-    ) -> dict[str, Any]:
-        self._estopped = False
-        q_start = np.array([self._data.qpos[a] for a in self._qpos_adrs], dtype=np.float64)
-        q_target = self._solve_ik(np.array([x, y, z], dtype=np.float64))
-        dist = float(np.linalg.norm(q_target - q_start))
-        speed_rps = max(0.2, 1.8 * float(speed_scale))
-        duration = max(0.25, dist / speed_rps)
-        steps = max(30, int(duration / float(self._model.opt.timestep)))
-
+    def _preflight(
+        self, q_start: np.ndarray[Any, Any], q_target: np.ndarray[Any, Any], speed_scale: float
+    ) -> int:
+        steps = self._joint_steps(
+            float(np.linalg.norm(q_target - q_start)), speed_scale, minimum=0.25, steps=30
+        )
         if self.check_segment is not None or self.check_point is not None:
             self._ik_data.qpos[:] = self._data.qpos[:]
             previous = self._ee_pos().tolist()
@@ -137,6 +132,16 @@ class MuJoCoArm6DOFBackend(TabletopBackend):
                     self.check_segment(previous, point)
                 self._check_ik_links_against_zones()
                 previous = point
+
+        return steps
+
+    def move_to_pose(
+        self, x: float, y: float, z: float, speed_scale: float = 0.3
+    ) -> dict[str, Any]:
+        self._estopped = False
+        q_start = np.array([self._data.qpos[a] for a in self._qpos_adrs], dtype=np.float64)
+        q_target = self._solve_ik(np.array([x, y, z], dtype=np.float64))
+        steps = self._preflight(q_start, q_target, speed_scale)
 
         for i in range(1, steps + 1):
             if self._estopped:
@@ -206,17 +211,22 @@ class MuJoCoArm6DOFBackend(TabletopBackend):
         cos_theta = float(np.clip(np.dot(cur_z / nz, np.array([0.0, 0.0, -1.0])), -1.0, 1.0))
         return round(float(np.arccos(cos_theta)), 4)
 
-    def check_reachability(self, x: float, y: float, z: float) -> dict[str, Any]:
+    def check_reachability(
+        self, x: float, y: float, z: float, *, speed_scale: float = 0.3
+    ) -> dict[str, Any]:
         """Non-executing IK reachability check (does not move the robot)."""
         target = np.array([x, y, z], dtype=np.float64)
         try:
-            self._solve_ik(target)
+            q_start = np.array([self._data.qpos[a] for a in self._qpos_adrs])
+            goal = self._solve_ik(target)
+            steps = self._preflight(q_start, goal, speed_scale)
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)
             ori_err = self._orientation_error_rad()
             return {
                 "reachable": True,
+                "nominal_duration_s": (steps + 50) * float(self._model.opt.timestep),
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "estimated_error_m": err,
                 "orientation_error_rad": ori_err,
@@ -224,6 +234,7 @@ class MuJoCoArm6DOFBackend(TabletopBackend):
                 "reason": "IK converged within tolerance",
             }
         except PluginError:
+            self.check_cancelled()
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._ik_data.site_xpos[self._site_id]
             err = round(float(np.linalg.norm(reached - target)), 4)

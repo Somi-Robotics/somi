@@ -516,9 +516,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
         target = np.array([x, y, z], dtype=np.float64)
         q_target = self._solve_ik(target, yaw_rad=yaw_rad)
         dist = float(np.linalg.norm(q_target - q_start))
-        speed_rps = max(0.2, 1.8 * float(speed_scale))
-        duration = max(0.3, dist / speed_rps)
-        steps = max(40, int(duration / float(self._model.opt.timestep)))
+        steps = self._joint_steps(dist, speed_scale, minimum=0.3, steps=40)
 
         self._preflight(q_start, q_target, steps)
 
@@ -665,7 +663,13 @@ class MuJoCoVX300SBackend(TabletopBackend):
         return round(max(tilt_err, yaw_err), 4)
 
     def check_reachability(
-        self, x: float, y: float, z: float, yaw_rad: float | None = None
+        self,
+        x: float,
+        y: float,
+        z: float,
+        yaw_rad: float | None = None,
+        *,
+        speed_scale: float = 0.3,
     ) -> dict[str, Any]:
         target_local = np.array([x, y, z], dtype=np.float64)
         yaw_world = self._station.local_to_world_yaw(yaw_rad) if yaw_rad is not None else None
@@ -673,14 +677,17 @@ class MuJoCoVX300SBackend(TabletopBackend):
             with self._world.lock:
                 start = np.array([self._data.qpos[a] for a in self._qpos_adrs])
             goal = self._solve_ik(target_local, yaw_rad=yaw_rad)
-            duration = max(0.3, float(np.linalg.norm(goal - start)) / 0.54)
-            self._preflight(start, goal, max(40, int(duration / float(self._model.opt.timestep))))
+            steps = self._joint_steps(
+                float(np.linalg.norm(goal - start)), speed_scale, minimum=0.3, steps=40
+            )
+            self._preflight(start, goal, steps)
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._station.world_to_local_pos(self._ik_data.site_xpos[self._site_id])
             err = round(float(np.linalg.norm(reached - target_local)), 4)
             ori_err = self._orientation_error_rad(yaw_world)
             return {
                 "reachable": True,
+                "nominal_duration_s": (steps + 80) * float(self._model.opt.timestep),
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "yaw_rad": round(yaw_rad, 4) if yaw_rad is not None else None,
                 "estimated_error_m": err,
@@ -689,6 +696,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
                 "reason": "IK converged within tolerance",
             }
         except PluginError:
+            self.check_cancelled()
             mujoco.mj_forward(self._model, self._ik_data)
             reached = self._station.world_to_local_pos(self._ik_data.site_xpos[self._site_id])
             err = round(float(np.linalg.norm(reached - target_local)), 4)

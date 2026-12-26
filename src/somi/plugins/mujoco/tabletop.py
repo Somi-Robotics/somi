@@ -10,6 +10,12 @@ from somi.plugins.mujoco.base import MuJoCoBaseBackend
 class TabletopBackend(MuJoCoBaseBackend):
     """Translate validated tool arguments without changing driver control policies."""
 
+    def _joint_steps(
+        self, distance: float, speed_scale: float, *, minimum: float, steps: int
+    ) -> int:
+        speed = max(0.2, 1.8 * speed_scale)
+        return max(steps, int(max(minimum, distance / speed) / float(self._model.opt.timestep)))
+
     @abstractmethod
     def get_body_state(self) -> dict[str, Any]: ...
 
@@ -17,7 +23,9 @@ class TabletopBackend(MuJoCoBaseBackend):
     def get_scene_objects(self) -> dict[str, Any]: ...
 
     @abstractmethod
-    def check_reachability(self, x: float, y: float, z: float) -> dict[str, Any]: ...
+    def check_reachability(
+        self, x: float, y: float, z: float, *, speed_scale: float = 0.3
+    ) -> dict[str, Any]: ...
 
     @abstractmethod
     def move_to_pose(
@@ -34,7 +42,9 @@ class TabletopBackend(MuJoCoBaseBackend):
         if tool_name == "get_body_state":
             return self.get_body_state()
         if tool_name == "check_reachability":
-            return self.check_reachability(**self._pose_arguments(args))
+            return self.check_reachability(
+                **self._pose_arguments(args), speed_scale=float(args.get("speed_scale", 0.3))
+            )
         if tool_name == "get_scene_objects":
             return self.get_scene_objects()
         if tool_name == "move_to_pose":

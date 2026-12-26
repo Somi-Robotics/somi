@@ -60,7 +60,7 @@ tools:
     safety: { risk: low, requires_trust: L1, read_only: true }
 
   - name: check_reachability
-    summary: Non-executing IK & charter check for (x, y, z) and optional yaw_rad in base_link before moving
+    summary: Preview endpoint, charter and sampled path in base_link at intended speed. Recheck before moving. Does not reserve space.
     capability: motion.check_reachability
     params:
       x: { type: float, unit: m, frame: base_link }
@@ -73,4 +73,5 @@ tools:
         range: [-3.1416, 3.1416]
         required: false
         description: Optional horizontal orientation of the finger opening axis
+      speed_scale: { type: float, range: [0.05, 1.0], default: 0.3, required: false }
     safety: { risk: low, requires_trust: L1, read_only: true }

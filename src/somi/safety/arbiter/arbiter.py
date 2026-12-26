@@ -392,6 +392,12 @@ class Arbiter:
                         allowed, c_reason = self._guard.evaluate_pose(
                             float(args["x"]), float(args["y"]), float(args["z"])
                         )
+                        speed = float(args.get("speed_scale", 0.3))
+                        speed_margin = self._guard.charter.limits.max_speed_scale - speed
+                        if speed_margin < 0:
+                            allowed = False
+                            c_reason = "Requested speed exceeds charter limit"
+                            result["failure_kind"] = "limits.max_speed_scale"
                         path_ok = result.get("path_allowed", True)
                         if (self._guard.charter.forbidden_zones or path_margin_m) and allowed:
                             try:
@@ -408,6 +414,17 @@ class Arbiter:
                         result = {
                             **result,
                             "kinematic_reachable": kin_ok,
+                            "feasible": kin_ok and allowed and path_ok,
+                            "body_seq": self.action_seq,
+                            "action_id": action_id,
+                            "speed_margin": speed_margin,
+                            "prediction": {
+                                "nominal_duration_s": result.get("nominal_duration_s")
+                                if kin_ok and allowed and path_ok
+                                else None,
+                                "ik_residual_m": result.get("estimated_error_m"),
+                                "tracking_error_bound_m": None,
+                            },
                             "charter_allowed": allowed,
                             "reachable": kin_ok and allowed and path_ok,
                             "path_allowed": path_ok,

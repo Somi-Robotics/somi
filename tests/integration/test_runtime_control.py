@@ -286,3 +286,65 @@ def test_queued_move_expires_across_manual_control(rt):
         gate.set()
         with pytest.raises(GuardRejectionError, match="Stale"):
             queued.result()
+
+
+def test_arm_preview_checks_intermediate_elbow_without_moving(tmp_path):
+    from somi.safety.guard import AxisLimit, ForbiddenZone
+
+    arm = SomiRuntime.build(space_dir=tmp_path / "preview", body="arm6dof", brain_mode="disabled")
+    try:
+        initial = arm.backend.get_body_state()["joints"]
+        target = {"x": 0.25, "y": 0.2, "z": 0.15, "speed_scale": 0.4}
+        preview = arm.arbiter.dispatch("check_reachability", target)
+        assert preview["feasible"]
+        duration = preview["prediction"]["nominal_duration_s"]
+        slower = arm.arbiter.dispatch("check_reachability", dict(target, speed_scale=0.1))
+        assert slower["prediction"]["nominal_duration_s"] > duration
+        fast = arm.arbiter.dispatch("check_reachability", dict(target, speed_scale=0.9))
+        assert not fast["feasible"] and fast["speed_margin"] < 0
+        # Halfway through this joint interpolation, link4 passes above the TCP segment.
+        zone = ForbiddenZone(
+            name="elbow",
+            x=AxisLimit(min=0.11, max=0.12),
+            y=AxisLimit(min=0.20, max=0.22),
+            z=AxisLimit(min=0.34, max=0.35),
+        )
+        arm.guard._charter = arm.charter.model_copy(update={"forbidden_zones": [zone]})
+        blocked = arm.arbiter.dispatch("check_reachability", target)
+        assert blocked["kinematic_reachable"] and blocked["charter_allowed"]
+        assert not blocked["feasible"] and not blocked["path_allowed"]
+        with pytest.raises(GuardRejectionError) as error:
+            arm.arbiter.dispatch("move_to_pose", target)
+        assert error.value.rule == blocked["failure_kind"]
+        assert arm.backend.get_body_state()["joints"] == initial
+    finally:
+        arm.close()
+
+
+@pytest.mark.parametrize(
+    ("override", "failure"),
+    [
+        ({"capabilities": ("get_body_state",)}, "Unbound"),
+        ({"axes": "tool_link"}, "Orientation"),
+        ({"requires_interlock": True}, "interlock"),
+        ({"requires_grasp": True}, "interlock"),
+    ],
+)
+def test_motion_binding_rejects_missing_contract_before_dispatch(rt, override, failure):
+    install(rt)
+    skill = rt.skills.current("shift").model_copy(update={"revision": 3, **override})
+    rt.skills.propose(skill, "author")
+    rt.skills.verify(
+        "shift", 3, reviewer="tester", validate=lambda _: ("sample", Evaluation("passed"))
+    )
+    rt.skills.activate("shift", 3)
+    with pytest.raises(PluginError, match=failure):
+        rt.controller.move(
+            "shift",
+            (0.02, 0, 0),
+            ids=rt.identity.new_run(),
+            payload="empty",
+            calibration="sim",
+            holding="block" if skill.requires_grasp else None,
+        )
+    assert rt.arbiter.action_seq == 0
