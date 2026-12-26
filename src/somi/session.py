@@ -10,7 +10,7 @@ from threading import Event, RLock
 from typing import Any
 
 from somi.arbiter import Arbiter, Priority
-from somi.brain import BrainConfig, OpenAIBrain
+from somi.brain import Brain, BrainConfig, BrainContext, BrainFactory, build_brain
 from somi.bus import BusToolRouter, parse_namespaced_tool
 from somi.core.errors import ConfigError, GuardRejectionError, SomiError
 from somi.core.identity import IdentityScope, RobotIdentity, RunIds
@@ -59,7 +59,7 @@ class SomiSession:
         *,
         scene: str,
         router: BusToolRouter | None = None,
-        brain: OpenAIBrain | None = None,
+        brain: Brain | None = None,
     ) -> None:
         self.members = {m.name: m for m in members}
         if not members or len(self.members) != len(members) or (len(members) > 1 and not router):
@@ -80,8 +80,6 @@ class SomiSession:
             self.identity = IdentityScope(
                 RobotIdentity(robot_id="coordinator", world_id=router.world_id)
             )
-            for member in members:
-                member.arbiter.add_takeover_listener(self._interrupted)
 
     @classmethod
     def single(cls, rt: SomiRuntime) -> SomiSession:
@@ -99,6 +97,7 @@ class SomiSession:
         config: BrainConfig | None,
         *,
         client: Any = None,
+        brain_factory: BrainFactory | None = None,
         facts: str = "",
     ) -> SomiSession:
         members = [Member.from_runtime(rt) for rt in runtimes]
@@ -109,7 +108,7 @@ class SomiSession:
         ):
             raise ConfigError("Router and session members must match")
         session = cls(members, registry, close, scene=scene, router=router)
-        if config:
+        if config or brain_factory is not None:
             context = [
                 "Coordinate robots using robot_id__tool names. Each base_link is local. "
                 "Do not reuse coordinates between robots without a valid transformation. "
@@ -118,15 +117,20 @@ class SomiSession:
             ]
             for member in members:
                 context.extend((member.describe(), member.charter.to_prompt_summary()))
-            session.brain = OpenAIBrain(
-                config,
-                registry,
-                session,
-                embodiment_id=scene,
-                include_task_hints=False,
-                session_description="\n".join(context),
-                client=client,
+            session.brain = build_brain(
+                BrainContext(
+                    config=config,
+                    registry=registry,
+                    arbiter=session,
+                    embodiment_id=scene,
+                    include_task_hints=False,
+                    session_description="\n".join(context),
+                    client=client,
+                ),
+                brain_factory,
             )
+        for member in members:
+            member.arbiter.add_takeover_listener(session._interrupted)
         return session
 
     @property
@@ -242,6 +246,12 @@ class SomiSession:
         self._token.set()
         try:
             for m in self.members.values():
+                if self.router is not None:
+                    m.arbiter.remove_takeover_listener(self._interrupted)
                 m.arbiter.takeover("Session shutdown")
         finally:
-            self._close()
+            try:
+                if self.router is not None and self.brain is not None:
+                    self.brain.close()
+            finally:
+                self._close()

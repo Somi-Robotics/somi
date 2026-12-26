@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, Any
 from somi.arbiter.arbiter import Priority
 from somi.audit.logger import AuditEvent
 from somi.bus.base import SomiBus
-from somi.bus.models import BusMessage, NodeDescriptor, Subscription
+from somi.bus.models import BusMessage, NodeDescriptor
 from somi.core.errors import ConfigError, GuardRejectionError, SomiError
+from somi.core.lifecycle import startup
 
 if TYPE_CHECKING:
     from somi.runtime import SomiRuntime
@@ -41,17 +42,27 @@ class SomiNode:
         self._paused_tasks: set[str] = set()
         self._closed = False
 
-        self._bus.register_node(self.descriptor())
-        self._subs: list[Subscription] = [
-            self._bus.advertise_service(f"robots/{robot_id}/call", self._handle_call),
-            self._bus.advertise_service(f"robots/{robot_id}/state", self._handle_state),
-            self._bus.advertise_service(f"robots/{robot_id}/pause_task", self._handle_pause),
-            self._bus.advertise_service(f"robots/{robot_id}/resume_task", self._handle_resume),
-            self._bus.advertise_service(f"robots/{robot_id}/finish_task", self._handle_finish),
-            self._bus.subscribe(f"worlds/{self._world_id}/events/takeover", self._on_peer_takeover),
-        ]
-        runtime.arbiter.add_takeover_listener(self._on_local_takeover)
-        runtime.arbiter.add_release_listener(self._on_local_release)
+        with startup() as cleanup:
+            self._bus.register_node(self.descriptor())
+            cleanup.callback(self._bus.unregister_node, robot_id)
+            for operation, handler in (
+                ("call", self._handle_call),
+                ("state", self._handle_state),
+                ("pause_task", self._handle_pause),
+                ("resume_task", self._handle_resume),
+                ("finish_task", self._handle_finish),
+            ):
+                service = self._bus.advertise_service(f"robots/{robot_id}/{operation}", handler)
+                cleanup.callback(service.unsubscribe)
+            sub = self._bus.subscribe(
+                f"worlds/{self._world_id}/events/takeover", self._on_peer_takeover
+            )
+            cleanup.callback(sub.unsubscribe)
+            runtime.arbiter.add_takeover_listener(self._on_local_takeover)
+            cleanup.callback(runtime.arbiter.remove_takeover_listener, self._on_local_takeover)
+            runtime.arbiter.add_release_listener(self._on_local_release)
+            cleanup.callback(runtime.arbiter.remove_release_listener, self._on_local_release)
+            self._cleanup = cleanup
 
     @property
     def robot_id(self) -> str:
@@ -60,6 +71,10 @@ class SomiNode:
     @property
     def world_id(self) -> str:
         return self._world_id
+
+    def refresh(self) -> None:
+        if not self._closed:
+            self._bus.update_node(self.descriptor())
 
     def descriptor(self) -> NodeDescriptor:
         rt = self._runtime
@@ -259,7 +274,4 @@ class SomiNode:
         if self._closed:
             return
         self._closed = True
-        for sub in self._subs:
-            sub.unsubscribe()
-        self._subs.clear()
-        self._bus.unregister_node(self._robot_id)
+        self._cleanup.close()

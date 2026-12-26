@@ -91,12 +91,18 @@ class InMemoryBus(SomiBus):
                     robot_id=descriptor.robot_id,
                 )
             self._nodes[descriptor.robot_id] = descriptor
-        self.publish(
-            "discovery/joined",
-            {"robot_id": descriptor.robot_id, "embodiment_id": descriptor.embodiment_id},
-            sender_id=descriptor.robot_id,
-            world_id=descriptor.world_id,
-        )
+        try:
+            self.publish(
+                "discovery/joined",
+                {"robot_id": descriptor.robot_id, "embodiment_id": descriptor.embodiment_id},
+                sender_id=descriptor.robot_id,
+                world_id=descriptor.world_id,
+            )
+        except BaseException:
+            with self._lock:
+                if self._nodes.get(descriptor.robot_id) is descriptor:
+                    del self._nodes[descriptor.robot_id]
+            raise
 
     def update_node(self, descriptor: NodeDescriptor) -> None:
         with self._lock:

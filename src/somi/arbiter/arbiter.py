@@ -56,6 +56,10 @@ class Arbiter:
         self._attached_run_id: str | None = None
         self._takeover_listeners: list[Callable[[str | None, str], None]] = []
         self._release_listeners: list[Callable[[], None]] = []
+        self._closed = False
+        self._activity = RLock()
+        self._active_handler: str | None = None
+        self._revoked: set[str] = set()
         self._handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
     @property
@@ -94,17 +98,54 @@ class Arbiter:
 
     def add_takeover_listener(self, listener: Callable[[str | None, str], None]) -> None:
         """Register a callback invoked as ``listener(interrupted_task_id, reason)`` on takeover."""
-        self._takeover_listeners.append(listener)
+        with self._transition:
+            self._takeover_listeners.append(listener)
+
+    def remove_takeover_listener(self, listener: Callable[[str | None, str], None]) -> None:
+        with self._transition:
+            if listener in self._takeover_listeners:
+                self._takeover_listeners.remove(listener)
 
     def add_release_listener(self, listener: Callable[[], None]) -> None:
         """Register a callback invoked when human takeover is released."""
-        self._release_listeners.append(listener)
+        with self._transition:
+            self._release_listeners.append(listener)
+
+    def remove_release_listener(self, listener: Callable[[], None]) -> None:
+        with self._transition:
+            if listener in self._release_listeners:
+                self._release_listeners.remove(listener)
 
     def register_handlers(
         self, handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]]
     ) -> None:
         """Register non-HAL capability tool handlers (still Guard & Audit protected)."""
-        self._handlers.update(handlers)
+        with self._execution:
+            self._handlers.update(handlers)
+
+    def revoke_handlers(self, names: set[str]) -> None:
+        # Signal a cooperative handler before waiting for its execution lock.
+        with self._transition:
+            with self._activity:
+                self._revoked.update(names)
+                cancelled = self._active_handler in names
+                if cancelled:
+                    self._token.set()
+            with self._execution:
+                for name in names:
+                    self._handlers.pop(name, None)
+                if cancelled and not self._closed:
+                    self._token = Event()
+
+    def shutdown(self) -> None:
+        """Cancel cooperative work and drain dispatch before freeing the backend."""
+        with self._transition:
+            self._closed = True
+            self._takeover_listeners.clear()
+            self._release_listeners.clear()
+            self._token.set()
+            with self._execution:
+                self._handlers.clear()
 
     @property
     def human_active(self) -> bool:
@@ -117,6 +158,8 @@ class Arbiter:
     def takeover(self, reason: str = "manual preemption") -> None:
         # 先发取消信号，再等当前仿真步退出，避免两个线程同时写控制量。
         with self._transition:
+            if self._closed:
+                return
             interrupted_task = self._in_flight_task_id or self._attached_task_id
             interrupted_run = self._in_flight_run_id or self._attached_run_id
             interrupted_action = self._active_action_id
@@ -147,6 +190,8 @@ class Arbiter:
     def pause_task(self, task_id: str, reason: str = "peer takeover") -> bool:
         """Abort ``task_id`` if in-flight or attached between actions, without human takeover."""
         with self._transition:
+            if self._closed:
+                return False
             in_flight_match = self._in_flight_task_id == task_id
             attached_match = self._attached_task_id == task_id
             if not in_flight_match and not attached_match:
@@ -176,6 +221,8 @@ class Arbiter:
 
     def release(self) -> None:
         with self._transition:
+            if self._closed:
+                return
             if not self._human_active:
                 return
             self._token.set()
@@ -195,7 +242,12 @@ class Arbiter:
             listener()
 
     def ensure_active(self, token: Event, *, manual: bool = False) -> None:
-        if token.is_set() or token is not self._token or (self._human_active and not manual):
+        if (
+            self._closed
+            or token.is_set()
+            or token is not self._token
+            or (self._human_active and not manual)
+        ):
             raise GuardRejectionError(
                 "Control changed; task cancelled", rule="arbiter.human_preempted"
             )
@@ -216,10 +268,14 @@ class Arbiter:
         error = ""
         try:
             self.ensure_active(token, manual=manual)
+            if tool_name in self._revoked:
+                raise GuardRejectionError("Capability revoked", rule="plugin.revoked")
             spec = self._registry.get_tool(tool_name)
             validated = self._guard.check(tool_name, args, tool_spec=spec, actor=actor)
             with self._execution:
                 self.ensure_active(token, manual=manual)
+                if tool_name in self._revoked:
+                    raise GuardRejectionError("Capability revoked", rule="plugin.revoked")
                 args = validated
                 if tool_name == "move_to_pose" and self._guard.charter.forbidden_zones:
                     self._guard.check_path(self._backend.state()["ee_pos_m"], args, actor)
@@ -238,6 +294,12 @@ class Arbiter:
                 try:
                     handler = self._handlers.get(tool_name)
                     if handler is not None:
+                        with self._activity:
+                            if tool_name in self._revoked:
+                                raise GuardRejectionError(
+                                    "Capability revoked", rule="plugin.revoked"
+                                )
+                            self._active_handler = tool_name
                         result = handler(args)
                     else:
                         result = self._backend.execute(tool_name, args)
@@ -259,6 +321,8 @@ class Arbiter:
                     self._backend.estop()
                     raise
                 finally:
+                    with self._activity:
+                        self._active_handler = None
                     self._active_action_id = None
                     self._in_flight_task_id = None
                     self._in_flight_run_id = None

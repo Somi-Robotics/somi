@@ -452,3 +452,28 @@ def test_real_mujoco_dual_arm_motion_chained_pause(make_runtime) -> None:
     assert right_pause.task_id == "dual_move"
     assert right_pause.action_id is not None
     bus.close()
+
+
+def test_shared_brain_factory_without_model_config(make_runtime):
+    from unittest.mock import Mock
+
+    from somi.session import SomiSession
+
+    bus = InMemoryBus()
+    members = [make_runtime("arm_left"), make_runtime("arm_right")]
+    for rt in members:
+        rt.connect_bus(bus)
+    router = BusToolRouter(bus, world_id="lab", caller_id="coord")
+    factory = Mock()
+    cleanup = Mock()
+    session = SomiSession.shared("lab", members, router, cleanup, None, brain_factory=factory)
+    ctx = factory.call_args.args[0]
+    assert ctx.arbiter is session
+    assert ctx.config is None
+    assert "arm_left" in ctx.session_description
+    assert "arm_right" in ctx.session_description
+    session.close()
+    session.close()
+    factory.return_value.close.assert_called_once_with()
+    cleanup.assert_called_once_with()
+    assert all(session._interrupted not in rt.arbiter._takeover_listeners for rt in members)
