@@ -504,3 +504,66 @@ def test_control_precedes_blocked_ordinary_subscriber(make_runtime):
         finally:
             gate.set()
         pending.result()
+
+
+def test_expiry_during_planning_pauses_moving_peer_and_late_joiner(make_runtime):
+    bus = InMemoryBus()
+    source, peer, unrelated = [make_runtime(name) for name in ("source", "peer", "other")]
+    started, release = Event(), Event()
+    _attach_controlled_wait_tool(peer, started, release, Event())
+    for rt in (source, peer, unrelated):
+        rt.connect_bus(bus)
+    source.arbiter.bind_task("carry")
+    unrelated.arbiter.bind_task("inspect")
+    router = BusToolRouter(bus, world_id="lab")
+    lost = Event()
+    bus.subscribe("*heartbeat_lost", lambda _: lost.set())
+    generation = bus.get_node("source").generation
+    with ThreadPoolExecutor() as pool:
+        job = pool.submit(router.dispatch, "peer__hold_work", {}, task_id="carry")
+        try:
+            assert started.wait(3)
+            bus.heartbeat("source", generation, 0.03)
+            assert lost.wait(3)
+            with pytest.raises(GuardRejectionError):
+                job.result(timeout=3)
+        finally:
+            release.set()
+    assert unrelated.arbiter.active_task_id == "inspect"
+    assert not peer.arbiter.human_active
+    assert source.arbiter.active_task_id is None
+    late = make_runtime("late")
+    late.connect_bus(bus)
+    assert bus.call_service("robots/late/state", {})["paused_task_ids"] == ("carry",)
+    with pytest.raises(GuardRejectionError, match="heartbeat"):
+        router.resume_task("carry")
+    bus.heartbeat("source", generation, 30)
+    with pytest.raises(GuardRejectionError, match="paused"):
+        router.dispatch("late__get_body_state", {}, task_id="carry")
+    assert router.resume_task("carry")["late"]
+    router.dispatch("late__get_body_state", {}, task_id="carry")
+    router.finish_task("carry")
+
+
+def test_takeover_replay_is_world_scoped_and_no_pause_eviction(make_runtime):
+    bus = InMemoryBus()
+    source = make_runtime("source")
+    source.connect_bus(bus)
+    source.arbiter.bind_task("first")
+    source.arbiter.takeover("manual")
+    assert bus.get_node("source").human_active
+    late = make_runtime("late")
+    late.connect_bus(bus)
+    foreign = make_runtime("foreign", world_id="outside")
+    foreign.connect_bus(bus)
+    assert not foreign.bus_node.paused_task_ids
+    source.arbiter.release()
+    for index in range(129):
+        bus.call_service("robots/late/pause_task", {"task_id": str(index)})
+    assert "first" in late.bus_node.paused_task_ids
+    router = BusToolRouter(bus, world_id="lab")
+    router.dispatch("late__stop_motion", {}, task_id="first")
+    assert router.resume_task("first")["late"]
+    newcomer = make_runtime("new")
+    newcomer.connect_bus(bus)
+    assert not newcomer.bus_node.paused_task_ids

@@ -39,6 +39,14 @@ class SomiBus(ABC):
     def subscribe_control(self, topic: str, callback: MessageCallback) -> Subscription:
         return self.subscribe(topic, callback)
 
+    @abstractmethod
+    def observe_task(self, robot_id: str, current: Callable[[], str | None]) -> None:
+        """Optional in-process task source for lease supervision."""
+
+    @abstractmethod
+    def clear_pause(self, world_id: str, task_id: str) -> None:
+        """Clear retained control events after explicit recovery."""
+
     def announce_takeover(self, node: NodeDescriptor, task_id: str | None, reason: str) -> None:
         self.update_node(node)
         self.publish(

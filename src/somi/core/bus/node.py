@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import deque
 from threading import RLock
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -16,8 +15,6 @@ from somi.core.lifecycle import startup
 
 if TYPE_CHECKING:
     from somi.core.runtime import SomiRuntime
-
-_MAX_PAUSED_TASKS = 128
 
 
 class SomiNode:
@@ -40,7 +37,7 @@ class SomiNode:
         self._robot_id = robot_id
         self._world_id = runtime.identity.robot.world_id
         self._lock = RLock()
-        self._paused_order: deque[str] = deque()
+
         self._paused_tasks: set[str] = set()
         self._closed = False
 
@@ -56,6 +53,11 @@ class SomiNode:
             ):
                 service = self._bus.advertise_service(f"robots/{robot_id}/{operation}", handler)
                 cleanup.callback(service.unsubscribe)
+            self._bus.observe_task(robot_id, lambda: runtime.arbiter.active_task_id)
+            loss = self._bus.subscribe_control(
+                f"worlds/{self._world_id}/events/heartbeat_lost", self._on_loss
+            )
+            cleanup.callback(loss.unsubscribe)
             sub = self._bus.subscribe_control(
                 f"worlds/{self._world_id}/events/takeover", self._on_peer_takeover
             )
@@ -93,14 +95,13 @@ class SomiNode:
             active_task_id=rt.arbiter.active_task_id,
         )
 
+    @property
+    def paused_task_ids(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(sorted(self._paused_tasks))
+
     def _record_paused_task(self, task_id: str) -> None:
         with self._lock:
-            if task_id in self._paused_tasks:
-                return
-            if len(self._paused_order) >= _MAX_PAUSED_TASKS:
-                oldest = self._paused_order.popleft()
-                self._paused_tasks.discard(oldest)
-            self._paused_order.append(task_id)
             self._paused_tasks.add(task_id)
 
     def _is_task_paused(self, task_id: str | None) -> bool:
@@ -119,12 +120,11 @@ class SomiNode:
                     f"Cannot resume task {task_id!r} while {peer.robot_id!r} is in human takeover",
                     rule="bus.peer_human_active",
                 )
+        self._bus.clear_pause(self._world_id, task_id)
         with self._lock:
             if task_id not in self._paused_tasks:
                 return False
             self._paused_tasks.discard(task_id)
-            with_order = deque(t for t in self._paused_order if t != task_id)
-            self._paused_order = with_order
             return True
 
     def _on_local_takeover(self, interrupted_task_id: str | None, reason: str) -> None:
@@ -136,6 +136,13 @@ class SomiNode:
         if self._closed:
             return
         self._bus.update_node(self.descriptor())
+
+    def _on_loss(self, message: BusMessage) -> None:
+        if not self._closed and message.world_id == self.world_id and message.task_id:
+            self._record_paused_task(message.task_id)
+            self._runtime.arbiter.pause_task(
+                message.task_id, reason=f"heartbeat lost on {message.sender_id}"
+            )
 
     def _on_peer_takeover(self, message: BusMessage) -> None:
         if self._closed or message.sender_id == self._robot_id:
@@ -174,8 +181,8 @@ class SomiNode:
                     raise GuardRejectionError("Expired session action", rule="bus.stale_session")
                 run = run.model_copy(update={"run_id": run_id})
             with rt.identity.run(ids=run) as ids:
-                if self._is_task_paused(task_id):
-                    reason = f"Task {task_id!r} paused due to peer takeover"
+                if tool not in ("stop_motion", "estop") and self._is_task_paused(task_id):
+                    reason = f"Task {task_id!r} paused by coordination policy"
                     rt.audit.record(
                         AuditEvent(
                             event_type="guard_reject",
@@ -242,6 +249,7 @@ class SomiNode:
             **state,
             "human_active": rt.arbiter.human_active,
             "active_task_id": rt.arbiter.active_task_id,
+            "paused_task_ids": self.paused_task_ids,
         }
 
     def _handle_pause(self, request: dict[str, Any]) -> dict[str, Any]:

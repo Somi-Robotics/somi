@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import fnmatch
 import math
+from collections.abc import Callable
 from concurrent.futures import Future, wait
 from contextvars import copy_context
 from copy import deepcopy
-from threading import Event, RLock, Thread
+from threading import TIMEOUT_MAX, Event, RLock, Thread, Timer
 from time import monotonic, monotonic_ns
 from typing import Any
 from uuid import uuid4
 
 from somi.core.bus.base import MessageCallback, ServiceHandler, SomiBus
 from somi.core.bus.models import BusMessage, NodeDescriptor, Subscription
-from somi.core.errors import PluginError
+from somi.core.errors import GuardRejectionError, PluginError
 from somi.core.leases import Leases
 from somi.core.timeline import CLOCK_DOMAIN
 
@@ -31,6 +32,10 @@ class InMemoryBus(SomiBus):
         self._receipts: dict[str, tuple[str, dict[str, Any], Future[dict[str, Any]]]] = {}
         self._control: dict[str, tuple[str, MessageCallback]] = {}
         self._heartbeats: dict[str, float] = {}
+        self._timers: dict[str, Timer] = {}
+        self._tasks: dict[str, Callable[[], str | None]] = {}
+        self._retained: dict[tuple[str, str, str], BusMessage] = {}
+        self._progress: dict[str, dict[str, Any]] = {}
         self._states: dict[str, dict[str, Any]] = {}
         self._subscriptions: dict[str, tuple[str, MessageCallback]] = {}
         self._services: dict[str, ServiceHandler] = {}
@@ -61,6 +66,11 @@ class InMemoryBus(SomiBus):
             payload=payload,
         )
         with self._lock:
+            if task_id and topic in (
+                f"worlds/{world_id}/events/takeover",
+                f"worlds/{world_id}/events/heartbeat_lost",
+            ):
+                self._retained[topic, task_id, sender_id] = message
             control = [cb for name, cb in self._control.values() if name == topic]
             callbacks = [
                 cb
@@ -89,6 +99,14 @@ class InMemoryBus(SomiBus):
             with self._lock:
                 self._control.pop(key, None)
 
+        try:
+            with self._lock:
+                replay = [m for m in self._retained.values() if m.topic == topic]
+            for message in replay:
+                callback(message)
+        except BaseException:
+            remove()
+            raise
         return Subscription(remove)
 
     def announce_takeover(self, node: NodeDescriptor, task_id: str | None, reason: str) -> None:
@@ -106,13 +124,70 @@ class InMemoryBus(SomiBus):
             task_id=task_id,
         )
 
-    def heartbeat(self, robot_id: str, generation: str, ttl_s: float) -> None:
-        if not math.isfinite(ttl_s) or ttl_s <= 0:
-            raise ValueError("Invalid heartbeat")
+    def observe_task(self, robot_id: str, current: Callable[[], str | None]) -> None:
         with self._lock:
-            if self.get_node(robot_id).generation != generation:
-                raise PluginError("Stale heartbeat")
-            self._heartbeats[robot_id] = monotonic() + ttl_s
+            self._tasks[robot_id] = current
+
+    def clear_pause(self, world_id: str, task_id: str) -> None:
+        with self._lock:
+            matches = [
+                k
+                for k, m in self._retained.items()
+                if m.world_id == world_id and m.task_id == task_id
+            ]
+            for key in matches:
+                source = self._nodes.get(key[2])
+                if source is None or source.world_id != world_id or not self._live(source.robot_id):
+                    raise GuardRejectionError("Peer heartbeat missing", rule="bus.peer_offline")
+                if source.human_active:
+                    raise GuardRejectionError(
+                        "Peer still in takeover", rule="bus.peer_human_active"
+                    )
+            for key in matches:
+                del self._retained[key]
+
+    def _expire(self, robot_id: str, generation: str, deadline: float) -> None:
+        with self._lock:
+            node = self._nodes.get(robot_id)
+            if (
+                not node
+                or node.generation != generation
+                or self._heartbeats.get(robot_id) != deadline
+                or robot_id not in self._timers
+            ):
+                return
+            self._timers.pop(robot_id).cancel()
+            self._states.pop(robot_id, None)
+            task = self._tasks[robot_id]() if robot_id in self._tasks else node.active_task_id
+        self.publish(
+            f"worlds/{node.world_id}/events/heartbeat_lost",
+            {"robot_id": robot_id, "task_id": task},
+            sender_id=robot_id,
+            world_id=node.world_id,
+            task_id=task,
+        )
+
+    def heartbeat(self, robot_id: str, generation: str, ttl_s: float) -> None:
+        """Opt in to a renewable lease. Renewal alone never resumes a task."""
+        if not math.isfinite(ttl_s) or not 0 < ttl_s <= TIMEOUT_MAX:
+            raise ValueError("Invalid heartbeat")
+        while True:
+            with self._lock:
+                if self.get_node(robot_id).generation != generation:
+                    raise PluginError("Stale heartbeat")
+                previous = self._timers.get(robot_id)
+                if previous is None or self._live(robot_id):
+                    if previous:
+                        previous.cancel()
+                    deadline = monotonic() + ttl_s
+                    timer = Timer(ttl_s, self._expire, (robot_id, generation, deadline))
+                    timer.daemon = True
+                    self._heartbeats[robot_id] = deadline
+                    self._timers[robot_id] = timer
+                    timer.start()
+                    return
+                expired = self._heartbeats[robot_id]
+            self._expire(robot_id, generation, expired)
 
     def _live(self, robot_id: str) -> bool:
         return monotonic() < self._heartbeats.get(robot_id, math.inf)
@@ -179,7 +254,9 @@ class InMemoryBus(SomiBus):
                 handler = self._services.get(service)
                 if handler is None:
                     raise PluginError(f"unknown service: {service!r}", service=service)
-                if self._pending >= 64 or len(self._receipts) >= 8192:
+                if (not robot_call or stoppable) and (
+                    self._pending >= 64 or len(self._receipts) >= 8192
+                ):
                     raise PluginError("Bus capacity exceeded")
                 future = Future()
                 self._receipts[key] = service, packet, future
@@ -188,9 +265,26 @@ class InMemoryBus(SomiBus):
                 cancelled = Event()
                 if stoppable:
                     self._cancel[key] = cancelled
+                    self._progress[key] = {
+                        "phase": "queued",
+                        "checks": 0,
+                        "updated_ns": monotonic_ns(),
+                    }
 
                 def watchdog() -> None:
-                    if cancelled.is_set() or not self._live(service.split("/")[1]):
+                    robot = service.split("/")[1]
+                    with self._lock:
+                        node = self._nodes.get(robot)
+                        progress = self._progress[key]
+                        progress.update(
+                            phase="executing",
+                            checks=progress["checks"] + 1,
+                            updated_ns=monotonic_ns(),
+                        )
+                        stale = node is None or node.generation != packet.get(
+                            "generation", node.generation
+                        )
+                    if stale or cancelled.is_set() or not self._live(robot):
                         raise PluginError("Action cancelled or heartbeat lost", action_id=key)
 
                 def invoke() -> None:
@@ -224,12 +318,14 @@ class InMemoryBus(SomiBus):
                         with self._lock:
                             self._pending -= 1
                             self._cancel.pop(key, None)
+                            self._progress.pop(key, None)
 
                 try:
                     Thread(target=invoke, daemon=True).start()
                 except BaseException:
                     self._pending -= 1
                     self._cancel.pop(key, None)
+                    self._progress.pop(key, None)
                     del self._receipts[key]
                     raise
         if not wait([future], timeout=max(0, deadline - monotonic())).done:
@@ -251,11 +347,12 @@ class InMemoryBus(SomiBus):
     def action_status(self, action_id: str) -> dict[str, Any]:
         with self._lock:
             entry = self._receipts.get(action_id)
+            progress = dict(self._progress.get(action_id, {}))
         if not entry:
             return {"status": "unknown"}
         future = entry[2]
         if not future.done():
-            return {"status": "pending"}
+            return {"status": "pending", **progress}
         if future.exception():
             return {"status": "error"}
         return {"status": "received", "response": deepcopy(future.result())}
@@ -302,10 +399,23 @@ class InMemoryBus(SomiBus):
 
     def unregister_node(self, robot_id: str) -> None:
         with self._lock:
+            timer = self._timers.pop(robot_id, None)
+            if timer:
+                timer.cancel()
+            current = self._tasks.pop(robot_id, None)
+            task = current() if current and timer else None
             self._heartbeats.pop(robot_id, None)
             self._states.pop(robot_id, None)
             removed = self._nodes.pop(robot_id, None)
         if removed is not None:
+            if task:
+                self.publish(
+                    f"worlds/{removed.world_id}/events/heartbeat_lost",
+                    {"robot_id": robot_id, "task_id": task},
+                    sender_id=robot_id,
+                    world_id=removed.world_id,
+                    task_id=task,
+                )
             self.publish(
                 "discovery/left",
                 {"robot_id": robot_id},
@@ -342,6 +452,11 @@ class InMemoryBus(SomiBus):
                 signal.set()
             self._control.clear()
             self._states.clear()
+            for timer in self._timers.values():
+                timer.cancel()
+            self._timers.clear()
+            self._tasks.clear()
+            self._retained.clear()
             self._heartbeats.clear()
             self._subscriptions.clear()
             self._services.clear()

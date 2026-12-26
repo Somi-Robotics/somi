@@ -232,6 +232,9 @@ def test_cancel_one_driver_action(rt, monkeypatch):
         )
         try:
             assert entered.wait(2)
+            progress = bus.action_status("move")
+            assert progress["phase"] == "executing" and progress["checks"] >= 1
+            assert progress["updated_ns"] > 0
             assert not bus.cancel_action("next")
             assert bus.cancel_action("move")
         finally:
@@ -260,3 +263,26 @@ def test_swept_uncertainty_rejects_near_miss(rt):
     with pytest.raises(GuardRejectionError):
         rt.arbiter.dispatch("move_to_pose", args, path_margin_m=0.011)
     assert start == rt.backend.state()["ee_pos_m"]
+
+
+def test_queued_move_expires_across_manual_control(rt):
+    bus = InMemoryBus()
+    rt.connect_bus(bus)
+    router = BusToolRouter(bus)
+    gate = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(gate.wait, 3)
+        queued = router.submit(
+            pool,
+            "arm__move_to_pose",
+            dict(x=0.1, y=0, z=0.2),
+            task_id="task",
+            action_id="queued",
+            expected_seq=rt.arbiter.action_seq,
+            timeout_s=3,
+        )
+        rt.arbiter.takeover("operator")
+        rt.arbiter.release()
+        gate.set()
+        with pytest.raises(GuardRejectionError, match="Stale"):
+            queued.result()

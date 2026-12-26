@@ -168,6 +168,7 @@ class Arbiter:
             listeners = list(self._takeover_listeners)
             with self._execution:
                 self._backend.estop()
+                self.action_seq += 1
                 self._token = Event()
                 if self._audit:
                     self._audit.record(
@@ -202,6 +203,7 @@ class Arbiter:
             self._token.set()
             with self._execution:
                 self._backend.estop()
+                self.action_seq += 1
                 self._token = Event()
                 if self._audit:
                     self._audit.record(
@@ -227,6 +229,7 @@ class Arbiter:
             listeners = list(self._release_listeners)
             with self._execution:
                 self._token = Event()
+                self.action_seq += 1  # Discard queued plans using pre-takeover state.
                 self._human_active = False
                 if self._audit:
                     self._audit.record(
