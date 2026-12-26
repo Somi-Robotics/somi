@@ -16,6 +16,7 @@ from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend
 from somi.memory import MemoryStore
 from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,9 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def setup_robot(b, name="tabletop", charter=None):
     registry = CapabilityRegistry()
     registry.load_yaml(ROOT / Path(f"plugins/drivers/mujoco_{name}/interface.yaml"))
-    return Arbiter(
-        b, Guard(charter or Charter.from_yaml(ROOT / "somi_space_template/charter.yaml")), registry
-    )
+    return Arbiter(b, Guard(charter or Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")), registry)
 
 
 @pytest.fixture
@@ -110,7 +109,7 @@ def test_manual_bounds(robot):
 
 
 def test_default_force(robot):
-    charter = Charter.from_yaml(ROOT / "somi_space_template/charter.yaml")
+    charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
     force = charter.limits.max_gripper_force.model_copy(update={"value": 5})
     strict = charter.model_copy(
         update={"limits": charter.limits.model_copy(update={"max_gripper_force": force})}
@@ -281,7 +280,7 @@ def test_changed_note_not_replayed(robot, tmp_path):
 def test_forbidden_zone_between_endpoints(robot):
     from somi.guard import ForbiddenZone
 
-    charter = Charter.from_yaml(ROOT / "somi_space_template/charter.yaml")
+    charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
     zone = ForbiddenZone.model_validate(
         dict(
             name="gap",
@@ -309,7 +308,7 @@ def test_invalid_motion_arguments(robot, extra):
 def test_six_axis_preflight_with_clear_path():
     from somi.guard import ForbiddenZone
 
-    charter = Charter.from_yaml(ROOT / "somi_space_template/charter.yaml")
+    charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
     zone = ForbiddenZone.model_validate(
         dict(
             name="far",

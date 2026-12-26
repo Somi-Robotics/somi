@@ -15,10 +15,11 @@ from somi.guard import Charter, Guard
 from somi.hal import MuJoCoTabletopBackend
 from somi.memory import ExperienceMeta, ExperienceNote, MemoryStore
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 class _FakeCompletions:

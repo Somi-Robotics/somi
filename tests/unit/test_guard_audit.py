@@ -7,8 +7,9 @@ import pytest
 from somi.audit import AuditLogger
 from somi.core import GuardRejectionError
 from somi.guard import AxisLimit, Charter, ForbiddenZone, Guard, WorkspaceBounds
+from somi.resources import TEMPLATE_DIR
 
-TEMPLATE_CHARTER = Path(__file__).resolve().parents[2] / "somi_space_template" / "charter.yaml"
+TEMPLATE_CHARTER = TEMPLATE_DIR / "charter.yaml"
 
 
 def test_load_template_charter() -> None:

@@ -1,6 +1,10 @@
 # 参与贡献
 
+<div align="center">
+
 [English](../../.github/CONTRIBUTING.md) | **简体中文**
+
+</div>
 
 ## 开发流程
 
@@ -42,7 +46,7 @@ fix(hal): 修复 MuJoCo 夹爪力单位
 
 ## 文档与多语言
 
-- 以英文为准，中文维护在 `README.zh-CN.md` 与 `docs/zh-CN/`。
+- 以英文为准，中文文档统一维护在 [docs/zh-CN/](README.md)。
 - 修改英文文档时同步中文，或创建 `docs-i18n` issue。
 - 命令行文案位于 `src/somi/i18n/locales/*.json`，先在 `en.json` 添加键。
 

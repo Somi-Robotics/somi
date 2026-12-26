@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates" / "workspace"
 _BUNDLED = Path(__file__).resolve().parent / "_resources"
 RESOURCE_ROOT = _BUNDLED if _BUNDLED.is_dir() else Path(__file__).resolve().parents[2]
 RELAY_DIR = RESOURCE_ROOT / "sim" / "mujoco" / "relay"
