@@ -238,3 +238,137 @@ def test_managed_plugin_lifecycle(tmp_path, sensor_plugin, monkeypatch, stage):
         rt.close()
         rt.close()
     assert calls == ["start", "stop", "backend"]
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "version", "policy", "legacy", "downgrade", "allowed", "write"]
+)
+def test_capability_permissions(tmp_path, sensor_plugin, case):
+    import yaml
+
+    from somi.audit import AuditLogger
+    from somi.core.errors import ConfigError, PluginError
+    from somi.plugins.catalog import install_plugin
+    from somi.runtime import ensure_vault
+
+    vault = tmp_path / "vault"
+    ensure_vault(vault)
+    requested = ["robot.observe", "audit.read", "experience.propose"]
+    manifest = sensor_plugin / "plugin.yaml"
+    spec = yaml.safe_load(manifest.read_text())
+    if case not in ("legacy", "downgrade"):
+        spec["capabilities"][0]["permissions"] = requested
+    manifest.write_text(yaml.safe_dump(spec))
+    if case == "write":
+        interface = sensor_plugin / "sensor.yaml"
+        interface.write_text(interface.read_text().replace("read_only: true", "read_only: false"))
+    marker = tmp_path / "loaded"
+    (sensor_plugin / "sensor.py").write_text(f"""from pathlib import Path
+from somi.sdk import CapabilityContext
+Path({str(marker)!r}).touch()
+def build(*,context:CapabilityContext):
+    def sample(args):
+        if args["channel"]==1:
+            return context.propose("grasping","test","verify contact")
+        return {{"state":context.observe(),"audit":context.read_audit(),"saved":context.observe}}
+    return {{"sample":sample}}
+""")
+    install_plugin(sensor_plugin)
+    charter = vault / "charter.yaml"
+    policy = yaml.safe_load(charter.read_text())
+    policy["plugin_policy"] = {
+        "allowed": [] if case == "policy" else requested,
+        "allow_legacy_capabilities": case != "legacy",
+    }
+    charter.write_text(yaml.safe_dump(policy))
+    if case not in ("missing", "legacy"):
+        (vault / "plugin_grants.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "sample_sensor": {
+                        "plugin": "sensor_bot",
+                        "version": "0.2.0" if case == "version" else "0.1.0",
+                        "permissions": requested,
+                    }
+                }
+            )
+        )
+
+    def build():
+        return SomiRuntime.build(space_dir=vault, body="sensor_bot", brain_mode="disabled")
+
+    if case not in ("allowed", "write"):
+        with pytest.raises(ConfigError, match="denied"):
+            build()
+        assert not marker.exists()
+        assert AuditLogger(vault / "audit/session.jsonl").read_all()[-1].outcome == "rejected"
+        return
+    rt = build()
+    try:
+        if case == "write":
+            result = rt.arbiter.dispatch("sample", {"channel": 1})
+            assert "candidate" in str(result)
+            return
+        with pytest.raises(PluginError, match="Permission denied"):
+            rt.arbiter.dispatch("sample", {"channel": 1})
+        from somi.audit import AuditEvent
+
+        rt.audit.record(
+            AuditEvent(event_type="tool_call", actor="peer", robot_id="peer", tool="private")
+        )
+        result = rt.arbiter.dispatch("sample", {"channel": 0})
+        assert result["audit"] and all(e["tool"] != "private" for e in result["audit"])
+        assert result["state"]["frame"] == "base_link"
+        assert all(
+            set(e) == {"timestamp", "event_type", "tool", "outcome"} for e in result["audit"]
+        )
+        with pytest.raises(PluginError):
+            result["saved"]()
+        rt.revoke_capability("sample_sensor")
+        with pytest.raises(PluginError):
+            result["saved"]()
+        assert any(e.rule == "plugin.revoke" for e in rt.audit.read_all())
+    finally:
+        rt.close()
+
+
+@pytest.mark.parametrize(
+    "permissions", [None, ["robot.execute"], ["experience.approve"], ["charter.modify"]]
+)
+def test_invalid_capability_permissions(permissions):
+    from pydantic import ValidationError
+
+    from somi.contracts import PluginManifest
+
+    with pytest.raises(ValidationError):
+        PluginManifest.model_validate(
+            dict(
+                schema="somi.plugin/v1",
+                id="test",
+                name="test",
+                kind="capability",
+                version="1",
+                capabilities=[dict(id="test", permissions=permissions)],
+            )
+        )
+
+
+def test_audit_failure_blocks_capability(tmp_path, sensor_plugin, monkeypatch):
+    from somi.plugins.catalog import install_plugin
+
+    install_plugin(sensor_plugin)
+    rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="sensor_bot", brain_mode="disabled")
+    calls = []
+
+    def failed(event):
+        raise OSError("audit unavailable")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(rt.audit, "record", failed)
+            patch.setitem(rt.arbiter._handlers, "sample", lambda args: calls.append(args))
+            with pytest.raises(OSError, match="audit unavailable"):
+                rt.arbiter.dispatch("sample", {"channel": 1})
+            assert calls == []
+    finally:
+        rt.close()

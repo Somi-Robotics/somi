@@ -18,6 +18,7 @@ AuditEventType = Literal[
     "human_takeover",
     "human_release",
     "peer_pause",
+    "plugin_permission",
     "estop",
 ]
 

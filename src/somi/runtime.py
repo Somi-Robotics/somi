@@ -28,6 +28,7 @@ from somi.memory import ExperienceEngine, MemoryStore
 from somi.memory.store import atomic_write
 from somi.plugins.catalog import PluginCatalog
 from somi.plugins.lifecycle import ManagedCapability
+from somi.plugins.permissions import CapabilityHost, authorize, load_grants
 from somi.reflect import approve_experience
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
@@ -143,6 +144,10 @@ class SomiRuntime:
             base_identity = base_identity.model_copy(update={"mount_pose": mount_pose})
         identity = IdentityScope(base_identity)
         audit = AuditLogger(space_dir / "audit" / audit_filename, identity)
+        if custom:
+            grants = load_grants(space_dir)
+            for cap, _, _, _ in custom:
+                authorize(cap, charter.plugin_policy, grants.get(cap.id), audit)
         backend: RobotBackend = (
             backend_override if backend_override is not None else robot.create_backend(gui=gui)
         )
@@ -158,8 +163,17 @@ class SomiRuntime:
             )
             arbiter.register_handlers(exp_engine.as_tool_handlers())
             plugins: dict[str, tuple[str, set[str], ExitStack]] = {}
-            for cap, interface_id, expected, _ in custom:
-                instance = cap.load_handlers(backend=backend)
+            for cap, interface_id, expected, read_only in custom:
+                host = (
+                    CapabilityHost(cap, backend, audit, exp_engine)
+                    if cap.spec.permissions is not None
+                    else None
+                )
+                instance = (
+                    cap.load_handlers(context=host.context)
+                    if host
+                    else cap.load_handlers(backend=backend)
+                )
                 cleanup = ExitStack()
                 rollback.callback(cleanup.close)
                 if isinstance(instance, ManagedCapability):
@@ -173,6 +187,9 @@ class SomiRuntime:
                     or not all(callable(fn) for fn in handlers.values())
                 ):
                     raise ConfigError(f"Capability {cap.id!r} handlers must match its interface")
+                if host:
+                    cleanup.callback(host.close)
+                    handlers = host.wrap(handlers, read_only)
                 if isinstance(instance, ManagedCapability) and instance.start:
                     instance.start()
                 arbiter.register_handlers(handlers)

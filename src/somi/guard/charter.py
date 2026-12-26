@@ -8,6 +8,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from somi.core.permissions import PluginPolicy
 from somi.core.schema import VersionedModel
 from somi.core.units import Quantity, Unit
 
@@ -92,6 +93,7 @@ class Charter(VersionedModel):
     forbidden_zones: list[ForbiddenZone] = Field(default_factory=list)
     privacy: PrivacyPolicy = Field(default_factory=PrivacyPolicy)
     coordination: CoordinationPolicy = Field(default_factory=CoordinationPolicy)
+    plugin_policy: PluginPolicy = Field(default_factory=PluginPolicy)
 
     @classmethod
     def from_yaml(cls, path: Path) -> Charter:

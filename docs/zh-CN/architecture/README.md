@@ -147,3 +147,71 @@ Somi 统一**空间表达协议**，但不强求所有机器人共享统一的�
 5. **自描述与非装饰性契约**：插件通过 `interface.yaml` 和 `body.yaml` 描述自身，能力契约字段必须绑定真实运行时钩子或结构化输出。
 6. **文件即真相**：用户状态均以带版本的人类可读文本存于本地 Vault。
 7. **依赖方向**：上层依赖下层；`somi.core` 不依赖任何内部模块。
+
+## 运行时装配与资源归属
+
+单机 `SomiRuntime.build` 和协调会话 `SomiSession.shared` 共用 [Brain 契约](../../../src/somi/brain/contracts.py) 和 [工厂](../../../src/somi/brain/factory.py)。传入 `brain_factory(context)` 可自行提供实现，单机注入时由工厂管理模型设置。调用 `context.arbiter.dispatch` 执行动作，保留控制令牌和审计。工厂返回的对象提供 `run`、`select_model`、`close`。运行时关闭自己创建的大脑，协调会话关闭协调大脑。外部注入的 SDK 客户端由调用者关闭。
+
+| 单机 brain_mode | 默认工厂的行为 |
+|---|---|
+| disabled | 跳过模型配置和工厂。脚本任务和状态查询使用此模式 |
+| auto | 配置不可用或缺少 openai 模块时保留本地控制。客户端初始化异常仍上报 |
+| required | 要求有效设置和客户端，失败则回滚装配 |
+
+显式模式优先。省略时旧参数 `require_brain=True` 映射到 required，False 映射到 auto。共享会话在无配置且未提供工厂时只提供本地控制。启动失败时自建后端由运行时回收，传入的 `backend_override` 仍由调用者负责。成功后由运行时接管。
+
+### 可信能力插件
+
+清单可通过 `requires_modules` 列出用于状态提示的顶层 Python 模块。该字段不安装依赖。旧工厂仍可返回处理器字典。需要生命周期钩子时，返回 `somi.plugins.ManagedCapability(handlers, close, start)`。工厂自行清理返回前的失败。运行时先登记清理钩子，校验处理器，再调用可选的 start。close 必须能处理部分初始化。
+
+用 `rt.revoke_capability(cap_id)` 撤销本运行时的外部能力。正在执行的处理器应轮询 `backend.check_cancelled()`。运行时等待其退出，撤下注册表和总线节点声明，再调用清理钩子。已有客户端可能保留旧工具列表，后续分发仍会被拒绝。关闭时逆序释放能力和后端。卸载只影响后续加载，无法远程终止其他进程中的实例。仅运行可信 Python 插件，同进程取消需要插件配合。
+
+## 仿真驱动与场景边界
+
+根目录 `plugins/drivers/` 和 `plugins/scenes/` 保存可发现的清单和工厂入口。可选的 [MuJoCo 实现](../../../src/somi/plugins/mujoco/) 随 Python 包分发，Cartesian、Arm6DOF 和 VX300S 共用桌面工具分发。VX300S 驱动独立处理偏航参数。双臂站位、场景 XML、总线和运行时装配集中在 [双臂场景](../../../src/somi/plugins/scenes/dual_handover.py)。旧的 `somi.hal` 类名和模块导入路径保留兼容。
+
+基础安装可直接使用 `somi.core.station.StationPose` 和 `somi.guard.shared_zone.SharedZoneCoordinator`。前者只支持静态平移和绕竖直轴的旋转。后者假设调用方已将端点和区域放在同一参考系，按闭线段与轴对齐包围盒求交，边界接触也拒绝。旧参数 `samples` 保留但不影响判定。检查范围限于调用方提交的线段，完整连杆体积与动态碰撞仍需独立验证。
+
+## 自定义能力授权
+
+从 `somi.contracts` 导入身体、接口和插件契约，从 `somi.sdk` 导入扩展入口。以下示例假设插件 sensor_bot 0.1.0 已提供 sample 工具，机器人已引用 sample_sensor。将声明加入清单，后两个配置文件放在工作空间根目录。使用 `somi plugin info sensor_bot` 查看申请项。
+
+```yaml
+# plugin.yaml
+capabilities:
+  - id: sample_sensor
+    interface: sensor.yaml
+    entrypoint: sensor.py:build
+    permissions: [robot.observe]
+```
+
+```yaml
+# charter.yaml
+plugin_policy:
+  allow_legacy_capabilities: false
+  allowed: [robot.observe]
+```
+
+```yaml
+# plugin_grants.yaml
+sample_sensor:
+  plugin: sensor_bot
+  version: "0.1.0"
+  permissions: [robot.observe]
+```
+
+```python
+from somi.sdk import CapabilityContext
+
+
+def build(*, context: CapabilityContext):
+    return {"sample": lambda args: context.observe()}
+```
+
+声明权限的能力在启动时逐项匹配宪章上限、用户授权、能力 ID、插件 ID 和版本。默认上限为空，申请空列表也需要授权。配置变更需重建运行时，当前会话用 `rt.revoke_capability("sample_sensor")` 撤权。只有处理工具调用的线程可在调用期间使用接口。
+
+- `robot.observe` 通过 `observe()` 获取本机状态副本。
+- `audit.read` 通过 `read_audit()` 读取当前日志中同机器人、同世界的时间、事件类型、工具名和结果。
+- `experience.propose` 通过 `propose(topic, title, lesson)` 提交候选，限非只读工具。审批仍由人工完成。
+
+仅安装可信代码。旧能力省略 permissions 时默认可获得 backend，示例中的开关关闭这条兼容路径。授权限制仅覆盖自定义能力的宿主接口。驱动、场景和其他同进程 Python 代码仍具有当前用户的系统权限，版本匹配也无法验证代码来源。

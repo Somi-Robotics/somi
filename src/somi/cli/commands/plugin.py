@@ -56,6 +56,14 @@ def plugin_info(
         table.add_row("path", str(reg.plugin_dir))
         table.add_row("robots", ", ".join(r.id for r in m.robots) or "-")
         table.add_row("capabilities", ", ".join(c.id for c in m.capabilities) or "-")
+        for cap in m.capabilities:
+            if cap.builtin_kind == "custom":
+                requested = (
+                    "legacy (backend)"
+                    if cap.permissions is None
+                    else ", ".join(sorted(cap.permissions)) or "none"
+                )
+                table.add_row(f"{cap.id} requests", requested)
         table.add_row("scenes", ", ".join(s.id for s in m.scenes) or "-")
         table.add_row("demos", ", ".join(d.id for d in m.demos) or "-")
         table.add_row("summary", m.summary or "-")

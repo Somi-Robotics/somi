@@ -147,3 +147,71 @@ Somi unifies the **spatial expression protocol** without forcing every robot int
 5. **Self-describing & non-decorative contracts**: plugins register via `interface.yaml` and `body.yaml`, and contract fields must bind to real runtime hooks or structured outcomes.
 6. **Files are truth**: all user state lives in the local vault as versioned, human-readable text.
 7. **Dependency direction**: higher layers depend on lower ones; `somi.core` depends on nothing internal.
+
+## Runtime assembly and ownership
+
+Single-robot `SomiRuntime.build` and coordinating `SomiSession.shared` share the [Brain contract](../../../src/somi/brain/contracts.py) and [factory](../../../src/somi/brain/factory.py). Supply `brain_factory(context)` to return a brain implementing `run`, `select_model` and `close`. A custom single-robot factory supplies its own configuration. Dispatch through `context.arbiter.dispatch` with the control token to retain arbitration and audit. The runtime closes its brain, the shared session closes the coordinator, and callers retain ownership of injected SDK clients.
+
+| Single-robot brain_mode | Default provider behavior |
+|---|---|
+| disabled | Skip model configuration and factory calls. Scripts and state queries use this mode |
+| auto | Keep local control if configuration or openai is missing. Client construction errors propagate |
+| required | Require configuration and a client. Roll back on failure |
+
+Explicit mode wins. Otherwise legacy `require_brain=True` maps to required and False to auto. Shared sessions without a configuration or factory use local control. On startup failure the runtime releases its own backend and the caller retains an injected `backend_override`. Ownership transfers on successful assembly.
+
+### Trusted capability plugins
+
+An optional `requires_modules` manifest list names top-level Python modules for status reporting. It does not install packages. Factories may still return a handler dictionary. For lifecycle hooks return `somi.plugins.ManagedCapability(handlers, close, start)`. The factory handles failures before return. The runtime registers cleanup before validating handlers and running the optional start hook. The close hook must handle incomplete startup.
+
+Use `rt.revoke_capability(cap_id)` for a local external capability. Active handlers should poll `backend.check_cancelled()`. The runtime waits for execution to drain, withdraws the registry and node declarations and runs cleanup. Requests from clients holding stale tool lists are rejected. Shutdown releases capabilities in reverse order before the backend. Uninstalling affects future loads and cannot terminate instances running elsewhere. Only load trusted Python code. In-process cancellation requires plugin cooperation.
+
+## Simulation drivers and scenes
+
+The root `plugins/drivers/` and `plugins/scenes/` directories contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover.py) assembles station poses, scene XML, bus and runtimes. Existing `somi.hal` class and module imports remain available.
+
+Minimal installations can use `somi.core.station.StationPose` for static translation and yaw and `somi.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
+
+## Custom capability permissions
+
+Import schemas from `somi.contracts` and extension entry points from `somi.sdk`. This example assumes sensor_bot 0.1.0 defines the sample tool and a robot references sample_sensor. Extend the manifest and put both policy files in the workspace root. Inspect requests with `somi plugin info sensor_bot`.
+
+```yaml
+# plugin.yaml
+capabilities:
+  - id: sample_sensor
+    interface: sensor.yaml
+    entrypoint: sensor.py:build
+    permissions: [robot.observe]
+```
+
+```yaml
+# charter.yaml
+plugin_policy:
+  allow_legacy_capabilities: false
+  allowed: [robot.observe]
+```
+
+```yaml
+# plugin_grants.yaml
+sample_sensor:
+  plugin: sensor_bot
+  version: "0.1.0"
+  permissions: [robot.observe]
+```
+
+```python
+from somi.sdk import CapabilityContext
+
+
+def build(*, context: CapabilityContext):
+    return {"sample": lambda args: context.observe()}
+```
+
+At startup every requested permission must match both the charter ceiling (empty by default) and a user grant bound to the capability ID, plugin ID and version. Even an empty list requires a grant. Rebuild after editing policy files. Call `rt.revoke_capability("sample_sensor")` to revoke in a live runtime. Services are available only on the handler thread during a call.
+
+- `robot.observe` gives `observe()` a copy of local state.
+- `audit.read` lets `read_audit()` return timestamps, event types, tools and outcomes for this robot and world in the current log.
+- `experience.propose` allows writable tools to call `propose(topic, title, lesson)` for human review.
+
+Install trusted code only. Omitting permissions enables legacy backend access by default. The example disables that path. Policy covers custom capability host services only. Drivers, scenes and all in-process Python still run with user privileges. Version matching cannot authenticate code.

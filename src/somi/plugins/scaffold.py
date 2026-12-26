@@ -116,9 +116,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from somi.core.errors import PluginError
-from somi.core.identity import IdentityScope
-from somi.hal.base import RobotBackend
+from somi.sdk import IdentityScope, PluginError, RobotBackend
 
 
 class ExternalSimBackend(RobotBackend):
@@ -175,7 +173,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from somi.runtime import SomiRuntime
+from somi.sdk import SomiRuntime
 
 
 def run(
@@ -191,7 +189,7 @@ def run(
         body=body or "{plugin_id}",
         gui=gui,
         vision=False,
-        require_brain=False,
+        brain_mode="disabled",
     )
     try:
         res = rt.arbiter.dispatch("move_to_pose", {{"x": 0.1, "y": 0.1, "z": 0.2}}, actor="demo")
