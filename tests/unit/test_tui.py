@@ -53,4 +53,9 @@ def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:
             await pilot.press("enter")
             assert arbiter.human_active
 
+            # A queued refresh may arrive after the screen loses its children.
+            await tui.query_one("#status-bar").remove()
+            tui._refresh_status()
+
     asyncio.run(_run())
+    tui._refresh_status()

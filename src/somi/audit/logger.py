@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,12 +41,17 @@ class AuditEvent(BaseModel):
     action_id: str | None = None
 
 
+# Share locks across logger instances without retaining every benchmark path.
+_FILE_LOCKS = tuple(Lock() for _ in range(64))
+
+
 class AuditLogger:
     """Append-only JSONL audit log."""
 
     def __init__(self, path: Path, identity: IdentityScope | None = None) -> None:
         self.identity = identity
-        self._path = path
+        self._path = path.absolute()
+        self._lock = _FILE_LOCKS[hash(self._path.resolve()) % len(_FILE_LOCKS)]
         self._path.parent.mkdir(parents=True, exist_ok=True)
 
     @property
@@ -65,12 +71,15 @@ class AuditLogger:
             if event.run_id is None:
                 updates["run_id"] = self.identity.current.run_id
             event = event.model_copy(update=updates)
-        with self._path.open("a", encoding="utf-8") as f:
-            f.write(event.model_dump_json() + "\n")
-            f.flush()
+        line = event.model_dump_json() + "\n"
+        # Windows append handles can race between seeking to EOF and writing.
+        # Hold through close so buffered bytes are visible to the next reader.
+        with self._lock, self._path.open("a", encoding="utf-8") as f:
+            f.write(line)
 
     def read_all(self) -> list[AuditEvent]:
-        if not self._path.exists():
-            return []
-        lines = self._path.read_text(encoding="utf-8").splitlines()
+        with self._lock:
+            if not self._path.exists():
+                return []
+            lines = self._path.read_text(encoding="utf-8").splitlines()
         return [AuditEvent.model_validate_json(line) for line in lines if line.strip()]

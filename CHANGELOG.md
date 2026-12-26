@@ -81,6 +81,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - TUI interactive `/` slash-command popup menu, per-turn `📋 Copy` buttons, and `/copy` full-session clipboard export
 
 ### Fixed
+- Serialize in-process audit appends and reads for shared JSONL files, and stop TUI status
+  refreshes when the status bar is detached.
 - Preserved owning `robot_id` / `world_id` and explicit `task_id` / `run_id` / `action_id` in
   `AuditLogger.record()` during cross-thread bus callbacks
 - Filtered static environment and robot bodies (`world`, `tray`, `divider`) out of

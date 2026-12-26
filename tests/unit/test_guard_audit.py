@@ -77,3 +77,39 @@ def test_guard_rejects_forbidden_zone(tmp_path: Path) -> None:
     with pytest.raises(GuardRejectionError) as exc_info:
         guard.check("move_to_pose", {"x": 0.3, "y": 0.3, "z": 0.1})
     assert exc_info.value.rule == "forbidden_zone.laptop"
+
+
+def test_concurrent_audit_appends_and_snapshots(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from somi.audit import AuditEvent
+
+    path = tmp_path / "shared.jsonl"
+    readers = AuditLogger(path)
+    barrier = Barrier(5)
+
+    def append(worker: int) -> None:
+        logger = AuditLogger(path)
+        barrier.wait(timeout=10)
+        for i in range(40):
+            logger.record(
+                AuditEvent(
+                    event_type="peer_pause", actor=f"{worker}:{i}", reason="联停" * (i * 40 + 1)
+                )
+            )
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        writers = [pool.submit(append, i) for i in range(4)]
+        barrier.wait(timeout=10)
+        for _ in range(10):
+            snapshot = readers.read_all()
+            assert len(snapshot) == len({e.actor for e in snapshot})
+        for future in writers:
+            future.result(timeout=10)
+
+    events = readers.read_all()
+    assert len(events) == len(path.read_bytes().splitlines()) == 160
+    assert {e.actor: e.reason for e in events} == {
+        f"{worker}:{i}": "联停" * (i * 40 + 1) for worker in range(4) for i in range(40)
+    }
