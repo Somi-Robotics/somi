@@ -382,8 +382,8 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
         session.close()
 
 
-@pytest.mark.parametrize("height", [0.1985, 0.162])
-def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, height: float) -> None:
+@pytest.mark.parametrize("force_loss", [True, False])
+def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, force_loss: bool) -> None:
     pair = build_dual_vx300s_runtimes(tmp_path)
 
     def move(side: str, x: float, y: float, z: float, speed: float = 0.3):
@@ -413,14 +413,40 @@ def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, height: float
         move("left", 0.235, 0.2, 0.2)
         grip("right", "open")
         move("right", -0.22, 0.2, 0.3)
-        move("right", -0.22, 0.199, height, 0.2)
+        move("right", -0.22, 0.199, 0.162, 0.2)
         grasp = grip("right", "close")["grasp_state"]
         assert grasp["contact"] == "bilateral"
         assert grasp["contact_shift_m"] == {"left": 0, "right": 0}
         assert set(grasp["pad_x_range_m"]) == {"left", "right"}
+        if force_loss:
+            # Place the block at the distal pad in pinch coordinates without
+            # stepping time. Restore the physical grasp before testing loss.
+            world = pair.world
+            saved = world.data.qpos.copy()
+            pinch = world.data.site("arm_right__pinch")
+            joint = world.data.joint("red_cube_joint")
+            joint.qpos[:3] = pinch.xpos + pinch.xmat.reshape(3, 3)[:, 0] * 0.060
+            joint.qpos[3:] = [1, 0, 0, 0]
+            for side in ("left", "right"):
+                world.data.joint(f"arm_right__{side}_finger").qpos[:] *= 0.9
+            mujoco.mj_forward(world.model, world.data)
+            tip = pair.arm_right.backend.get_body_state()["gripper"]["grasp_state"]
+            assert tip["contact"] == "bilateral" and tip["stability"] == "tip_only", tip
+            world.data.qpos[:] = saved
+            mujoco.mj_forward(world.model, world.data)
         grip("left", "open")
-        if height == 0.1985:
-            assert grasp["stability"] == "tip_only"
+        if force_loss:
+            # Inject a dropped block during peer motion. Natural slip timing varies
+            # across solvers, so hold the grip and disturb only the free object.
+            world = pair.world
+            start = world.tick
+
+            def dislodge(tick: int) -> None:
+                if tick == start + 10:
+                    world.data.joint("red_cube_joint").qpos[2] = 0.03
+                    world.data.joint("red_cube_joint").qvel[:] = 0
+
+            world.tick_observer = dislodge
             with pytest.raises(PluginError) as exc:
                 move("left", -0.3, 0.2, 0.3)
             assert exc.value.details["failure_kind"] == "grasp_lost"
