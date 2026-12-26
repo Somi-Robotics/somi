@@ -5,7 +5,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 XYZ = tuple[float, float, float]
-Relation = Literal["held_by", "supported_by", "inside", "attached_to", "observed_by"]
+Relation = Literal[
+    "held_by", "supported_by", "inside", "inserted_into", "attached_to", "observed_by"
+]
 
 
 class Observation(BaseModel):

@@ -101,6 +101,13 @@ class EvidenceStore:
             and o.sampled_ns <= e.received_ns <= now < o.sampled_ns + o.ttl_ns - o.clock_error_ns
         )
 
+    def is_current(self, e: Evidence) -> bool:
+        with self._lock:
+            o = e.observation
+            return self._latest.get((o.observer, o.sensor, o.subject)) == e and self._valid(
+                e, self.now()
+            )
+
     def relations(self, subject: str, kind: Relation) -> dict[str, list[Evidence]]:
         with self._lock:
             now = self.now()
@@ -149,3 +156,53 @@ class EvidenceStore:
             if dist(p, a.point) > a.error_m + b.error_m + anchor.error_m:
                 raise ValueError("Conflicting observations")
             return p[0] - a.point[0], p[1] - a.point[1], p[2] - a.point[2]
+
+
+class ObjectRelations:
+    """Bind local detections to task objects using host-provided candidate sets.
+
+    A newer ambiguous observation supersedes the prior association. Only explicit
+    negative evidence can establish absence. Leases never count as observations.
+    """
+
+    def __init__(self, store: EvidenceStore, task_id: str):
+        if not store.run_id or not task_id:
+            raise ValueError("Object association requires a run and task")
+        self.store = store
+        self.task_id = task_id
+        self._bindings: dict[tuple[str, str, str], tuple[Evidence, frozenset[str]]] = {}
+        self._lock = RLock()
+
+    def observe(self, o: Observation, *, sender: str, candidates: frozenset[str]) -> Evidence:
+        if (
+            not o.observation_id
+            or o.task_id != self.task_id
+            or not o.relation
+            or not isinstance(candidates, frozenset)
+            or any(not isinstance(c, str) or not c.strip() for c in candidates)
+        ):
+            raise ValueError("Missing observation identity or invalid candidates")
+        with self._lock:
+            e = self.store.receive(o, sender=sender)
+            self._bindings[o.observer, o.sensor, o.subject] = (e, candidates)
+            return e
+
+    def status(self, object_id: str, kind: Relation, target: str) -> bool | None:
+        with self._lock:
+            values = set()
+            for e, candidates in self._bindings.values():
+                o = e.observation
+                if (
+                    object_id not in candidates
+                    or not o.relation
+                    or o.relation[:2] != (kind, target)
+                ):
+                    continue
+                if not self.store.is_current(e):
+                    continue
+                if len(candidates) != 1:
+                    return None
+                values.add(o.relation[2])
+            if len(values) > 1:
+                raise ValueError("Conflicting object evidence")
+            return next(iter(values), None)

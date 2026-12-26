@@ -17,7 +17,7 @@ from somi.contracts.brain import BrainConfig
 from somi.contracts.evaluation import Evaluation
 from somi.contracts.observation import Observation
 from somi.contracts.task import Subgoal, TaskPlan
-from somi.core.evidence import EvidenceStore
+from somi.core.evidence import EvidenceStore, ObjectRelations
 from somi.core.leases import Mode
 from somi.core.tasks import Task
 from somi.plugins.scenes.dual_handover import (
@@ -126,7 +126,8 @@ def _transfer(
 ) -> dict[str, Any]:
     """Run pure-vision aligned mid-air handover across two arms on one physics clock."""
     router = session.router
-    evidence = EvidenceStore(router.world_id, "coordinator")
+    evidence = EvidenceStore(router.world_id, "coordinator", run_id=run)
+    objects = ObjectRelations(evidence, task_id)
     for arm in ("arm_left", "arm_right"):
         evidence.share(arm, "gripper", "red_cube", allow=True)
 
@@ -134,6 +135,9 @@ def _transfer(
         state = router.dispatch(arm + "__get_body_state", {}, task_id=task_id, bound_run_id=run)
         observation = Observation(
             world=state["world_id"],
+            observation_id=state["action_id"],
+            task_id=task_id,
+            run_id=run,
             observer=state["robot_id"],
             subject="red_cube",
             sensor="gripper",
@@ -149,7 +153,10 @@ def _transfer(
             error_m=None,
             relation=("held_by", arm, state["gripper"]["holding_object"] == "red_cube"),
         )
-        received = evidence.receive(observation, sender=arm)
+        # The scene manifest has exactly one red block shared by the two gripper sensors.
+        received = objects.observe(
+            observation, sender=arm, candidates=frozenset({"transfer_block"})
+        )
         if journal:
             journal.checkpoint("grip", sample=received.model_dump(), action=state["action_id"])
         return state
@@ -218,7 +225,7 @@ def _transfer(
         task_id=task_id,
         bound_run_id=run,
     )
-    st_left = router.dispatch("arm_left__get_body_state", {}, task_id=task_id, bound_run_id=run)
+    st_left = grip("arm_left")
     held_left = st_left["gripper"]["holding_object"]
     print(f"[arm_left] holding_object={held_left!r}")
     if held_left != "red_cube":
@@ -323,7 +330,10 @@ def _transfer(
         )
 
     session.bus.leases.check(run)
-    if set(evidence.relations("red_cube", "held_by")) != {"arm_left", "arm_right"}:
+    if any(
+        objects.status("transfer_block", "held_by", arm) is not True
+        for arm in ("arm_left", "arm_right")
+    ):
         raise RuntimeError("Dual hold evidence missing")
     release_id = run + "-release"
     if journal:
@@ -342,7 +352,10 @@ def _transfer(
     )
     st_released = grip("arm_left")
     st_after = grip("arm_right")
-    if set(evidence.relations("red_cube", "held_by")) != {"arm_right"}:
+    if (
+        objects.status("transfer_block", "held_by", "arm_left") is not False
+        or objects.status("transfer_block", "held_by", "arm_right") is not True
+    ):
         raise RuntimeError("Release not confirmed")
     if journal:
         journal.review_step(
@@ -409,6 +422,9 @@ def _transfer(
         task_id=task_id,
         bound_run_id=run,
     )
+    grip("arm_right")
+    if objects.status("transfer_block", "held_by", "arm_right") is not False:
+        raise RuntimeError("Final release not confirmed")
     router.finish_task(task_id)
 
     final_w = session.world.body_world_pos("red_cube")

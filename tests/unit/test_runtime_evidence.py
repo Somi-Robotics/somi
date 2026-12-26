@@ -321,3 +321,63 @@ task.begin_step("release","left","open-once")
     assert task.pending()["action_id"] == "open-once"
     task.cancel("inspect manually")
     assert Task(tmp_path, ids, recover=True).state == "cancelled"
+
+
+def test_same_label_crossing_and_explicit_release():
+    from somi.core.evidence import ObjectRelations
+
+    now = 100
+    store = EvidenceStore("lab", "coordinator", lambda: now, run_id="r")
+    objects = ObjectRelations(store, "transfer")
+    for arm in ("left", "right"):
+        store.share(arm, "camera", "red", allow=True)
+
+    def report(arm, seq, candidates, relation=("held_by", "left", True)):
+        sample = Observation(
+            observer=arm,
+            sensor="camera",
+            subject="red",
+            world="lab",
+            task_id="transfer",
+            run_id="r",
+            observation_id=f"{arm}-{seq}",
+            sequence=seq,
+            frame=arm,
+            body_seq=seq,
+            sampled_ns=now,
+            ttl_ns=10,
+            domain=CLOCK_DOMAIN,
+            point=(0, 0, 0),
+            calibration="1",
+            error_m=0.01,
+            relation=relation,
+        )
+        objects.observe(sample, sender=arm, candidates=frozenset(candidates))
+
+    report("left", 1, ["a"])
+    report("right", 1, ["b"], ("held_by", "right", True))
+    assert objects.status("a", "held_by", "left") is True
+    assert objects.status("a", "held_by", "right") is None
+    report("left", 2, ["a", "b"])
+    assert objects.status("a", "held_by", "left") is None
+    with pytest.raises(ValueError, match="reordered"):
+        report("left", 1, ["a"])
+    report("left", 3, ["b"])
+    assert objects.status("a", "held_by", "left") is None
+    assert objects.status("b", "held_by", "left") is True
+    report("right", 2, ["b"], ("held_by", "left", False))
+    with pytest.raises(ValueError, match="Conflicting"):
+        objects.status("b", "held_by", "left")
+    report("left", 4, ["b"], ("held_by", "left", False))
+    assert objects.status("b", "held_by", "left") is False
+    now += 10
+    assert objects.status("b", "held_by", "left") is None
+    report("left", 5, ["pen"], ("inserted_into", "cup", True))
+    report("right", 3, ["cup"], ("supported_by", "cart", True))
+    assert objects.status("pen", "inserted_into", "cup") is True
+    assert objects.status("cup", "supported_by", "cart") is True
+    report("right", 4, ["cup"], ("supported_by", "cart", False))
+    assert objects.status("cup", "supported_by", "cart") is False
+    assert objects.status("pen", "inserted_into", "cup") is True
+    store.share("left", "camera", "red", allow=False)
+    assert objects.status("pen", "inserted_into", "cup") is None
