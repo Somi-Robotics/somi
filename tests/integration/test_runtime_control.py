@@ -106,7 +106,7 @@ def test_receipt_loss_retry_and_restart(rt):
 
     def delay(message):
         entered.set()
-        release.wait(3)
+        release.wait()  # Always signalled in finally, including failed assertions.
 
     sub = bus.subscribe("*tool_call", delay)
 

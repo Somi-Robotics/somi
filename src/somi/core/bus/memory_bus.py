@@ -20,6 +20,12 @@ from somi.core.leases import Leases
 from somi.core.timeline import CLOCK_DOMAIN
 
 
+class _Receipt(Future[dict[str, Any]]):
+    """Compare arrival, not the time a waiter happened to regain the CPU."""
+
+    arrived: float = math.inf
+
+
 class InMemoryBus(SomiBus):
     """In-process bus supporting Topic pub/sub, Services, and Node discovery."""
 
@@ -29,7 +35,7 @@ class InMemoryBus(SomiBus):
         self.leases = Leases()
         self._pending = 0
         self._cancel: dict[str, Event] = {}
-        self._receipts: dict[str, tuple[str, dict[str, Any], Future[dict[str, Any]]]] = {}
+        self._receipts: dict[str, tuple[str, dict[str, Any], _Receipt]] = {}
         self._control: dict[str, tuple[str, MessageCallback]] = {}
         self._heartbeats: dict[str, float] = {}
         self._timers: dict[str, Timer] = {}
@@ -258,7 +264,7 @@ class InMemoryBus(SomiBus):
                     self._pending >= 64 or len(self._receipts) >= 8192
                 ):
                     raise PluginError("Bus capacity exceeded")
-                future = Future()
+                future = _Receipt()
                 self._receipts[key] = service, packet, future
                 self._pending += 1
                 context = copy_context()
@@ -311,8 +317,10 @@ class InMemoryBus(SomiBus):
                                     and (not old or old["body_seq"] < state["body_seq"])
                                 ):
                                     self._states[robot_id] = deepcopy(state)
+                        future.arrived = monotonic()
                         future.set_result(response)
                     except BaseException as exc:
+                        future.arrived = monotonic()
                         future.set_exception(exc)
                     finally:
                         with self._lock:
@@ -328,7 +336,10 @@ class InMemoryBus(SomiBus):
                     self._progress.pop(key, None)
                     del self._receipts[key]
                     raise
-        if not wait([future], timeout=max(0, deadline - monotonic())).done:
+        if (
+            not wait([future], timeout=max(0, deadline - monotonic())).done
+            or future.arrived >= deadline
+        ):
             raise PluginError("Service timed out, outcome unknown", action_id=key, service=service)
         if not retain:
             with self._lock:

@@ -113,3 +113,26 @@ def test_in_memory_bus_discovery_filtering() -> None:
     assert [n.robot_id for n in bus.discover_nodes(world_id="lab")] == ["arm_a"]
     assert len(joined) == 3 and len(left) == 1
     bus.close()
+
+
+def test_receipt_after_deadline_is_late_even_if_waiter_wakes_later(monkeypatch):
+
+    from somi.core.bus import memory_bus
+
+    now = 10.0
+    monkeypatch.setattr(memory_bus, "monotonic", lambda: now)
+    bus = memory_bus.InMemoryBus()
+    calls = []
+
+    def handle(packet):
+        nonlocal now
+        calls.append(packet["action_id"])
+        now = 12.0
+        return {"ok": True}
+
+    bus.advertise_service("robots/r/call", handle)
+    packet = {"action_id": "once", "tool": "work"}
+    with pytest.raises(PluginError, match="outcome unknown"):
+        bus.call_service("robots/r/call", packet, timeout_s=1)
+    assert bus.call_service("robots/r/call", packet, timeout_s=1) == {"ok": True}
+    assert calls == ["once"]
