@@ -12,6 +12,7 @@ from typing import Any
 from somi.audit.logger import AuditEvent, AuditLogger
 from somi.core.errors import GuardRejectionError
 from somi.guard.charter import Charter
+from somi.guard.geometry import segment_intersects_box
 from somi.registry.models import ToolSpec
 
 
@@ -100,20 +101,13 @@ class Guard:
     def check_path(self, start: list[float], args: dict[str, Any], actor: str) -> None:
         # 线段与轴对齐禁区的相交区间，边界接触也拒绝。
         for zone in self._charter.forbidden_zones:
-            low, high = 0.0, 1.0
-            for i, axis in enumerate(("x", "y", "z")):
-                bound = getattr(zone, axis)
-                delta = args[axis] - start[i]
-                if delta == 0:
-                    if not bound.min_si() <= start[i] <= bound.max_si():
-                        low = 2.0
-                        break
-                    continue
-                a, b = sorted(
-                    ((bound.min_si() - start[i]) / delta, (bound.max_si() - start[i]) / delta)
-                )
-                low, high = max(low, a), min(high, b)
-            if low <= high or zone.frame != self._charter.workspace.frame:
+            bounds = (zone.x, zone.y, zone.z)
+            if zone.frame != self._charter.workspace.frame or segment_intersects_box(
+                start,
+                [args["x"], args["y"], args["z"]],
+                [bound.min_si() for bound in bounds],
+                [bound.max_si() for bound in bounds],
+            ):
                 self._reject(
                     f"Path may enter {zone.name}",
                     rule=f"forbidden_zone.{zone.name}",

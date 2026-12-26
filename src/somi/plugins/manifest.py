@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from somi.core.permissions import Permission
 
 
 class RobotContribution(BaseModel):
@@ -30,7 +32,15 @@ class CapabilityContribution(BaseModel):
     interface: str = "interface.yaml"
     summary: str = ""
     builtin_kind: Literal["vision", "experience", "custom"] = "custom"
+    permissions: frozenset[Permission] | None = None
     entrypoint: str | None = None
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def explicit_permissions(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Use [] to request no permissions")
+        return value
 
 
 class SceneContribution(BaseModel):
@@ -76,6 +86,9 @@ class PluginManifest(BaseModel):
     version: str
     name: str
     summary: str = ""
+    requires_modules: list[Annotated[str, Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")]] = Field(
+        default_factory=list
+    )
     robots: list[RobotContribution] = Field(default_factory=list)
     capabilities: list[CapabilityContribution] = Field(default_factory=list)
     scenes: list[SceneContribution] = Field(default_factory=list)

@@ -3,6 +3,8 @@
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from somi.core.station import StationPose
+from somi.guard.shared_zone import SharedZone, SharedZoneCoordinator
 from somi.hal.base import RobotBackend
 from somi.hal.body_profile import (
     BodyIdentity,
@@ -20,9 +22,6 @@ if TYPE_CHECKING:
     from somi.hal.mujoco_base import MuJoCoBaseBackend
     from somi.hal.shared_world import (
         SharedMuJoCoWorld,
-        SharedZone,
-        SharedZoneCoordinator,
-        StationPose,
     )
     from somi.hal.vx300s_backend import VX300S_VENDOR_XML, MuJoCoVX300SBackend
 
@@ -30,7 +29,7 @@ _BACKENDS = {
     "arm6dof_backend": ("ARM6DOF_SCENE", "MuJoCoArm6DOFBackend"),
     "mujoco_backend": ("DEFAULT_SCENE", "MuJoCoTabletopBackend"),
     "mujoco_base": ("MuJoCoBaseBackend",),
-    "shared_world": ("SharedMuJoCoWorld", "SharedZone", "SharedZoneCoordinator", "StationPose"),
+    "shared_world": ("SharedMuJoCoWorld",),
     "vx300s_backend": ("VX300S_VENDOR_XML", "MuJoCoVX300SBackend"),
 }
 
