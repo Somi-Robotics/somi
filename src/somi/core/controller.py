@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from hashlib import sha256
 from math import ceil, cos, dist, hypot, isfinite, sin
 from threading import Event
 from time import monotonic
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from somi.contracts.evaluation import evaluate
 from somi.contracts.observation import XYZ
-from somi.contracts.skill import MotionSkill, PerformanceSample
+from somi.contracts.skill import MotionSkill, PerformanceKey, PerformanceSample
 from somi.contracts.spatial import Displacement
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
@@ -24,6 +25,30 @@ if TYPE_CHECKING:
 class MotionController:
     def __init__(self, runtime: SomiRuntime):
         self.rt = runtime
+
+    def profile(self, name: str) -> PerformanceKey:
+        skill = self.rt.skills.current(name)
+        robot = self.rt.identity.robot
+        return PerformanceKey(
+            robot_id=robot.robot_id,
+            world_id=robot.world_id,
+            controller="waypoint/v1",
+            recipe=name,
+            recipe_digest=sha256(skill.model_dump_json().encode()).hexdigest(),
+            revision=skill.revision,
+            embodiment=skill.embodiment,
+            payload=skill.payload,
+            calibration=skill.calibration,
+        )
+
+    def performance(self, name: str) -> dict[str, int | float | None]:
+        """Recover measurements only after the host has bound a reviewed revision."""
+        key = self.profile(name)
+        if key.embodiment != self.rt.backend.embodiment_id:
+            raise PluginError("Unbound embodiment")
+        for sample in Task.feedback(self.rt.space_dir / "audit", key):
+            self.rt.skills.record(sample)
+        return self.rt.skills.distribution(key)
 
     def _bind(self, skill: MotionSkill) -> None:
         """Validate the reviewed recipe against the actual tool contracts."""
@@ -85,6 +110,9 @@ class MotionController:
         ):
             raise ValueError("Skill outside validated conditions")
         self._bind(skill)
+        profile = self.profile(name)
+        if rt.skills.current(name) != skill:
+            raise PluginError("Skill changed during binding")
         if (skill.requires_interlock or skill.requires_grasp) and interlock is None:
             raise PluginError("Missing required interlock")
         arb = rt.arbiter
@@ -130,7 +158,7 @@ class MotionController:
             ):
                 raise PluginError("Grasp or pose feedback invalid")
             x, y, z = ee["position_m"]
-            return (x, y, z), ee
+            return (x, y, z), {**ee, "action_id": state["action_id"]}
 
         with rt.identity.run(ids=ids):
             task = Task(rt.space_dir / "audit", ids)
@@ -205,19 +233,19 @@ class MotionController:
                                 prediction=preview["prediction"],
                             )
                             call("move_to_pose", args)
-                            actual, _ = observe()
+                            actual, feedback = observe()
                             sample = PerformanceSample(
                                 run_id=ids.run_id,
-                                embodiment=skill.embodiment,
-                                payload=payload,
-                                calibration=calibration,
+                                profile=profile,
+                                action_id=feedback["action_id"],
+                                tolerance_m=skill.tolerance_m,
                                 target=target,
                                 measured=actual,
                             )
-                            rt.skills.record(sample)
                             task.checkpoint(
                                 "feedback", waypoint=i, attempt=attempt, **sample.model_dump()
                             )
+                            rt.skills.record(sample)
                             residual = dist(actual, target)
                             if residual <= skill.tolerance_m:
                                 break

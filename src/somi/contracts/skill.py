@@ -33,22 +33,35 @@ class MotionSkill(BaseModel):
     capabilities: tuple[str, ...] = ("get_body_state", "check_reachability", "move_to_pose")
 
 
-class PerformanceSample(BaseModel):
-    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
-    run_id: str
+class PerformanceKey(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", str_min_length=1, str_strip_whitespace=True
+    )
+    robot_id: str
+    world_id: str
     embodiment: str
     payload: str
     calibration: str
+    controller: str
+    recipe: str
+    recipe_digest: str
+    revision: int = Field(gt=0)
+
+
+class PerformanceSample(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_min_length=1)
+    run_id: str
+    action_id: str
+    profile: PerformanceKey
     target: XYZ
     measured: XYZ
+    tolerance_m: float = Field(gt=0)
 
 
 class CalibrationCandidate(BaseModel):
     """Read-only residual proposal. A verified candidate never changes driver settings."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_min_length=1)
-    embodiment: str
-    payload: str
-    base_version: str
+    profile: PerformanceKey
     source_runs: frozenset[str] = Field(min_length=1)
     measured_minus_target_m: XYZ

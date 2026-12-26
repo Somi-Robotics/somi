@@ -134,30 +134,49 @@ def test_recovery_no_automatic_replay(tmp_path):
 
 
 def test_calibration_held_out_payload_and_body_isolation():
-    from somi.contracts.skill import PerformanceSample
+    from somi.contracts.skill import PerformanceKey, PerformanceSample
     from somi.core.skills import Skills
 
     book = Skills()
     sample = PerformanceSample(
         run_id="first",
-        embodiment="arm",
-        payload="cup",
-        calibration="A",
+        action_id="sample",
+        tolerance_m=0.002,
+        profile=PerformanceKey(
+            embodiment="arm",
+            payload="cup",
+            calibration="A",
+            robot_id="left",
+            world_id="lab",
+            controller="v1",
+            recipe="shift",
+            recipe_digest="first",
+            revision=1,
+        ),
         target=(0, 0, 0),
         measured=(0.01, 0, 0),
     )
     book.record(sample)
-    candidate = book.candidate("arm", "cup", "A")
-    for update in (
-        {},
-        {"run_id": "new", "payload": "pen"},
-        {"run_id": "new", "embodiment": "tdcr"},
-        {"run_id": "new", "calibration": "B"},
-    ):
-        assert (
-            book.validate_candidate(candidate, sample.model_copy(update=update)).status
-            == "unverified"
-        )
+    book.record(sample)
+    assert book.distribution(sample.profile)["samples"] == 1
+    assert book.distribution(sample.profile)["outside_tolerance"] == 1
+    candidate = book.candidate(sample.profile)
+    assert book.validate_candidate(candidate, sample).status == "unverified"
+    for field, value in [
+        ("robot_id", "right"),
+        ("world_id", "field"),
+        ("controller", "v2"),
+        ("payload", "pen"),
+        ("calibration", "B"),
+        ("embodiment", "tdcr"),
+        ("revision", 2),
+        ("recipe", "place"),
+        ("recipe_digest", "changed"),
+    ]:
+        key = sample.profile.model_copy(update={field: value})
+        assert book.distribution(key)["samples"] == 0
+        holdout = sample.model_copy(update={"run_id": "new", "profile": key})
+        assert book.validate_candidate(candidate, holdout).status == "unverified"
     other = sample.model_copy(
         update={"run_id": "new", "target": (1, 0, 0), "measured": (1.01, 0, 0)}
     )

@@ -1,12 +1,17 @@
 """Local reviewed revisions. Activation is explicit, independent of experience retrieval."""
 
 from collections.abc import Callable
-from math import dist
-from statistics import fmean
+from math import ceil, dist
+from statistics import fmean, median
 from threading import RLock
 
 from somi.contracts.evaluation import Evaluation
-from somi.contracts.skill import CalibrationCandidate, MotionSkill, PerformanceSample
+from somi.contracts.skill import (
+    CalibrationCandidate,
+    MotionSkill,
+    PerformanceKey,
+    PerformanceSample,
+)
 
 
 class Skills:
@@ -16,7 +21,7 @@ class Skills:
         self._active: dict[str, int] = {}
         self._verified: dict[tuple[str, int], str] = {}
         self._revoked: set[tuple[str, int]] = set()
-        self._samples: list[PerformanceSample] = []
+        self._samples: dict[tuple[str, str], PerformanceSample] = {}
 
     def propose(self, skill: MotionSkill, author: str) -> None:
         key = skill.name, skill.revision
@@ -64,35 +69,42 @@ class Skills:
 
     def record(self, sample: PerformanceSample) -> None:
         with self._lock:
-            self._samples.append(sample)
+            key = sample.run_id, sample.action_id
+            if self._samples.setdefault(key, sample) != sample:
+                raise ValueError("Conflicting performance sample")
 
-    def errors(self, embodiment: str, payload: str, calibration: str) -> list[float]:
+    def samples(self, key: PerformanceKey) -> list[PerformanceSample]:
         with self._lock:
-            return [
-                dist(s.measured, s.target)
-                for s in self._samples
-                if (s.embodiment, s.payload, s.calibration) == (embodiment, payload, calibration)
-            ]
+            return [s for s in self._samples.values() if s.profile == key]
 
-    def candidate(self, embodiment: str, payload: str, calibration: str) -> CalibrationCandidate:
-        """Summarize a homogeneous group without rewriting a body or mixing load cases."""
-        with self._lock:
-            samples = [
-                s
-                for s in self._samples
-                if (s.embodiment, s.payload, s.calibration) == (embodiment, payload, calibration)
-            ]
+    def distribution(self, key: PerformanceKey) -> dict[str, int | float | None]:
+        samples = self.samples(key)
+        errors = sorted(dist(s.measured, s.target) for s in samples)
+        return dict(
+            samples=len(samples),
+            runs=len({s.run_id for s in samples}),
+            median_m=median(errors) if errors else None,
+            p95_m=errors[ceil(0.95 * len(errors)) - 1] if errors else None,
+            outside_tolerance=sum(dist(s.measured, s.target) > s.tolerance_m for s in samples),
+        )
+
+    def candidate(self, key: PerformanceKey) -> CalibrationCandidate:
+        """Give each independent run equal weight, including runs with corrections."""
+        samples = self.samples(key)
         if not samples:
             raise ValueError("Missing performance evidence")
+        groups: dict[str, list[PerformanceSample]] = {}
+        for sample in samples:
+            groups.setdefault(sample.run_id, []).append(sample)
 
         def mean_error(i: int) -> float:
-            return fmean(s.measured[i] - s.target[i] for s in samples)
+            return fmean(
+                fmean(s.measured[i] - s.target[i] for s in batch) for batch in groups.values()
+            )
 
         return CalibrationCandidate(
-            embodiment=embodiment,
-            payload=payload,
-            base_version=calibration,
-            source_runs=frozenset(s.run_id for s in samples),
+            profile=key,
+            source_runs=frozenset(groups),
             measured_minus_target_m=(mean_error(0), mean_error(1), mean_error(2)),
         )
 
@@ -100,12 +112,7 @@ class Skills:
     def validate_candidate(
         candidate: CalibrationCandidate, holdout: PerformanceSample
     ) -> Evaluation:
-        key = candidate.embodiment, candidate.payload, candidate.base_version
-        if (
-            holdout.run_id in candidate.source_runs
-            or not holdout.run_id
-            or (holdout.embodiment, holdout.payload, holdout.calibration) != key
-        ):
+        if holdout.run_id in candidate.source_runs or holdout.profile != candidate.profile:
             return Evaluation("unverified", ("missing_independent_sample",))
         corrected = [
             v - bias

@@ -68,8 +68,9 @@ def test_relative_5cm_once_and_profile(rt):
     with pytest.raises(PluginError, match="Existing run"):
         shift()
     assert rt.backend.state()["ee_pos_m"] == pytest.approx(end)
-    assert len(rt.skills.errors(rt.backend.embodiment_id, "empty", "sim")) == 2
-    assert not rt.skills.errors(rt.backend.embodiment_id, "loaded", "sim")
+    profile = rt.controller.profile("shift")
+    assert rt.skills.distribution(profile)["samples"] == 2
+    assert not rt.skills.samples(profile.model_copy(update={"payload": "loaded"}))
     assert Task(rt.space_dir / "audit", ids, recover=True).state == "unverified"
 
 
@@ -348,3 +349,70 @@ def test_motion_binding_rejects_missing_contract_before_dispatch(rt, override, f
             holding="block" if skill.requires_grasp else None,
         )
     assert rt.arbiter.action_seq == 0
+
+
+def test_rebind_profile_and_knowledge_after_body_change(tmp_path):
+    from contextlib import closing
+
+    from somi.contracts.note import ExperienceMeta
+
+    def build(body, robot="left"):
+        return closing(
+            SomiRuntime.build(
+                space_dir=tmp_path / "shared",
+                body=body,
+                robot_id=robot,
+                world_id="lab",
+                brain_mode="disabled",
+            )
+        )
+
+    with build("cartesian") as first:
+        install(first)
+        old = first.backend.embodiment_id
+        for scope in ("universal", old):
+            item = first.exp_engine.propose(
+                topic="transfer",
+                title=scope,
+                lesson="Observe the target again before motion",
+                scope=scope,
+            )
+            first.exp_engine.approve_entry("transfer", item["entry"]["entry_id"])
+        cache = ExperienceMeta(
+            schema_id="somi.experience/v1",
+            embodiment_id=old,
+            task="move",
+            robot_id="left",
+            world_id="lab",
+        )
+        assert first.exp_engine.owns_cache(cache)
+        for delta in (0.05, -0.05):
+            first.controller.move(
+                "shift",
+                (delta, 0, 0),
+                ids=first.identity.new_run(),
+                payload="empty",
+                calibration="sim",
+            )
+        summary = first.controller.performance("shift")
+        assert summary["samples"] == 4 and summary["runs"] == 2
+        assert summary["p95_m"] >= summary["median_m"] >= 0
+
+    for body, robot in (("arm6dof", "left"), ("cartesian", "right")):
+        with build(body, robot) as other:
+            assert not other.exp_engine.owns_cache(cache)
+            with pytest.raises(ValueError, match="No active"):
+                other.controller.performance("shift")
+            install(other)
+            assert other.controller.performance("shift")["samples"] == 0
+            if body == "arm6dof":
+                hits = other.exp_engine.search("target")["matches"]
+                assert {item["applicability"] for item in hits} == {
+                    "universal",
+                    f"reference_only ({old})",
+                }
+    with build("cartesian") as restored:
+        install(restored)
+        assert restored.controller.performance("shift") == summary
+        assert restored.controller.performance("shift") == summary
+        assert restored.arbiter.action_seq == 0

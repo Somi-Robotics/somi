@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 from time import monotonic_ns, time_ns
 from typing import Any
 
 from somi.contracts.evaluation import Evaluation
+from somi.contracts.skill import PerformanceKey, PerformanceSample
 from somi.contracts.task import RecoverySnapshot, TaskPlan
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
@@ -42,6 +43,33 @@ class Task:
                 raise PluginError(
                     "Existing run, inspect checkpoints before replanning", run_id=ids.run_id
                 ) from exc
+
+    @staticmethod
+    def feedback(root: Path, key: PerformanceKey) -> Iterator[PerformanceSample]:
+        """Read measurements from the local journal without reopening any task."""
+        path = root / "tasks.sqlite3"
+        if not path.is_file():
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            for run, raw in db.execute(
+                "SELECT run,data FROM events WHERE state='running' ORDER BY rowid"
+            ):
+                row = json.loads(raw)
+                if row.get("event") != "feedback":
+                    continue
+                ids = row["ids"]
+                data = row["evidence"]
+                if (
+                    ids["robot_id"] != key.robot_id
+                    or ids["world_id"] != key.world_id
+                    or ids["run_id"] != run
+                    or data.get("run_id") != run
+                    or data.get("profile") != key.model_dump()
+                ):
+                    continue
+                yield PerformanceSample.model_validate(
+                    {k: v for k, v in data.items() if k not in ("waypoint", "attempt")}
+                )
 
     def history(self) -> list[dict[str, Any]]:
         with closing(sqlite3.connect(self.path)) as db:
