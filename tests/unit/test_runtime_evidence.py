@@ -216,3 +216,108 @@ def test_independent_outcome_channels():
     assert unknown.false_success is None and not unknown.passed
     with pytest.raises(ValueError):
         outcome("turn_limit", True, Evaluation("passed"))
+
+
+def test_dependency_budget_and_manual_reinspection(tmp_path):
+    from time import monotonic_ns
+
+    from somi.contracts import RecoverySnapshot, Subgoal, TaskPlan
+
+    ids = RunIds(robot_id="a", world_id="lab")
+    task = Task(tmp_path, ids)
+    task.propose(
+        TaskPlan(
+            version="1",
+            objective="deliver",
+            steps=(
+                Subgoal(key="pick", owner="a", target="held", retries=1),
+                Subgoal(key="place", owner="b", target="placed", depends_on=("pick",)),
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="Blocked"):
+        task.begin_step("place", "b", "early")
+    task.begin_step("pick", "a", "first")
+    task.review_step("first", Evaluation("unverified", ("occlusion",)), ("cam",))
+    with pytest.raises(ValueError, match="unresolved"):
+        task.begin_step("pick", "a", "repeat")
+    task.review_step("first", Evaluation("failed", ("empty",)), ("cam2",))
+    task.begin_step("pick", "a", "second")
+    resumed = Task(tmp_path, ids, recover=True)
+    assert resumed.pending()["action_id"] == "second"
+
+    def observe(**changes):
+        values = dict(
+            task_id=ids.task_id,
+            run_id=ids.run_id,
+            world_id="lab",
+            version="1",
+            domain=CLOCK_DOMAIN,
+            sampled_ns=monotonic_ns(),
+            held_by=(),
+            reserved_by=(),
+            observation_ids=("after_move",),
+        )
+        return RecoverySnapshot(**(values | changes))
+
+    def inspect(**changes):
+        return resumed.inspect_restart(
+            lambda: observe(**changes), lambda s: bool(s.held_by), max_age_ns=10**9
+        )
+
+    for invalid in (
+        dict(version="2"),
+        dict(domain="old"),
+        dict(sampled_ns=0),
+        dict(world_id="another"),
+    ):
+        with pytest.raises(ValueError, match="rejected"):
+            inspect(held_by=(("block", "a"),), **invalid)
+    with pytest.raises(ValueError, match="rejected"):
+        inspect()
+    with pytest.raises(ValueError, match="versioned"):
+        resumed.reassess(lambda: {"ok": True}, lambda _: True)
+    assert resumed.state == "interrupted"
+    resumed.inspect_restart(
+        observe, lambda s: s.observation_ids == ("after_move",), max_age_ns=10**9
+    )
+    resumed.review_step("second", Evaluation("failed", ("moved",)), ("after_move",))
+    with pytest.raises(ValueError, match="budget"):
+        resumed.begin_step("pick", "a", "third")
+    with pytest.raises(ValueError, match="Blocked"):
+        resumed.begin_step("place", "b", "place")
+    resumed.cancel("new plan required")
+
+
+def test_interrupted_intent_crosses_process_boundary(tmp_path):
+    import subprocess
+    import sys
+
+    ids = RunIds(robot_id="left", world_id="room")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from pathlib import Path
+from somi.contracts import Subgoal, TaskPlan
+from somi.core.identity import RunIds
+from somi.core.tasks import Task
+task=Task(Path(sys.argv[1]), RunIds.model_validate_json(sys.argv[2]))
+task.propose(TaskPlan(version="1",objective="pass",steps=(
+    Subgoal(key="release",owner="left",target="released"),)))
+task.begin_step("release","left","open-once")
+""",
+            str(tmp_path),
+            ids.model_dump_json(),
+        ],
+        check=True,
+        timeout=15,
+    )
+    task = Task(tmp_path, ids, recover=True)
+    assert task.state == "interrupted"
+    assert task.pending()["domain"] != CLOCK_DOMAIN
+    assert task.pending()["action_id"] == "open-once"
+    task.cancel("inspect manually")
+    assert Task(tmp_path, ids, recover=True).state == "cancelled"

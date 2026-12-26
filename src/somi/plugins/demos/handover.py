@@ -14,7 +14,9 @@ from uuid import uuid4
 import mujoco
 
 from somi.contracts.brain import BrainConfig
+from somi.contracts.evaluation import Evaluation
 from somi.contracts.observation import Observation
+from somi.contracts.task import Subgoal, TaskPlan
 from somi.core.evidence import EvidenceStore
 from somi.core.leases import Mode
 from somi.core.tasks import Task
@@ -79,6 +81,22 @@ def run_scripted_handover(
         or journal.revision != 1
     ):
         raise ValueError("Handover requires a fresh matching task")
+    if journal:
+        journal.propose(
+            TaskPlan(
+                version="handover/grip-v1",
+                objective="Transfer red_cube in midair",
+                steps=(
+                    Subgoal(key="dual", owner="arm_right", target="Both grippers hold red_cube"),
+                    Subgoal(
+                        key="release",
+                        owner="arm_left",
+                        target="Only right gripper holds red_cube",
+                        depends_on=("dual",),
+                    ),
+                ),
+            )
+        )
     run = journal.ids.run_id if journal else uuid4().hex
     needs: dict[str, Mode] = {
         "object/red_cube": "exclusive",
@@ -277,7 +295,7 @@ def _transfer(
     )
     close_id = run + "-close"
     if journal:
-        journal.checkpoint("await_close", action_id=close_id)
+        journal.begin_step("dual", "arm_right", close_id)
     session.bus.leases.check(run)
     router.dispatch(
         "arm_right__set_gripper",
@@ -307,17 +325,29 @@ def _transfer(
     session.bus.leases.check(run)
     if set(evidence.relations("red_cube", "held_by")) != {"arm_left", "arm_right"}:
         raise RuntimeError("Dual hold evidence missing")
+    release_id = run + "-release"
+    if journal:
+        journal.review_step(
+            close_id, Evaluation("passed"), (st_left_dual["action_id"], st_right_dual["action_id"])
+        )
+        journal.begin_step("release", "arm_left", release_id)
     # 5. arm_left releases in mid-air and retreats; arm_right keeps holding the block.
     router.dispatch(
         "arm_left__set_gripper",
         {"state": "open", "force_limit": 24.0},
         task_id=task_id,
         bound_run_id=run,
+        action_id=release_id,
+        timeout_s=receipt_timeout_s,
     )
-    grip("arm_left")
+    st_released = grip("arm_left")
     st_after = grip("arm_right")
     if set(evidence.relations("red_cube", "held_by")) != {"arm_right"}:
         raise RuntimeError("Release not confirmed")
+    if journal:
+        journal.review_step(
+            release_id, Evaluation("passed"), (st_released["action_id"], st_after["action_id"])
+        )
     after_w = session.world.body_world_pos("red_cube")
     print(
         f"[handover] after left release: right={st_after['gripper']['holding_object']!r} "

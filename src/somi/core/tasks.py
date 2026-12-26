@@ -11,6 +11,7 @@ from time import monotonic_ns, time_ns
 from typing import Any
 
 from somi.contracts.evaluation import Evaluation
+from somi.contracts.task import RecoverySnapshot, TaskPlan
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
 from somi.core.timeline import CLOCK_DOMAIN
@@ -90,6 +91,8 @@ class Task:
     ) -> None:
         if self.state != "interrupted":
             raise ValueError("Task is not interrupted")
+        if self.plan is not None:
+            raise ValueError("Planned tasks require a versioned inspection")
         snapshot = observe()
         if not snapshot or authorize(snapshot) is not True:
             raise ValueError("Replan denied")
@@ -104,8 +107,113 @@ class Task:
         evidence: dict[str, Any],
     ) -> None:
         self._running()
+        if self.plan and len(self.completed_steps()) != len(self.plan.steps):
+            raise ValueError("Unverified subgoals")
         if not evidence:
             verdict = Evaluation("unverified", ("missing_evidence",))
         self._append(
             verdict.status, model=model, robot=robot, reasons=verdict.reasons, evidence=evidence
         )
+
+    @property
+    def plan(self) -> TaskPlan | None:
+        for row in self.history():
+            if row.get("kind") == "plan":
+                return TaskPlan.model_validate(row["plan"])
+        return None
+
+    def propose(self, plan: TaskPlan) -> None:
+        self._running()
+        if self.revision != 1:
+            raise ValueError("Plan must precede execution")
+        self._append("running", kind="plan", plan=plan.model_dump())
+
+    def completed_steps(self) -> set[str]:
+        return {r["step"] for r in self.history() if r.get("kind") == "verified"}
+
+    def pending(self) -> dict[str, Any] | None:
+        for row in reversed(self.history()):
+            if row.get("kind") in ("verified", "failed"):
+                return None
+            if row.get("kind") == "intent":
+                return dict(row)
+        return None
+
+    def begin_step(self, key: str, owner: str, action_id: str) -> None:
+        """Commit intent before dispatch. A lost receipt always leaves a pending review."""
+        self._running()
+        plan = self.plan
+        step = next((s for s in plan.steps if s.key == key), None) if plan else None
+        done = self.completed_steps()
+        if not step or owner != step.owner or key in done or not done.issuperset(step.depends_on):
+            raise ValueError("Blocked subgoal")
+        attempts = [r for r in self.history() if r.get("kind") == "intent"]
+        if (
+            self.pending()
+            or not action_id.strip()
+            or any(r["action_id"] == action_id for r in attempts)
+        ):
+            raise ValueError("Action unresolved or repeated")
+        if sum(r["step"] == key for r in attempts) > step.retries:
+            raise ValueError("Retry budget exhausted")
+        self._append("running", kind="intent", step=key, owner=owner, action_id=action_id)
+
+    def review_step(self, action_id: str, result: Evaluation, refs: tuple[str, ...]) -> None:
+        self._running()
+        intent = self.pending()
+        if (
+            not intent
+            or action_id != intent["action_id"]
+            or not refs
+            or not all(r.strip() for r in refs)
+        ):
+            raise ValueError("Missing or mismatched evidence")
+        kind = {"passed": "verified", "failed": "failed", "unverified": "awaiting_review"}[
+            result.status
+        ]
+        self._append(
+            "running",
+            kind=kind,
+            step=intent["step"],
+            action_id=action_id,
+            reasons=result.reasons,
+            refs=refs,
+        )
+
+    def inspect_restart(
+        self,
+        observe: Callable[[], RecoverySnapshot],
+        authorize: Callable[[RecoverySnapshot], bool],
+        *,
+        max_age_ns: int,
+    ) -> None:
+        """Authorize review only. No action or reservation is restored."""
+        plan = self.plan
+        if (
+            self.state != "interrupted"
+            or plan is None
+            or type(max_age_ns) is not int
+            or max_age_ns <= 0
+        ):
+            raise ValueError("No recoverable plan")
+        start = monotonic_ns()
+        snapshot = observe()
+
+        def current() -> bool:
+            return (
+                snapshot.domain == CLOCK_DOMAIN
+                and snapshot.version == plan.version
+                and (snapshot.task_id, snapshot.run_id, snapshot.world_id)
+                == (self.ids.task_id, self.ids.run_id, self.ids.world_id)
+                and start <= snapshot.sampled_ns <= monotonic_ns()
+                and monotonic_ns() - snapshot.sampled_ns < max_age_ns
+            )
+
+        if (
+            not current()
+            or authorize(snapshot) is not True
+            or not current()
+            or self.state != "interrupted"
+        ):
+            raise ValueError("Restart inspection rejected")
+        self._append("running", kind="inspection", snapshot=snapshot.model_dump())

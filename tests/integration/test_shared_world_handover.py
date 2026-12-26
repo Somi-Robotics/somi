@@ -547,14 +547,15 @@ def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatc
     assert stats["blank"]["unverified"] == 1 and stats["paired"]["count"] == 0
 
 
-def test_delayed_close_receipt_never_releases_left_arm(tmp_path: Path) -> None:
+@pytest.mark.parametrize("operation", ["close", "release"])
+def test_lost_receipt_never_replays_gripper(tmp_path: Path, operation: str) -> None:
     from somi.core.tasks import Task
     from somi.plugins.demos.handover import run_scripted_handover
 
     pair = build_dual_vx300s_runtimes(tmp_path)
     ids = pair.arm_left.identity.new_run()
     task = Task(tmp_path / "audit", ids)
-    key = ids.run_id + "-close"
+    key = ids.run_id + "-" + operation
     arrived, deliver = Event(), Event()
 
     def delay(message):
@@ -569,9 +570,17 @@ def test_delayed_close_receipt_never_releases_left_arm(tmp_path: Path) -> None:
         assert arrived.wait(2)
         assert pair.bus.action_status(key)["status"] == "pending"
         assert task.state == "interrupted"
+        restarted = Task(tmp_path / "audit", ids, recover=True)
+        assert restarted.pending()["action_id"] == key
+        assert restarted.completed_steps() == ({"dual"} if operation == "release" else set())
+        before = pair.world.tick
+        with pytest.raises(ValueError, match="fresh"):
+            run_scripted_handover(pair, task_id=ids.task_id, journal=restarted)
+        assert before == pair.world.tick
         for arm in (pair.arm_left, pair.arm_right):
             state = arm.arbiter.dispatch("get_body_state", {})
-            assert state["gripper"]["holding_object"] == "red_cube"
+            expected = None if operation == "release" and arm is pair.arm_left else "red_cube"
+            assert state["gripper"]["holding_object"] == expected
         with pytest.raises(GuardRejectionError):
             pair.bus.leases.acquire("next", {"zone/handover": "exclusive"}, 10000)
         deliver.set()
@@ -653,3 +662,67 @@ def test_independent_benchmark_rates():
     assert stats["unknown_rate"] == 0.25 and stats["verified_runs"] == 3
     assert stats["false_success_rate"] == 0.5 and stats["judged_success_claims"] == 2
     assert stats["unjudged_success_claims"] == 1
+
+
+def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, require_offscreen_gl):
+    from somi.contracts import RecoverySnapshot, Subgoal, TaskPlan
+    from somi.core.tasks import Task
+    from somi.core.timeline import CLOCK_DOMAIN
+
+    pair = build_dual_vx300s_runtimes(tmp_path / "lab")
+    try:
+        arm = pair.arm_left
+        ids = arm.identity.new_run()
+        journal = Task(tmp_path, ids)
+        journal.propose(
+            TaskPlan(
+                version="pick1",
+                objective="pick",
+                steps=(Subgoal(key="pick", owner="arm_left", target="hold block"),),
+            )
+        )
+
+        def scan():
+            return arm.arbiter.dispatch("detect_objects_vision", {"camera": "top_cam"})["objects"][
+                "red_cube"
+            ]["pos_m"]
+
+        initial = scan()
+        journal.checkpoint("target", xyz=initial)
+        journal.interrupt("operator")
+        arm.arbiter.takeover("relocate")
+        # Test fixture alone writes the simulation state. Recovery sees RGB-D only.
+        pair.world.data.joint("red_cube_joint").qpos[0] += 0.08
+        mujoco.mj_forward(pair.world.model, pair.world.data)
+        arm.arbiter.release()
+        restored = Task(tmp_path, ids, recover=True)
+        positions = {}
+
+        def observe():
+            pos = scan()
+            state = arm.arbiter.dispatch("get_body_state", {})
+            assert not state["gripper"]["holding_object"]
+            positions[state["action_id"]] = pos
+            return RecoverySnapshot(
+                task_id=ids.task_id,
+                run_id=ids.run_id,
+                world_id=ids.world_id,
+                version="pick1",
+                domain=CLOCK_DOMAIN,
+                sampled_ns=state["sampled_ns"],
+                held_by=(),
+                reserved_by=(),
+                observation_ids=(state["action_id"],),
+            )
+
+        tick = pair.world.tick
+        with pytest.raises(ValueError, match="rejected"):
+            restored.inspect_restart(
+                observe,
+                lambda s: math.dist(positions[s.observation_ids[0]], initial) < 0.01,
+                max_age_ns=10**9,
+            )
+        assert math.dist(next(iter(positions.values())), initial) > 0.06
+        assert restored.state == "interrupted" and pair.world.tick == tick
+    finally:
+        pair.close()

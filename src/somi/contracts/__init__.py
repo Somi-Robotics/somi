@@ -17,6 +17,7 @@ from somi.contracts.memory import (
 from somi.contracts.note import ExperienceNote
 from somi.contracts.perception import RGBDDetector
 from somi.contracts.plugin import PluginManifest
+from somi.contracts.task import RecoverySnapshot, Subgoal, TaskPlan
 from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
 
 __all__ = [
@@ -38,10 +39,13 @@ __all__ = [
     "PluginPolicy",
     "Priority",
     "RGBDDetector",
+    "RecoverySnapshot",
     "RobotBackend",
     "RunResult",
     "SearchEntry",
+    "Subgoal",
     "TaskOutcome",
+    "TaskPlan",
     "ToolSpec",
     "TopicDocument",
     "TopicStore",
