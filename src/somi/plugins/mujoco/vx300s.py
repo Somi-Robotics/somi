@@ -606,6 +606,9 @@ class MuJoCoVX300SBackend(TabletopBackend):
     def get_body_state(self) -> dict[str, Any]:
         with self._world.lock:
             tick = self._world.tick
+            tool_rotation = self._station.world_to_local_mat(
+                self._data.site_xmat[self._site_id].reshape(3, 3)
+            ).tolist()
             ee = [round(float(v), 4) for v in self._ee_pos()]
             grasp = self._grasp_state()
             bounds = self._gripper_bounds()
@@ -622,6 +625,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
             "end_effector": {
                 "position_m": ee,
                 "gripper_yaw_rad": yaw,
+                "rotation_base_tool": tool_rotation,
                 "frame": "base_link",
             },
             "joints": {

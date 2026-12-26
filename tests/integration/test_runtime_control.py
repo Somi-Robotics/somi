@@ -239,3 +239,24 @@ def test_cancel_one_driver_action(rt, monkeypatch):
         with pytest.raises(PluginError, match="cancelled"):
             job.result()
     assert router.dispatch("arm__get_body_state", {}, action_id="next")["action_id"] == "next"
+
+
+def test_swept_uncertainty_rejects_near_miss(rt):
+    from somi.safety.guard import AxisLimit, ForbiddenZone
+
+    start = rt.backend.state()["ee_pos_m"]
+    x, y, z = start
+    zone = ForbiddenZone(
+        name="edge",
+        x=AxisLimit(min=x + 0.015, max=x + 0.025),
+        y=AxisLimit(min=y + 0.01, max=y + 0.04),
+        z=AxisLimit(min=z - 0.03, max=z + 0.03),
+    )
+    rt.guard._charter = rt.charter.model_copy(update={"forbidden_zones": [zone]})
+    args = dict(x=x + 0.05, y=y, z=z)
+    assert rt.arbiter.dispatch("check_reachability", args)["reachable"]
+    query = rt.arbiter.dispatch("check_reachability", args, path_margin_m=0.011)
+    assert not query["reachable"] and not query["path_allowed"]
+    with pytest.raises(GuardRejectionError):
+        rt.arbiter.dispatch("move_to_pose", args, path_margin_m=0.011)
+    assert start == rt.backend.state()["ee_pos_m"]

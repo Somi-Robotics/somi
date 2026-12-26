@@ -99,11 +99,17 @@ class Guard:
         return values
 
     def check_path(
-        self, start: list[float], args: dict[str, Any], actor: str, *, margin: float = 0
+        self,
+        start: list[float],
+        args: dict[str, Any],
+        actor: str,
+        *,
+        margin: float = 0,
+        workspace: bool = True,
     ) -> None:
         if not math.isfinite(margin) or margin < 0:
             raise ValueError("Invalid path uncertainty")
-        if margin:
+        if margin and workspace:
             ws = self._charter.workspace
             for i, k in enumerate("xyz"):
                 bound = getattr(ws, k)

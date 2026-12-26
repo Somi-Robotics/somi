@@ -262,6 +262,7 @@ class Arbiter:
         expected_seq: int | None = None,
         deadline: float | None = None,
         watchdog: Callable[[], None] | None = None,
+        path_margin_m: float = 0,
     ) -> dict[str, Any]:
         token = token or self._token
         manual = priority == Priority.HUMAN
@@ -292,16 +293,31 @@ class Arbiter:
                     self.leases.admit_write(f"body/{current_ids.robot_id}", current_ids.run_id)
                 self.action_seq += 1
                 args = validated
-                if (
-                    tool_name in ("move_to_pose", "check_reachability")
-                    and self._guard.charter.forbidden_zones
+                if tool_name in ("move_to_pose", "check_reachability") and (
+                    self._guard.charter.forbidden_zones or path_margin_m
                 ):
                     if tool_name == "move_to_pose":
-                        self._guard.check_path(self._backend.state()["ee_pos_m"], args, actor)
+                        self._guard.check_path(
+                            self._backend.state()["ee_pos_m"], args, actor, margin=path_margin_m
+                        )
                     self._backend.check_segment = lambda start, end: self._guard.check_path(
-                        start, dict(zip("xyz", end, strict=True)), actor
+                        start,
+                        dict(zip("xyz", end, strict=True)),
+                        actor,
+                        margin=path_margin_m,
+                        workspace=False,
                     )
-                    self._backend.check_point = lambda pt: self._guard.check_point(pt, actor)
+                    self._backend.check_point = lambda pt: (
+                        self._guard.check_path(
+                            pt,
+                            dict(zip("xyz", pt, strict=True)),
+                            actor,
+                            margin=path_margin_m,
+                            workspace=False,
+                        )
+                        if path_margin_m
+                        else self._guard.check_point(pt, actor)
+                    )
 
                 if (
                     tool_name
@@ -374,10 +390,13 @@ class Arbiter:
                             float(args["x"]), float(args["y"]), float(args["z"])
                         )
                         path_ok = result.get("path_allowed", True)
-                        if self._guard.charter.forbidden_zones and allowed:
+                        if (self._guard.charter.forbidden_zones or path_margin_m) and allowed:
                             try:
                                 self._guard.check_path(
-                                    self._backend.state()["ee_pos_m"], args, actor
+                                    self._backend.state()["ee_pos_m"],
+                                    args,
+                                    actor,
+                                    margin=path_margin_m,
                                 )
                             except GuardRejectionError as exc:
                                 path_ok = False

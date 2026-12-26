@@ -214,3 +214,49 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
         demo.main()
         assert "outcome unverified" in capsys.readouterr().out
     rt.close.assert_called_once_with()
+
+
+@pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="Requires VX300S assets")
+def test_snapshot_tool_axis_vs_base_axis(tmp_path):
+    from contextlib import closing
+
+    from somi.contracts.evaluation import Evaluation
+    from somi.contracts.skill import MotionSkill
+    from somi.core.errors import PluginError
+
+    with closing(
+        SomiRuntime.build(space_dir=tmp_path / "v", body="vx300s", brain_mode="disabled")
+    ) as rt:
+        for axes in ("tool_link", "base_link"):
+            rt.arbiter.dispatch("move_to_pose", dict(x=0.16, y=0.18, z=0.21, yaw_rad=math.pi / 2))
+            start = rt.backend.state()["ee_pos_m"]
+            skill = MotionSkill(
+                name=axes,
+                revision=1,
+                embodiment=rt.backend.embodiment_id,
+                payload="empty",
+                calibration="sim",
+                axes=axes,
+                max_distance_m=0.05,
+                step_m=0.03,
+                tolerance_m=0.004,
+                free_space_corrections=4,
+                timeout_s=5,
+                uncertainty_m=0.001,
+                requires_grasp=False,
+            )
+            rt.skills.propose(skill, "demo")
+            rt.skills.verify(
+                axes, 1, reviewer="test", validate=lambda s: (s.name, Evaluation("passed"))
+            )
+            rt.skills.activate(axes, 1)
+            ids = rt.identity.new_run()
+            end = rt.controller.move(
+                axes, (0.03, 0, 0), ids=ids, payload="empty", calibration="sim"
+            )
+            expected = (0, 0, -0.03) if axes == "tool_link" else (0.03, 0, 0)
+            assert [b - a for a, b in zip(start, end, strict=True)] == pytest.approx(
+                expected, abs=0.004
+            )
+            with pytest.raises(PluginError, match="Existing run"):
+                rt.controller.move(axes, (0.03, 0, 0), ids=ids, payload="empty", calibration="sim")

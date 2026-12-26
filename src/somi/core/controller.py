@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any
 from somi.contracts.evaluation import evaluate
 from somi.contracts.observation import XYZ
 from somi.contracts.skill import PerformanceSample
+from somi.contracts.spatial import Displacement
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
+from somi.core.spatial import Transform
 from somi.core.tasks import Task
 
 if TYPE_CHECKING:
@@ -72,7 +74,13 @@ class MotionController:
             nonlocal seq
             check()
             result = arb.dispatch(
-                tool, args, actor="controller", token=token, expected_seq=seq, watchdog=check
+                tool,
+                args,
+                actor="controller",
+                token=token,
+                expected_seq=seq,
+                watchdog=check,
+                path_margin_m=skill.uncertainty_m,
             )
             seq += 1
             check()
@@ -106,14 +114,27 @@ class MotionController:
                 ):
                     start, ee = observe()
                     dx, dy, dz = offset
-                    if skill.axes == "gripper_yaw":
-                        yaw = ee["gripper_yaw_rad"]
+                    yaw = ee.get("gripper_yaw_rad")
+                    if skill.axes == "tool_link":
+                        if yaw is None or "rotation_base_tool" not in ee:
+                            raise PluginError("Missing tool orientation")
+                        transform = Transform(
+                            "tool_link", "base_link", start, ee["rotation_base_tool"]
+                        )
+                        dx, dy, dz = transform.vector(
+                            Displacement(axes="tool_link", delta=offset)
+                        ).delta
+                    elif skill.axes == "gripper_yaw":
+                        if yaw is None:
+                            raise PluginError("Missing gripper yaw")
                         dx, dy = cos(yaw) * dx - sin(yaw) * dy, sin(yaw) * dx + cos(yaw) * dy
                     task.checkpoint(
                         "snapshot",
                         skill=skill.model_dump(),
                         start=start,
                         delta=[dx, dy, dz],
+                        input_offset=offset,
+                        orientation=ee.get("rotation_base_tool"),
                         sequence=seq,
                     )
                     count = ceil(length / skill.step_m)
@@ -125,26 +146,37 @@ class MotionController:
                             start[2] + dz * i / count,
                         )
                         args = dict(zip("xyz", target, strict=True))
-                        if skill.axes == "gripper_yaw":
+                        if skill.axes in ("gripper_yaw", "tool_link") and yaw is not None:
                             args["yaw_rad"] = yaw
-                        rt.guard.check_path(
-                            list(actual), args, "controller", margin=skill.uncertainty_m
-                        )
-                        if not call("check_reachability", args)["reachable"]:
-                            raise PluginError("Waypoint infeasible")
-                        call("move_to_pose", args)
-                        actual, _ = observe()
-                        sample = PerformanceSample(
-                            run_id=ids.run_id,
-                            embodiment=skill.embodiment,
-                            payload=payload,
-                            calibration=calibration,
-                            target=target,
-                            measured=actual,
-                        )
-                        rt.skills.record(sample)
-                        task.checkpoint("feedback", **sample.model_dump())
-                        if dist(actual, target) > skill.tolerance_m:
+                        remaining = dist(actual, target)
+                        attempts = 1 if holding else 1 + skill.free_space_corrections
+                        for attempt in range(attempts):
+                            rt.guard.check_path(
+                                list(actual), args, "controller", margin=skill.uncertainty_m
+                            )
+                            if not call("check_reachability", args)["reachable"]:
+                                raise PluginError("Waypoint infeasible")
+                            call("move_to_pose", args)
+                            actual, _ = observe()
+                            sample = PerformanceSample(
+                                run_id=ids.run_id,
+                                embodiment=skill.embodiment,
+                                payload=payload,
+                                calibration=calibration,
+                                target=target,
+                                measured=actual,
+                            )
+                            rt.skills.record(sample)
+                            task.checkpoint(
+                                "feedback", waypoint=i, attempt=attempt, **sample.model_dump()
+                            )
+                            residual = dist(actual, target)
+                            if residual <= skill.tolerance_m:
+                                break
+                            if residual >= remaining:
+                                raise PluginError("No tracking progress")
+                            remaining = residual
+                        else:
                             raise PluginError("Tracking error")
             except BaseException as exc:
                 if token.is_set() or (cancel and cancel.is_set()):

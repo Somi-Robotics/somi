@@ -237,16 +237,23 @@ def _transfer(
     cube_right = _detect_object_local(
         session, "arm_right", "red_cube", run, task_id, camera="top_cam"
     )
-    side_det = _detect_object_local(
-        session, "arm_right", "red_cube", run, task_id, camera="side_cam"
+    side = router.dispatch(
+        "arm_right__detect_objects_vision",
+        {"camera": "side_cam"},
+        task_id=task_id,
+        bound_run_id=run,
     )
+    # Side silhouettes can split around a finger. Never fuse their apparent centers.
+    side_px = side.get("objects", {}).get("red_cube", {}).get("pixel_count", "unknown")
+    if side_px == "unknown" and "red_cube" not in side.get("ambiguous", []):
+        raise RuntimeError("Missing side evidence at handover")
     right_grasp_yaw = float(cube_right["grasp_yaw_rad"]) % math.pi
     rx = float(cube_right["bbox_max_m"][0]) - 0.036
     ry = float(cube_right["pos_m"][1])
     rz = max(0.14, float(cube_right["top_z_m"]) - 0.016)
     print(
         f"[arm_right] mid-air top_cam={cube_right['pos_m']} yaw={cube_right['yaw_rad']} "
-        f"grasp_yaw={right_grasp_yaw} (side_cam px={side_det['pixel_count']}) "
+        f"grasp_yaw={right_grasp_yaw} (side_cam px={side_px}) "
         f"grasp_end=({rx:.3f}, {ry:.3f}, {rz:.3f})"
     )
 

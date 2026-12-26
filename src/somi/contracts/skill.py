@@ -20,10 +20,11 @@ class MotionSkill(BaseModel):
     embodiment: str
     payload: str
     calibration: str
-    axes: Literal["base_link", "gripper_yaw"] = "base_link"
+    axes: Literal["base_link", "gripper_yaw", "tool_link"] = "base_link"
     max_distance_m: float = Field(gt=0)
     step_m: float = Field(gt=0)
     tolerance_m: float = Field(gt=0)
+    free_space_corrections: int = Field(default=0, ge=0, le=5)
     timeout_s: float = Field(gt=0)
     uncertainty_m: float = Field(ge=0)
     requires_grasp: bool
