@@ -110,6 +110,12 @@ class HandoverLayout:
     cube_yaw: float = 0.0
     tray_yaw: float = 0.0
     peer_markers: bool = False
+    platform_yaw: float | None = None
+    right_yaw: float = 0.0
+
+    @property
+    def right_station(self) -> StationPose:
+        return StationPose(RIGHT_STATION.origin_xyz, self.right_yaw)
 
 
 def build_dual_vx300s_xml(
@@ -232,7 +238,40 @@ def build_dual_vx300s_xml(
         friction="2.0 0.01 0.001",
     )
 
-    for prefix, station in (("arm_left__", LEFT_STATION), ("arm_right__", RIGHT_STATION)):
+    if layout.platform_yaw is not None:
+        if layout.peer_markers:
+            raise ConfigError("Select a single calibration fixture")
+        from somi.plugins.platform_vision import MARKERS as BOARD_MARKERS
+
+        plate = ET.SubElement(
+            world,
+            "body",
+            name="transfer_plate",
+            pos="0 0.20 0.005",
+            euler=f"0 0 {layout.platform_yaw}",
+        )
+        ET.SubElement(
+            plate,
+            "geom",
+            name="plate_surface",
+            type="box",
+            size=".135 .135 .005",
+            friction="1.8 .01 .001",
+            rgba=".27 .27 .29 1",
+        )
+        for name, x, y, color in BOARD_MARKERS:
+            ET.SubElement(
+                plate,
+                "geom",
+                name=name,
+                type="cylinder",
+                pos=f"{x} {y} .0055",
+                size=".014 .0005",
+                contype="0",
+                conaffinity="0",
+                rgba=color,
+            )
+    for prefix, station in (("arm_left__", LEFT_STATION), ("arm_right__", layout.right_station)):
         arm = _load_prefixed_vx300s(xml_path, prefix, station)
         if layout.peer_markers and prefix == "arm_right__":
             gripper = arm.find(".//body[@name='arm_right__gripper_link']")
@@ -345,7 +384,11 @@ def build_dual_vx300s_runtimes(
             )
             pending.callback(backend.close)
             detector = None
-            if layout.peer_markers and name == "arm_left":
+            if layout.platform_yaw is not None:
+                from somi.plugins.platform_vision import detect_platform
+
+                detector = detect_platform
+            elif layout.peer_markers and name == "arm_left":
                 from somi.plugins.peer_vision import inspect_frame
 
                 detector = inspect_frame
@@ -368,7 +411,9 @@ def build_dual_vx300s_runtimes(
         rollback.callback(world.close)
         arm_left = build_arm("arm_left", LEFT_STATION)
         rollback.callback(arm_left.close)
-        arm_right = build_arm("arm_right", RIGHT_STATION)
+        arm_right = build_arm("arm_right", layout.right_station)
+        if layout.platform_yaw is not None:
+            world.zones.register("transfer_plate", (-0.14, 0.06, 0.0), (0.14, 0.34, 0.31))
         rollback.callback(arm_right.close)
         bus = InMemoryBus()
         arm_left.arbiter.leases = arm_right.arbiter.leases = bus.leases

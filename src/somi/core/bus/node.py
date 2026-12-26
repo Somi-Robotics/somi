@@ -205,6 +205,7 @@ class SomiNode:
                     expected_seq=request.get("expected_seq"),
                     deadline=request.get("_deadline"),
                     watchdog=request.get("_watchdog"),
+                    path_margin_m=request.get("path_margin_m", 0.0),
                 )
                 resp: dict[str, Any] = {
                     "ok": True,

@@ -130,6 +130,15 @@ This offline simulation uses the VX300S assets. Only the left arm processes imag
 
 Each batch includes three fixed poses and twelve perturbations. Use `--fixed` for the three fixed samples alone. The JSON report records rejected samples, negative controls, simulated bias and paired errors. The optics and mounting are idealized. These measurements do not establish hardware accuracy.
 
+## Sequential handover using local frames
+
+~~~bash
+somi demo run local_handover --gui
+somi demo test local_handover
+~~~
+
+Each arm measures a marked plate in its own base frame. The left arm sets the block down and exits the reserved region. The right arm reobserves it before picking it up. The offline test rotates the right station and plate in three configurations. A separate judge checks the support sequence, alignment and final placement. The original dual_handover demo still transfers the block in midair.
+
 ## Handover benchmark
 
 ```bash

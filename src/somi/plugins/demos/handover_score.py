@@ -63,6 +63,9 @@ class HandoverJudge:
             self.phase += 1
             self.consecutive = 0
 
+    def transfer_checks(self) -> dict[str, bool]:
+        return {"midair": self.phase == 3}
+
     def score(self, evaluator: Evaluator | None = require_all) -> dict[str, Any]:
         world = self.world
         m, d = world.model, world.data
@@ -80,7 +83,7 @@ class HandoverJudge:
         yaw = abs(math.remainder(math.degrees(math.atan2(relative[1, 0], relative[0, 0])), 90))
         velocity = d.joint("red_cube_joint").qvel
         checks = {
-            "midair": self.phase == 3,
+            **self.transfer_checks(),
             "released": mask == 0,
             "on_tray": supported and abs(center[2] - extent[2] - half[2]) < 0.002,
             "inside": margin >= 0,
@@ -97,7 +100,7 @@ class HandoverJudge:
             physical_pass=result.status == "passed" if result.status != "unverified" else None,
             failed=list(result.reasons),
             grip_ticks=self.events,
-            min_handover_z_m=self.min_z if self.phase >= 2 else None,
+            min_handover_z_m=self.min_z if math.isfinite(self.min_z) else None,
             xy_mm=xy * 1000,
             yaw_deg=yaw,
             margin_mm=margin * 1000,

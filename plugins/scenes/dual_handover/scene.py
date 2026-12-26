@@ -142,3 +142,12 @@ def peer_observation(**kwargs: Any) -> int:
 
     kwargs.setdefault("output", home() / "benchmarks" / "peer_observation")
     return run(**kwargs)
+
+
+def local_handover(**kwargs: Any) -> int:
+    from somi.core.workspace import home
+    from somi.plugins.demos.platform_benchmark import run
+
+    kwargs.setdefault("fixed", True)
+    kwargs.setdefault("output", home() / "benchmarks" / "local_handover")
+    return run(**kwargs)

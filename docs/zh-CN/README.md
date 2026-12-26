@@ -124,6 +124,15 @@ somi demo test peer_observation
 
 每批包含 3 次固定姿态和 12 次扰动，使用 `--fixed` 可只跑固定姿态。JSON 报告保留拒绝样本、异常输入、模拟偏差与配对误差。仿真相机和安装条件均经过理想化，结果不能代表硬件精度。
 
+## 局部平台顺序交接
+
+~~~bash
+somi demo run local_handover --gui
+somi demo test local_handover
+~~~
+
+两臂分别通过顶视相机测量带方向标记的交接板。左臂放下红块，退出预约区，右臂复察后再抓取。离线测试覆盖右工位和平台的三组角度，由独立判分器核对支撑顺序、对齐误差与最终落盘。原来的 dual_handover 仍是空中交接。
+
 ## 双臂接力基准测试
 
 ```bash

@@ -82,7 +82,7 @@ jobs:
           key: vx300s-${{ hashFiles('sim/mujoco/relay/menagerie.lock.json') }}
       - run: python sim/mujoco/relay/fetch.py --model vx300s
       - run: test -s sim/mujoco/relay/vendor/trossen_vx300s/vx300s.xml
-      - run: pytest -q tests/integration/test_vx300s_demo.py tests/integration/test_shared_world_handover.py
+      - run: pytest -q tests/integration/test_vx300s_demo.py tests/integration/test_shared_world_handover.py tests/integration/test_platform_handover.py
 
   cross-platform:
     env:
