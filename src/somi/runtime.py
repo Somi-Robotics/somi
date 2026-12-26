@@ -20,13 +20,11 @@ from somi.plugins.catalog import PluginCatalog
 from somi.reflect import approve_experience
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
-from somi.resources import RESOURCE_ROOT
-
-TEMPLATE_DIR = RESOURCE_ROOT / "somi_space_template"
+from somi.resources import TEMPLATE_DIR as TEMPLATE_DIR
 
 
 def ensure_vault(space_dir: Path) -> bool:
-    """Copy ``somi_space_template`` if ``space_dir`` does not exist yet."""
+    """Copy the bundled workspace template if ``space_dir`` does not exist yet."""
     if space_dir.exists():
         return False
     shutil.copytree(TEMPLATE_DIR, space_dir)

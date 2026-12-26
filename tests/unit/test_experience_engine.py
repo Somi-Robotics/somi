@@ -10,11 +10,12 @@ from somi.guard import Charter, Guard
 from somi.hal import MuJoCoArm6DOFBackend
 from somi.memory import ExperienceEngine, ExperienceMeta, ExperienceNote, MemoryStore
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 EXP_IF = ROOT / "plugins" / "capabilities" / "experience_engine" / "interface.yaml"
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 def test_experience_engine_lifecycle_and_trust_gating(tmp_path: Path) -> None:

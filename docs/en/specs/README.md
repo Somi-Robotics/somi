@@ -12,7 +12,7 @@
 | Memory note | `somi.memory/v1` | `somi_space/memory/*.md` | draft |
 | Vault config | `somi.vault/v1` | `somi_space/somi.yaml` | draft |
 
-Examples: [somi_space_template/](../../../somi_space_template/).
+Examples: [src/somi/templates/workspace/](../../../src/somi/templates/workspace/).
 
 ## Instance and execution identity
 

@@ -8,11 +8,12 @@ from somi.audit import AuditLogger
 from somi.guard import Charter, Guard
 from somi.hal import MuJoCoArm6DOFBackend
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 ARM6DOF_YAML = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 def test_arm6dof_ik_and_pure_vision(tmp_path: Path, require_offscreen_gl: None) -> None:

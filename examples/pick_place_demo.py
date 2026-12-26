@@ -20,6 +20,7 @@ from somi.core import GuardRejectionError
 from somi.guard import Charter, Guard
 from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend, MuJoCoVX300SBackend, RobotBackend
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERFACES = {
@@ -27,7 +28,7 @@ INTERFACES = {
     "arm6dof": ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml",
     "vx300s": ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "interface.yaml",
 }
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 def _make_backend(body: str, *, gui: bool) -> RobotBackend:

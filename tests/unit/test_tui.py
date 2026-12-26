@@ -10,11 +10,12 @@ from somi.guard import Charter, Guard
 from somi.hal import MuJoCoArm6DOFBackend
 from somi.memory import MemoryStore
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 ARM6DOF_YAML = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:

@@ -41,11 +41,23 @@ somi = "somi.cli.main:app"
 Homepage = "https://github.com/somi-robotics/somi"
 Issues = "https://github.com/somi-robotics/somi/issues"
 
+[tool.setuptools.package-dir]
+"" = "src"
+scripts = "scripts"
+
+[tool.setuptools.cmdclass]
+build_py = "scripts.build_resources.BuildWithResources"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-somi = ["py.typed", "i18n/locales/*.json"]
+somi = [
+  "py.typed", "i18n/locales/*.json",
+  "templates/workspace/*.yaml",
+  "templates/workspace/**/*.md",
+  "templates/workspace/**/.gitkeep",
+]
 
 [tool.ruff]
 line-length = 100

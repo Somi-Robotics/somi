@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from setuptools import setup
 from setuptools.command.build_py import build_py
 
 
@@ -14,7 +13,7 @@ class BuildWithResources(build_py):
         target = Path(self.build_lib) / "somi" / "_resources"
         for name in self.get_finalized_command("egg_info").filelist.files:
             path = Path(name)
-            if path.parts[0] not in {"plugins", "somi_space_template", "sim"}:
+            if path.parts[0] not in {"plugins", "sim"}:
                 continue
             if "vendor" in path.parts or path.suffix not in {
                 ".py",
@@ -29,6 +28,3 @@ class BuildWithResources(build_py):
                 continue
             self.mkpath(str((target / path).parent))
             self.copy_file(str(path), str(target / path))
-
-
-setup(cmdclass={"build_py": BuildWithResources})

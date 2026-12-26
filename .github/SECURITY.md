@@ -1,6 +1,10 @@
 # Security Policy
 
+<div align="center">
+
 **English** | [简体中文](https://github.com/Somi-Robotics/somi/blob/main/docs/zh-CN/SECURITY.md)
+
+</div>
 
 Somi controls physical machines. We treat two classes of issues as security-sensitive:
 

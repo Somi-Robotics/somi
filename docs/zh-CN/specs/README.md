@@ -12,7 +12,7 @@
 | 记忆笔记 | `somi.memory/v1` | `somi_space/memory/*.md` | 草案 |
 | Vault 配置 | `somi.vault/v1` | `somi_space/somi.yaml` | 草案 |
 
-示例见 [somi_space_template/](../../../somi_space_template/)。
+示例见 [src/somi/templates/workspace/](../../../src/somi/templates/workspace/)。
 
 ## 机器人实例与任务身份
 
