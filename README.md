@@ -156,6 +156,8 @@ The first two commands are offline. **The last two send potentially billable mod
 
 MuJoCo checks ordered left, simultaneous and right bilateral contact above 130 mm. After 300 ms of settling, the released block must rest flat and still on the tray, fully within its edges, with center error below 25 mm and yaw error below 5° modulo 90°. Final model responses and physics results are recorded independently. Any failed trial gives a nonzero exit. Reports and per-arm audit files live under `$SOMI_HOME/benchmarks/dual_handover/` or `--output DIR`. Missing token usage is recorded as null. Keep reports private.
 
+Protocol `dual_handover/v2` samples speed throughout the final 100 ms. `goal_rate`, `process_rate` and `unknown_rate` include every run. The process also requires normal termination. `physical_rate` and `success_rate` use judged runs only. `false_success_rate` uses explicit positive JSON claims with a known verdict. A final sensor check may rule out success but cannot prove stable support from one image.
+
 ## Dual-arm TUI
 
 ```bash

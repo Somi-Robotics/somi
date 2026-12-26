@@ -18,7 +18,7 @@ import mujoco
 
 from somi import __version__
 from somi.contracts.brain import BrainConfig
-from somi.contracts.evaluation import Evaluation, Evaluator, require_all
+from somi.contracts.evaluation import Evaluation, Evaluator, TaskOutcome, require_all
 from somi.contracts.knowledge import TopicDocument
 from somi.core.errors import ConfigError, SomiError
 from somi.core.files import atomic_write
@@ -36,7 +36,11 @@ from somi.plugins.scenes.dual_handover import (
     handover_session,
 )
 
-TASK = "把左侧的大红色方块在空中直接接力给右臂，并整齐放到右侧绿色托盘上。"
+PROTOCOL = "dual_handover/v2"
+TASK = (
+    "把左侧的大红色方块在空中直接接力给右臂，并整齐放到右侧绿色托盘上。"
+    "终答请仅输出 JSON，goal 的值为 true、false 或 null（无法确认）。"
+)
 ARMS = ("arm_left", "arm_right")
 Row = dict[str, Any]
 
@@ -119,10 +123,61 @@ def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
             with session.task(RunIds.model_validate(row["ids"]), token):
                 result = session.brain.run(TASK, token=token, on_event=event)
             row["model_completed"] = result.completed
+            row["termination"] = (
+                "turn_limit"
+                if not result.completed
+                else ("reply" if result.reply.strip() else "empty_reply")
+            )
+            if row["termination"] == "reply":
+                row["model_claim"] = read_claim(result.reply)
             row["turns"] = result.turns
         finally:
             if usage and len(usage) == row["turns"]:
                 row["tokens"] = sum(usage.values())
+
+
+def read_claim(reply: str) -> bool | None:
+    """No inference from prose. Never persist raw provider text."""
+    try:
+        data = json.loads(reply, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], tuple):
+        key, value = data[0]
+        if key == "goal" and type(value) is bool:
+            return value
+    return None
+
+
+def sensor_verdict(pair: DualVX300SSession, ids: RunIds) -> tuple[bool | None, str]:
+    """Read-only checks before the privileged judge advances simulation time."""
+    from contextlib import ExitStack
+    from uuid import uuid4
+
+    with ExitStack() as stack:
+        for member in (pair.arm_left, pair.arm_right):
+            stack.enter_context(member.arbiter.task_context(ids.task_id, ids.run_id))
+
+        def sample(tool: str, **args: Any) -> Row:
+            return pair.router.dispatch(
+                tool,
+                args,
+                actor="observer",
+                task_id=ids.task_id,
+                bound_run_id=ids.run_id,
+                action_id=uuid4().hex,
+            )
+
+        for arm in ARMS:
+            if sample(arm + "__get_body_state")["gripper"]["holding_object"] == "red_cube":
+                return False, "still_gripped"
+        objects = sample("arm_right__detect_objects_vision", camera="top_cam")["objects"]
+        if "red_cube" not in objects or "tray" not in objects:
+            return None, "incomplete_view"
+        distance = math.dist(objects["red_cube"]["pos_m"][:2], objects["tray"]["pos_m"][:2])
+        if distance > 0.06:
+            return False, "visually_off_center"
+        return None, "support_and_stability_unconfirmed"
 
 
 def trial(
@@ -141,6 +196,8 @@ def trial(
         tool_calls=0,
         experience_queries=0,
         model_completed=None,
+        model_claim=None,
+        termination="error" if config else "script",
         physical_pass=False,
         failed=[],
         passed=False,
@@ -161,16 +218,44 @@ def trial(
                     run_scripted_handover(pair, task_id=ids.task_id, journal=task)
         except Exception as exc:
             # Provider exception text may include credentials. Keep only its type.
+            row["termination"] = "error"
             row["error"] = type(exc).__name__
             if not config:
                 row["detail"] = exc.message if isinstance(exc, SomiError) else str(exc)
+        robot = None
+        reason = "interrupted"
+        if row["termination"] != "error":
+            try:
+                robot, reason = sensor_verdict(pair, ids)
+            except Exception:
+                reason = "observation_unavailable"
         row.update(judge.score(evaluator))
+        actions = tuple(
+            dict.fromkeys(
+                event.action_id
+                for arm in (pair.arm_left, pair.arm_right)
+                for event in arm.audit.read_all()
+                if event.task_id == ids.task_id and event.run_id == ids.run_id and event.action_id
+            )
+        )
+        outcome = TaskOutcome(
+            PROTOCOL,
+            row["termination"],
+            row["model_claim"],
+            robot,
+            Evaluation(row["evaluation"], tuple(row["failed"])),
+            reason,
+            actions,
+        )
+        row["outcome"] = asdict(outcome)
+        row["false_success"] = outcome.false_success
         if task.state == "running":
             task.finish(
-                Evaluation(row["evaluation"], tuple(row["failed"])),
-                model=row["model_completed"],
-                robot=None if config else "error" not in row,
+                outcome.verdict,
+                model=outcome.claim,
+                robot=outcome.robot,
                 evidence={
+                    "outcome": row["outcome"],
                     "checks": row["checks"],
                     "ticks": row["grip_ticks"],
                     "error": row.get("error"),
@@ -179,9 +264,9 @@ def trial(
         row["task_state"] = task.state
         if "error" in row:
             row["failed"].append(row["error"])
-        if row["model_completed"] is False:
-            row["failed"].append("turn_limit")
-        row["passed"] = row["physical_pass"] is True and not row["failed"]
+        if outcome.termination in ("empty_reply", "turn_limit"):
+            row["failed"].append(outcome.termination)
+        row["passed"] = outcome.passed
         row["status"] = (
             "unverified"
             if row["physical_pass"] is None
@@ -200,7 +285,18 @@ def summary(rows: list[Row]) -> Row:
         batch = [r for r in rows if r["group"] == group]
         verified = [r for r in batch if r["physical_pass"] is not None]
         placed = [r["xy_mm"] for r in verified if r["checks"]["on_tray"]]
+        claims = [r["false_success"] for r in batch if r.get("false_success") is not None]
         result[group] = dict(
+            goal_rate=mean(r["physical_pass"] is True for r in batch),
+            process_rate=mean(r["passed"] for r in batch),
+            unknown_rate=1 - len(verified) / len(batch),
+            verified_runs=len(verified),
+            judged_success_claims=len(claims),
+            false_success_count=sum(claims),
+            false_success_rate=mean(claims) if claims else None,
+            unjudged_success_claims=sum(
+                r.get("model_claim") is True and r["physical_pass"] is None for r in batch
+            ),
             placed_xy_mean_mm=mean(placed) if placed else None,
             passes=sum(r["passed"] for r in batch),
             runs=len(batch),
@@ -267,7 +363,7 @@ def run_benchmark(
     print(f"Report / 报告  {directory}/report.json", flush=True)
     rows: list[Row] = []
     report = dict(
-        protocol="dual_handover/v1",
+        protocol=PROTOCOL,
         compact_history=compact_history,
         somi=__version__,
         mujoco=mujoco.__version__,

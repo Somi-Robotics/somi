@@ -45,3 +45,42 @@ def evaluate(checks: Mapping[str, bool], evaluator: Evaluator | None = None) -> 
         # Provider errors may contain sensitive information.
         pass
     return Evaluation("unverified", ("evaluator_error",))
+
+
+@dataclass(frozen=True)
+class TaskOutcome:
+    """Independent evidence channels. None means no defensible judgment."""
+
+    protocol: str
+    termination: Literal["script", "reply", "empty_reply", "turn_limit", "error"]
+    claim: bool | None
+    robot: bool | None
+    verdict: Evaluation
+    robot_reason: str
+    action_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.protocol.strip() or not self.robot_reason.strip():
+            raise ValueError("Missing protocol or observation provenance")
+        if self.termination not in ("script", "reply", "empty_reply", "turn_limit", "error"):
+            raise ValueError("Invalid termination")
+        if any(v is not None and type(v) is not bool for v in (self.claim, self.robot)):
+            raise ValueError("Invalid judgment")
+        if self.claim is not None and self.termination != "reply":
+            raise ValueError("Claim requires a final response")
+        if self.robot is not None and not self.action_ids:
+            raise ValueError("Robot judgment requires observations")
+
+    @property
+    def goal(self) -> bool | None:
+        return None if self.verdict.status == "unverified" else self.verdict.status == "passed"
+
+    @property
+    def false_success(self) -> bool | None:
+        if self.claim is not True or self.goal is None:
+            return None
+        return not self.goal
+
+    @property
+    def passed(self) -> bool:
+        return self.termination in ("script", "reply") and self.goal is True

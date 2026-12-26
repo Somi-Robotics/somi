@@ -71,7 +71,16 @@ class HandoverJudge:
         m, d = world.model, world.data
         # Let go-and-fall failures become visible without advancing the recorded handover.
         world.tick_observer = None
-        world.step(max(1, round(0.3 / m.opt.timestep)))
+        world.step(max(1, round(0.2 / m.opt.timestep)))
+        stable = True
+        for _ in range(max(1, round(0.1 / m.opt.timestep))):
+            world.step()
+            velocity = d.joint("red_cube_joint").qvel
+            stable = bool(
+                stable
+                and np.linalg.norm(velocity[:3]) < 0.005
+                and np.linalg.norm(velocity[3:]) < 0.05
+            )
         mask, supported = self.contacts()
         tray_rot = d.geom_xmat[self.tray].reshape(3, 3)
         relative = tray_rot.T @ d.geom_xmat[self.block].reshape(3, 3)
@@ -81,7 +90,6 @@ class HandoverJudge:
         margin = float(np.min(half[:2] - np.abs(center[:2]) - extent[:2]))
         xy = float(np.linalg.norm(center[:2]))
         yaw = abs(math.remainder(math.degrees(math.atan2(relative[1, 0], relative[0, 0])), 90))
-        velocity = d.joint("red_cube_joint").qvel
         checks = {
             **self.transfer_checks(),
             "released": mask == 0,
@@ -90,7 +98,7 @@ class HandoverJudge:
             "centered": xy < 0.025,
             "aligned": yaw < 5,
             "flat": abs(relative[2, 2]) > math.cos(math.radians(3)),
-            "stable": np.linalg.norm(velocity[:3]) < 0.005 and np.linalg.norm(velocity[3:]) < 0.05,
+            "stable": stable,
         }
         evidence = {key: bool(value) for key, value in checks.items()}
         result = evaluate(evidence, evaluator)

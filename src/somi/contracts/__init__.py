@@ -5,7 +5,7 @@ from somi.contracts.brain import Brain, BrainConfig, BrainContext, BrainFactory,
 from somi.contracts.capability import InterfaceSpec, ToolSpec
 from somi.contracts.control import Priority
 from somi.contracts.driver import RobotBackend
-from somi.contracts.evaluation import Evaluation, Evaluator, evaluate, require_all
+from somi.contracts.evaluation import Evaluation, Evaluator, TaskOutcome, evaluate, require_all
 from somi.contracts.knowledge import TopicDocument
 from somi.contracts.memory import (
     BrainMemory,
@@ -41,6 +41,7 @@ __all__ = [
     "RobotBackend",
     "RunResult",
     "SearchEntry",
+    "TaskOutcome",
     "ToolSpec",
     "TopicDocument",
     "TopicStore",

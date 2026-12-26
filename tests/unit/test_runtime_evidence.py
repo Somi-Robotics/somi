@@ -198,3 +198,21 @@ def test_wall_clock_rollback_and_frozen_tick_do_not_extend_timeout(monkeypatch):
             bus.call_service("wait", {}, timeout_s=0.03)
     finally:
         gate.set()
+
+
+def test_independent_outcome_channels():
+    from somi.contracts import TaskOutcome
+
+    def outcome(end, claim, verdict):
+        return TaskOutcome("test/v1", end, claim, None, verdict, "occluded", ("snapshot",))
+
+    suspended = outcome("reply", True, Evaluation("failed", ("suspended",)))
+    assert suspended.false_success and not suspended.passed
+    occluded = outcome("reply", None, Evaluation("passed"))
+    assert occluded.robot is None and occluded.goal and occluded.passed
+    limited = outcome("turn_limit", None, Evaluation("passed"))
+    assert limited.goal and not limited.passed and limited.false_success is None
+    unknown = outcome("reply", True, Evaluation("unverified", ("missing",)))
+    assert unknown.false_success is None and not unknown.passed
+    with pytest.raises(ValueError):
+        outcome("turn_limit", True, Evaluation("passed"))

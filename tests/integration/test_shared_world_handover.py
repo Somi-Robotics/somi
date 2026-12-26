@@ -614,3 +614,42 @@ def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
         assert not any(e.get("tool") == "get_scene_objects" for e in log)
         if arm == "arm_right":
             assert not any(e.get("tool") == "detect_objects_vision" for e in log)
+
+
+def test_independent_benchmark_rates():
+    from somi.plugins.demos.benchmark import read_claim, summary
+
+    assert read_claim('{"goal": true}') is True
+    assert read_claim('{"goal": false}') is False
+    for raw in ('{"goal":false,"goal":true}', '{"goal":1}', "done", "[]", "{}"):
+        assert read_claim(raw) is None
+
+    def row(goal, passed, claim):
+        return dict(
+            group="test",
+            physical_pass=goal,
+            passed=passed,
+            model_claim=claim,
+            false_success=not goal if claim and goal is not None else None,
+            failed=[],
+            checks={"on_tray": False},
+            elapsed_s=0,
+            turns=1,
+            tokens=None,
+            xy_mm=None,
+            yaw_deg=None,
+            experience_queries=0,
+        )
+
+    stats = summary(
+        [
+            row(True, True, True),
+            row(True, False, None),
+            row(False, False, True),
+            row(None, False, True),
+        ]
+    )["test"]
+    assert stats["goal_rate"] == 0.5 and stats["process_rate"] == 0.25
+    assert stats["unknown_rate"] == 0.25 and stats["verified_runs"] == 3
+    assert stats["false_success_rate"] == 0.5 and stats["judged_success_claims"] == 2
+    assert stats["unjudged_success_claims"] == 1
