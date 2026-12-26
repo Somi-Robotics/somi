@@ -9,12 +9,24 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from threading import RLock
+from types import ModuleType
 from typing import Any
 
 from somi.core.errors import ConfigError
 
 _CACHE_LOCK = RLock()
-_LOADED_MODULES: dict[Path, tuple[str, Any]] = {}
+_LOADED_MODULES: dict[Path, tuple[str, ModuleType]] = {}
+
+
+def forget_plugin(plugin_dir: Path) -> None:
+    """Drop file entrypoints from discovery cache. Live runtimes retain their own handles."""
+    root = plugin_dir.resolve()
+    with _CACHE_LOCK:
+        for target in list(_LOADED_MODULES):
+            if target.is_relative_to(root):
+                _, module = _LOADED_MODULES.pop(target)
+                if sys.modules.get(module.__name__) is module:
+                    del sys.modules[module.__name__]
 
 
 def _load_file_module(plugin_dir: Path, plugin_id: str, rel_file: str) -> Any:
@@ -53,9 +65,11 @@ def _load_file_module(plugin_dir: Path, plugin_id: str, rel_file: str) -> Any:
         sys.modules[mod_name] = module
         try:
             exec(compile(source, str(target), "exec", dont_inherit=True), module.__dict__)
-        except Exception:
+        except BaseException:
             sys.modules.pop(mod_name, None)
             raise
+        if cached and sys.modules.get(cached[1].__name__) is cached[1]:
+            del sys.modules[cached[1].__name__]
         _LOADED_MODULES[target] = (digest, module)
         return module
 

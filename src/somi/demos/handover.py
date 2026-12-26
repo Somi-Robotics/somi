@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from typing import Any
 import mujoco
 
 from somi.brain import BrainConfig
-from somi.hal.dual_vx300s_scene import (
+from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
     RIGHT_STATION,
@@ -329,7 +330,7 @@ def run_llm_handover(
                     f"{err['code']}: {err['message']}"
                 )
 
-    with control.task(control.identity.new_run(), token):
+    with closing(control.brain), control.task(control.identity.new_run(), token):
         result = control.brain.run(
             task or "把左侧的大红色方块在空中直接接力给右臂，并整齐放到右侧绿色托盘上。",
             token=token,

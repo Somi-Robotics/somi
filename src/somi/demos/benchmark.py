@@ -22,14 +22,14 @@ from somi.core.errors import ConfigError, SomiError
 from somi.core.workspace import env_file
 from somi.demos.handover import run_scripted_handover
 from somi.demos.handover_score import HandoverJudge
-from somi.hal.dual_vx300s_scene import (
+from somi.memory.experience_engine import ExperienceEngine, TopicDocument
+from somi.memory.store import atomic_write
+from somi.plugins.scenes.dual_handover import (
     DualVX300SSession,
     HandoverLayout,
     build_dual_vx300s_runtimes,
     handover_session,
 )
-from somi.memory.experience_engine import ExperienceEngine, TopicDocument
-from somi.memory.store import atomic_write
 from somi.runtime import ensure_vault
 
 TASK = "把左侧的大红色方块在空中直接接力给右臂，并整齐放到右侧绿色托盘上。"
@@ -80,16 +80,32 @@ def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
     from openai import OpenAI
 
     usage: dict[int, int] = {}
+    metrics: dict[int, Row] = {}
+    row["context_by_turn"] = metrics
+    row["retrieved_experience"] = []
 
     def event(kind: str, data: Row) -> None:
+        if kind in ("turn", "usage"):
+            metrics.setdefault(data["turn"], {}).update(data)
         if kind == "turn":
             row["turns"] = data["turn"]
-        elif kind == "usage":
+        elif kind == "usage" and "total_tokens" in data:
             usage[data["turn"]] = data["total_tokens"]
         elif kind == "tool":
             row["tool_calls"] += 1
             if data["tool"].endswith(("__search_experience", "__read_experience")):
                 row["experience_queries"] += 1
+                result = data["payload"].get("result", {})
+                for entry in result.get("matches", result.get("entries", [])):
+                    row["retrieved_experience"].append(
+                        dict(
+                            turn=data["turn"],
+                            tool=data["tool"],
+                            topic=entry.get("topic"),
+                            entry_id=entry.get("entry_id"),
+                            revision=entry.get("revision"),
+                        )
+                    )
 
     with OpenAI(api_key=config.api_key, base_url=config.base_url, max_retries=0) as client:
         session = handover_session(pair, config, client=client)
@@ -191,12 +207,18 @@ def run_benchmark(
     max_turns: int,
     space: Path,
     output: Path,
+    compact_history: bool = False,
 ) -> int:
     notes = snapshot(space) if compare else {}
     if compare and not notes:
         raise ConfigError("No approved experience / 双臂空间暂无人工审核通过的经验，未发起调用")
     config = (
-        replace(BrainConfig.from_env(env_file()), max_turns=max_turns, collect_usage=True)
+        replace(
+            BrainConfig.from_env(env_file()),
+            max_turns=max_turns,
+            collect_usage=True,
+            compact_history=compact_history,
+        )
         if llm
         else None
     )
@@ -207,6 +229,7 @@ def run_benchmark(
     rows: list[Row] = []
     report = dict(
         protocol="dual_handover/v1",
+        compact_history=compact_history,
         somi=__version__,
         mujoco=mujoco.__version__,
         model=config.model if config else None,

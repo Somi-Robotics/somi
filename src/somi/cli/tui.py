@@ -31,7 +31,7 @@ from textual.widgets.option_list import Option
 
 from somi import i18n
 from somi.arbiter import Arbiter, Priority
-from somi.brain import OpenAIBrain
+from somi.brain import Brain
 from somi.core.errors import SomiError
 from somi.core.feedback import extract_reassessment_reason
 from somi.core.identity import RunIds
@@ -194,7 +194,7 @@ class SomiTUI(App[None]):
         charter: Charter | None = None,
         arbiter: Arbiter | None = None,
         memory: MemoryStore | None = None,
-        brain: OpenAIBrain | None = None,
+        brain: Brain | None = None,
         session: SomiSession | None = None,
         space_dir: Path | None = None,
         model_name: str,

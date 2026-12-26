@@ -41,6 +41,8 @@ See [docs/en/architecture](docs/en/architecture/README.md).
 
 ## Quick start
 
+From the repository root, `python -m pip install "."` installs the CLI and runtime for external drivers. For the built-in simulations, model client and TUI together, run `python -m pip install ".[all]"`. Select individual extras with `.[mujoco]`, `.[llm]` or `.[tui]`. The Conda instructions below install `.[dev]`, which includes all three. MCP remains separate.
+
 Use Python 3.10+ (Conda recommended). Linux is the tested baseline. Native Windows and macOS support is experimental pending desktop verification.
 
 Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows and macOS CI jobs report skipped rendering tests in its summary if the OpenGL probe fails.
@@ -125,6 +127,8 @@ somi demo test dual_handover --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
 ```
+
+Model trials record per-turn UTF-8 message and tool sizes in `context_by_turn`, alongside available provider token and cache counts. `retrieved_experience` identifies returned entries and revisions. Add `--compact-history` to summarize older successful observations while retaining the two latest observation turns per robot, tool and camera. This experimental option applies to both comparison groups. It may reduce prefix cache hits or remove useful details. Check physical scores and provider usage together.
 
 The first two commands are offline. **The last two send potentially billable model requests.** Each layout has a fresh simulation and vault. The seed controls the starting layout only. Each object varies by up to 15 mm per horizontal axis and 15° in yaw. Use `--fixed` for the original scene and `--seed N --runs 1` to repeat layout N. Use `MUJOCO_GL=egl` on supported headless Linux systems.
 

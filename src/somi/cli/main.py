@@ -7,6 +7,7 @@ import platform
 import shutil
 import sys
 import time
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Optional
 
@@ -154,12 +155,15 @@ def doctor(
         table.add_row("graphics", gl_status, Text(gl_detail))
 
         api_key = values.get("SOMI_LLM_API_KEY", "").strip()
-        llm_ok = bool(api_key and api_key != "your-api-key-here")
+        sdk = find_spec("openai") is not None
+        llm_ok = sdk and bool(api_key and api_key != "your-api-key-here")
         model = effective_model()
         table.add_row(
             "llm",
             "[green]OK[/green]" if llm_ok else "[yellow]UNSET[/yellow]",
-            f"model={model}" if llm_ok else "Set SOMI_LLM_API_KEY in .env for LLM commands",
+            Text("Install openai for LLM commands")
+            if not sdk
+            else (f"model={model}" if llm_ok else "Set SOMI_LLM_API_KEY in .env for LLM commands"),
         )
         table.add_row(
             "vault",
@@ -487,7 +491,8 @@ def tui(
         True, "--task-hints/--no-task-hints", help="Include step hints for single robots only"
     ),
 ) -> None:
-    from somi.cli.tui import SomiTUI
+    with cli_errors():
+        from somi.cli.tui import SomiTUI
     from somi.session import SomiSession
 
     if scene is not None and body is not None:

@@ -94,6 +94,11 @@ class CapabilityRegistry:
         self.register(spec, exclude_tools=exclude_tools)
         return spec
 
+    def unregister(self, plugin_id: str) -> None:
+        """Withdraw one interface from future discovery."""
+        self._specs = {k: v for k, v in self._specs.items() if k != plugin_id}
+        self._tools = {k: v for k, v in self._tools.items() if v[0] != plugin_id}
+
     def get_tool(self, name: str) -> ToolSpec:
         if name not in self._tools:
             raise PluginError(f"unknown tool: {name!r}", tool=name)

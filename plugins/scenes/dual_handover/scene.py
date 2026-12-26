@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from somi.brain import resolve_brain_config
 from somi.core.errors import ConfigError
 from somi.core.workspace import env_file
-from somi.hal.dual_vx300s_scene import build_dual_vx300s_runtimes, handover_session
+from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
 from somi.runtime import scene_space
 
 
@@ -23,13 +24,13 @@ def build_session(
 ) -> tuple[Any, Any]:
     if not vision:
         raise ConfigError("Scene 'dual_handover' requires vision mode enabled")
+    config = resolve_brain_config("auto", dotenv_path or env_file(), max_turns)
     pair = build_dual_vx300s_runtimes(
         space_dir,
         gui=gui,
         max_turns=max_turns,
         dotenv_path=dotenv_path or env_file(),
     )
-    config = pair.arm_left.brain_config
     try:
         session = handover_session(pair, config)
     except BaseException:

@@ -3,20 +3,31 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass, replace
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from somi.arbiter import Arbiter
 from somi.audit import AuditLogger
-from somi.brain import BrainConfig, OpenAIBrain
+from somi.brain import (
+    Brain,
+    BrainConfig,
+    BrainContext,
+    BrainFactory,
+    BrainMode,
+    build_brain,
+    resolve_brain_config,
+)
 from somi.bus import SomiBus, SomiNode
-from somi.core.errors import ConfigError, PluginError, SomiError
+from somi.core.errors import ConfigError, PluginError
 from somi.core.identity import IdentityScope, MountPose, RobotIdentity
+from somi.core.lifecycle import startup
 from somi.guard import Charter, Guard
 from somi.hal import BodyProfile, RobotBackend
 from somi.memory import ExperienceEngine, MemoryStore
 from somi.memory.store import atomic_write
 from somi.plugins.catalog import PluginCatalog
+from somi.plugins.lifecycle import ManagedCapability
 from somi.reflect import approve_experience
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
@@ -46,9 +57,11 @@ class SomiRuntime:
     arbiter: Arbiter
     memory: MemoryStore
     exp_engine: ExperienceEngine
-    brain: OpenAIBrain | None
+    brain: Brain | None
     brain_config: BrainConfig | None
     bus_node: SomiNode | None = None
+    _closed: bool = field(default=False, init=False)
+    _plugins: dict[str, tuple[str, set[str], ExitStack]] = field(default_factory=dict, init=False)
 
     @classmethod
     def build(
@@ -63,24 +76,33 @@ class SomiRuntime:
         audit_filename: str = "session.jsonl",
         dotenv_path: Path | None = None,
         require_brain: bool = True,
+        brain_mode: BrainMode | None = None,
+        brain_factory: BrainFactory | None = None,
         robot_id: str | None = None,
         world_id: str | None = None,
         backend_override: RobotBackend | None = None,
         mount_pose: MountPose | None = None,
         catalog: PluginCatalog | None = None,
     ) -> SomiRuntime:
+        """Assemble one robot. Ownership transfers to the runtime only on success.
+
+        Explicit brain_mode wins over legacy require_brain. A custom factory
+        supplies its own configuration and is never called in disabled mode.
+        """
         cat = catalog if catalog is not None else PluginCatalog.discover()
         robot = cat.get_robot(body)
         ensure_vault(space_dir)
 
-        brain_config: BrainConfig | None = None
-        try:
-            cfg = BrainConfig.from_env(dotenv_path=dotenv_path)
-            brain_config = replace(cfg, max_turns=max_turns)
-        except SomiError:
-            if require_brain:
-                raise
-            brain_config = None
+        mode: BrainMode = (
+            brain_mode if brain_mode is not None else ("required" if require_brain else "auto")
+        )
+        if mode not in ("required", "auto", "disabled"):
+            raise ConfigError(f"Invalid brain mode: {mode}")
+        brain_config = (
+            None
+            if brain_factory is not None
+            else resolve_brain_config(mode, dotenv_path, max_turns)
+        )
 
         driver_if, body_yaml = robot.interface_path, robot.body_path
         body_profile = BodyProfile.from_yaml(body_yaml)
@@ -104,7 +126,14 @@ class SomiRuntime:
             interface = registry.load_yaml(cap.interface_path)
             if interface.plugin.kind != "capability":
                 raise ConfigError(f"Expected capability interface: {cap_id}")
-            custom.append((cap, {tool.name for tool in interface.tools}))
+            custom.append(
+                (
+                    cap,
+                    interface.plugin.id,
+                    {tool.name for tool in interface.tools},
+                    {tool.name for tool in interface.tools if tool.safety.read_only},
+                )
+            )
 
         charter = Charter.from_yaml(space_dir / "charter.yaml")
         base_identity = RobotIdentity.load(
@@ -117,75 +146,116 @@ class SomiRuntime:
         backend: RobotBackend = (
             backend_override if backend_override is not None else robot.create_backend(gui=gui)
         )
-        backend.identity = identity
-        guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
-        arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
-        exp_engine = ExperienceEngine(
-            space_dir, embodiment_id=backend.embodiment_id, identity=identity
-        )
-        arbiter.register_handlers(exp_engine.as_tool_handlers())
-        try:
-            for cap, expected in custom:
-                handlers = cap.load_handlers(backend=backend)
+        # An override remains the caller's responsibility until build succeeds.
+        with startup() as rollback:
+            if backend_override is None:
+                rollback.callback(backend.close)
+            backend.identity = identity
+            guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
+            arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+            exp_engine = ExperienceEngine(
+                space_dir, embodiment_id=backend.embodiment_id, identity=identity
+            )
+            arbiter.register_handlers(exp_engine.as_tool_handlers())
+            plugins: dict[str, tuple[str, set[str], ExitStack]] = {}
+            for cap, interface_id, expected, _ in custom:
+                instance = cap.load_handlers(backend=backend)
+                cleanup = ExitStack()
+                rollback.callback(cleanup.close)
+                if isinstance(instance, ManagedCapability):
+                    cleanup.callback(instance.close)
+                    handlers = instance.handlers
+                else:
+                    handlers = instance
                 if (
                     not isinstance(handlers, dict)
                     or set(handlers) != expected
                     or not all(callable(fn) for fn in handlers.values())
                 ):
                     raise ConfigError(f"Capability {cap.id!r} handlers must match its interface")
+                if isinstance(instance, ManagedCapability) and instance.start:
+                    instance.start()
                 arbiter.register_handlers(handlers)
-        except BaseException:
-            if backend_override is None:
-                backend.close()
-            raise
-        memory = MemoryStore(space_dir)
-        traj_dir = space_dir / "cache" / "trajectories"
+                plugins[cap.id] = (interface_id, expected, cleanup)
+            memory = MemoryStore(space_dir)
+            traj_dir = space_dir / "cache" / "trajectories"
 
-        brain = (
-            OpenAIBrain(
-                config=brain_config,
-                registry=registry,
-                arbiter=arbiter,
-                embodiment_id=backend.embodiment_id,
-                memory=memory,
+            brain = None
+            if mode != "disabled":
+                brain = build_brain(
+                    BrainContext(
+                        config=brain_config,
+                        registry=registry,
+                        arbiter=arbiter,
+                        embodiment_id=backend.embodiment_id,
+                        memory=memory,
+                        body_profile=body_profile,
+                        charter=charter,
+                        include_task_hints=include_task_hints,
+                    ),
+                    brain_factory,
+                )
+                if brain is not None:
+                    rollback.callback(brain.close)
+
+            runtime = cls(
+                identity=identity,
+                space_dir=space_dir,
+                traj_dir=traj_dir,
+                body_name=body,
                 body_profile=body_profile,
                 charter=charter,
-                include_task_hints=include_task_hints,
+                audit=audit,
+                registry=registry,
+                backend=backend,
+                guard=guard,
+                arbiter=arbiter,
+                memory=memory,
+                exp_engine=exp_engine,
+                brain=brain,
+                brain_config=brain_config,
             )
-            if brain_config is not None
-            else None
-        )
 
-        return cls(
-            identity=identity,
-            space_dir=space_dir,
-            traj_dir=traj_dir,
-            body_name=body,
-            body_profile=body_profile,
-            charter=charter,
-            audit=audit,
-            registry=registry,
-            backend=backend,
-            guard=guard,
-            arbiter=arbiter,
-            memory=memory,
-            exp_engine=exp_engine,
-            brain=brain,
-            brain_config=brain_config,
-        )
+            runtime._plugins = plugins
+            return runtime
+
+    def revoke_capability(self, cap_id: str) -> None:
+        """Disable dispatch before releasing a selected external capability."""
+        if cap_id not in self._plugins:
+            raise ConfigError(f"Inactive capability: {cap_id}")
+        interface_id, names, cleanup = self._plugins.pop(cap_id)
+        self.arbiter.revoke_handlers(names)
+        self.registry.unregister(interface_id)
+        try:
+            if self.bus_node is not None:
+                self.bus_node.refresh()
+        finally:
+            cleanup.close()
 
     def connect_bus(self, bus: SomiBus) -> SomiNode:
         """Attach this runtime to a :class:`SomiBus` as a :class:`SomiNode`."""
+        if self._closed:
+            raise ConfigError("Runtime closed")
         if self.bus_node is not None:
             self.bus_node.close()
+            self.bus_node = None
         self.bus_node = SomiNode(self, bus)
         return self.bus_node
 
     def close(self) -> None:
-        if self.bus_node is not None:
-            self.bus_node.close()
-            self.bus_node = None
-        self.backend.close()
+        if self._closed:
+            return
+        self._closed = True
+        node, self.bus_node = self.bus_node, None
+        with ExitStack() as cleanup:
+            cleanup.callback(self.backend.close)
+            for cap_id in self._plugins:
+                cleanup.callback(self.revoke_capability, cap_id)
+            if self.brain is not None:
+                cleanup.callback(self.brain.close)
+            if node is not None:
+                cleanup.callback(node.close)
+            self.arbiter.shutdown()
 
 
 def handle_review_command(

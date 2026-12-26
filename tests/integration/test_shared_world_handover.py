@@ -483,11 +483,24 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     create.side_effect = lambda **kwargs: iter(
         [
             SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="完成"))]),
-            SimpleNamespace(choices=[], usage=SimpleNamespace(total_tokens=27)),
+            SimpleNamespace(
+                choices=[],
+                usage=SimpleNamespace(total_tokens=27, prompt_tokens=20, completion_tokens=7),
+            ),
         ]
     )
     space = tmp_path / "source"
-    args = ["demo", "test", "dual_handover", "--compare", "--space", str(space), "--model", "flash"]
+    args = [
+        "demo",
+        "test",
+        "dual_handover",
+        "--compact-history",
+        "--compare",
+        "--space",
+        str(space),
+        "--model",
+        "flash",
+    ]
     runner = CliRunner()
     assert runner.invoke(app, args).exit_code == 2
     assert not create.called
@@ -512,6 +525,9 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     for row in (a, b):
         assert row["model_completed"] and not row["passed"]
         assert "midair" in row["failed"] and row["tokens"] == 27
+        metrics = row["context_by_turn"]["1"]
+        assert metrics["prompt_tokens"] == 20 and metrics["tools_bytes"] > 0
+        assert metrics["tool_results_bytes"] == 0 and "prompt_cache_hit_tokens" not in metrics
     assert not (path.parent / a["case"] / rel).exists()
     notes = (path.parent / b["case"] / rel).read_text(encoding="utf-8")
     assert "approved-tip" in notes and "pending-tip" not in notes

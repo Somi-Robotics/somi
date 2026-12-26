@@ -45,7 +45,14 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.11" }
       - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
-      - run: pip install "$RUNNER_TEMP"/dist/somi-*.whl
+      - name: Verify minimal wheel without simulators, model SDK or TUI
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv minimal
+          minimal/bin/python -m pip install dist/somi-*.whl
+          minimal/bin/python -m pip check
+          minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_minimal.py"
+      - run: python -m pip install "$(echo "$RUNNER_TEMP"/dist/somi-*.whl)[all]"
       - name: Test installed wheel outside checkout
         working-directory: ${{ runner.temp }}
         run: |
@@ -124,7 +131,7 @@ jobs:
           import glob, os, subprocess, sys
           wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "dist", "somi-*.whl"))
           assert len(wheels) == 1, wheels
-          subprocess.check_call([sys.executable, "-m", "pip", "install", "--force-reinstall", wheels[0]])
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "--force-reinstall", wheels[0] + "[all]"])
           for cmd in (
               ["somi", "doctor"],
               ["somi", "init", "vault"],

@@ -137,6 +137,9 @@ def demo_test(
     demo_id: str = typer.Argument(..., autocompletion=complete_demo_id),
     runs: int = typer.Option(1, "--runs", min=1, help="Layouts per group / 每组布局数"),
     seed: int = typer.Option(0, "--seed", min=0, help="First layout seed / 起始种子"),
+    compact_history: bool = typer.Option(
+        False, "--compact-history", help="Summarize older observations / 压缩较早的观测记录"
+    ),
     fixed: bool = typer.Option(False, "--fixed", help="Original layout / 固定原场景"),
     model: str | None = typer.Option(
         None,
@@ -156,6 +159,8 @@ def demo_test(
     from somi.core.workspace import home, resolve_space
 
     with cli_errors(), model_choice(model):
+        if compact_history and not (llm or model):
+            raise typer.BadParameter("--compact-history requires --model or --llm")
         if compare and not (llm or model):
             raise typer.BadParameter("--compare requires --model or --llm")
         reg = get_catalog().get_demo(demo_id)
@@ -165,6 +170,7 @@ def demo_test(
             fixed=fixed,
             llm=llm or model is not None,
             compare=compare,
+            **({"compact_history": True} if compact_history else {}),
             max_turns=max_turns,
             space=resolve_space(space),
             output=output or home() / "benchmarks" / demo_id,

@@ -36,6 +36,8 @@ L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS
 
 ## 快速开始
 
+在仓库根目录执行 `python -m pip install "."` 安装基础 CLI 和运行时，可接入外部驱动。使用内置仿真、模型和 TUI 全套功能时，执行 `python -m pip install ".[all]"`。也可单独选用 `.[mujoco]`、`.[llm]` 或 `.[tui]`。下方 Conda 方案使用 `.[dev]`，包含这三项和开发工具。MCP 仍单独选装。
+
 使用 Python 3.10+，推荐 Conda。Linux 已完成本地测试。原生 Windows 和 macOS 处于实验支持阶段，桌面窗口仍待实机验证。
 
 运行 `somi doctor` 检查图形配置。该命令不会打开窗口。若误用了 Linux 的图形环境变量，在 macOS 运行 `unset MUJOCO_GL`，在 PowerShell 运行 `Remove-Item Env:MUJOCO_GL`。Windows 和 macOS CI 的 OpenGL 探测失败时，任务摘要会列出跳过的渲染测试。
@@ -119,6 +121,8 @@ somi demo test dual_handover --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
 ```
+
+模型测试报告的 `context_by_turn` 逐轮记录消息和工具定义的 UTF-8 字节数，以及服务商返回的 Token 和缓存统计。`retrieved_experience` 记录检索返回的经验条目与版本。可选参数 `--compact-history` 按机器人、工具和相机分别保留最近两轮完整观测，将更早的成功观测缩成摘要。此实验选项同时作用于两个对照组，可能降低前缀缓存命中率或丢失有用细节。评估时请同时核对物理判分和实际用量。
 
 前两条离线运行。**后两条会调用模型，可能产生费用。** 每轮重新建立仿真和隔离空间。方块和托盘在水平两轴各随机偏移最多 15 mm，偏航各变化最多 15°。`--fixed` 使用原布局，`--seed N --runs 1` 复现第 N 号布局。种子只控制布局。无窗口 Linux 可按驱动情况设置 `MUJOCO_GL=egl`。
 

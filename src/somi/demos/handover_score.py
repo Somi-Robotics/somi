@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from somi.hal.shared_world import SharedMuJoCoWorld
+from somi.plugins.mujoco.world import SharedMuJoCoWorld
 
 
 class HandoverJudge:

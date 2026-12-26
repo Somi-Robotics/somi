@@ -7,8 +7,8 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,7 +19,8 @@ from somi.assets.menagerie import is_asset_ready
 from somi.core.config import Settings
 from somi.core.errors import ConfigError
 from somi.hal.body_profile import BodyProfile
-from somi.plugins.loader import load_entrypoint
+from somi.plugins.lifecycle import Handlers, ManagedCapability
+from somi.plugins.loader import forget_plugin, load_entrypoint
 from somi.plugins.manifest import (
     CapabilityContribution,
     DemoContribution,
@@ -98,6 +99,10 @@ class RegisteredPlugin:
     def id(self) -> str:
         return self.manifest.id
 
+    @property
+    def missing_modules(self) -> list[str]:
+        return [name for name in self.manifest.requires_modules if find_spec(name) is None]
+
 
 @dataclass(frozen=True)
 class RegisteredRobot:
@@ -122,6 +127,8 @@ class RegisteredRobot:
 
     @property
     def status(self) -> str:
+        if missing_modules := self.plugin.missing_modules:
+            return f"Missing dependency: {', '.join(missing_modules)}"
         missing = self.missing_assets
         return f"Missing assets: {', '.join(missing)}" if missing else "Ready"
 
@@ -143,13 +150,11 @@ class RegisteredCapability:
     def interface_path(self) -> Path:
         return _safe_rel_path(self.plugin.plugin_dir, self.spec.interface, self.plugin.id)
 
-    def load_handlers(
-        self, **context: Any
-    ) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
+    def load_handlers(self, **context: Any) -> Handlers | ManagedCapability:
         if not self.spec.entrypoint:
             return {}
         factory = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.entrypoint)
-        handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = factory(**context)
+        handlers: Handlers | ManagedCapability = factory(**context)
         return handlers
 
 
@@ -168,6 +173,8 @@ class RegisteredScene:
 
     @property
     def status(self) -> str:
+        if missing_modules := self.plugin.missing_modules:
+            return f"Missing dependency: {', '.join(missing_modules)}"
         missing = self.missing_assets
         if missing:
             return f"Missing assets: {', '.join(missing)}"
@@ -215,6 +222,8 @@ class RegisteredDemo:
 
     @property
     def status(self) -> str:
+        if missing_modules := self.plugin.missing_modules:
+            return f"Missing dependency: {', '.join(missing_modules)}"
         missing = self.missing_assets
         return f"Missing assets: {', '.join(missing)}" if missing else "Ready"
 
@@ -516,6 +525,7 @@ def install_plugin(
                 backup.parent.rmdir()
             raise
         if backup is not None:
+            forget_plugin(dest)
             shutil.rmtree(backup.parent)
         return reg
 
@@ -527,4 +537,5 @@ def remove_plugin(plugin_id: str, *, dest_root: Path | None = None) -> Path:
         raise ConfigError(f"User plugin {plugin_id!r} is not installed")
     _reject_symlinks(dest)
     shutil.rmtree(dest)
+    forget_plugin(dest)
     return dest

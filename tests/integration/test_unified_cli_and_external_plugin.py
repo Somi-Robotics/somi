@@ -88,16 +88,20 @@ def test_external_plugin_full_lifecycle_without_core_changes(
         rt.close()
 
     # 4. Uninstall cleanly without affecting built-in plugins.
+    from somi.plugins.loader import _LOADED_MODULES
+
+    assert any("ext_bot" in path.parts for path in _LOADED_MODULES)
     rem = runner.invoke(app, ["plugin", "remove", "ext_bot"])
+    assert not any("ext_bot" in path.parts for path in _LOADED_MODULES)
     assert rem.exit_code == 0, rem.stdout
     bad_rem = runner.invoke(app, ["plugin", "remove", "mujoco_vx300s"])
     assert bad_rem.exit_code == 2
 
 
-def test_declared_capability_is_registered_and_guarded(tmp_path, monkeypatch):
+@pytest.fixture
+def sensor_plugin(tmp_path, monkeypatch):
     import yaml
 
-    from somi.plugins.catalog import install_plugin
     from somi.plugins.scaffold import scaffold_plugin
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
@@ -121,6 +125,13 @@ tools:
     (src / "sensor.py").write_text(
         'def build(*,backend):\n    return {"sample":lambda args: {"channel":args["channel"]}}\n'
     )
+    return src
+
+
+def test_declared_capability_is_registered_and_guarded(tmp_path, sensor_plugin):
+    from somi.plugins.catalog import install_plugin
+
+    src = sensor_plugin
     install_plugin(src)
     rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="sensor_bot", require_brain=False)
     try:
@@ -159,3 +170,71 @@ def test_pick_place_cli_options(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     assert seen["vision"] and seen["llm"] and not seen["task_hints"] and seen["audit_path"] == log
     assert runner.invoke(app, ["demo", "run", "pick_place", "--task", "hello"]).exit_code == 2
+
+
+@pytest.mark.parametrize("stage", ["normal", "startup_error", "revoke", "inflight"])
+def test_managed_plugin_lifecycle(tmp_path, sensor_plugin, monkeypatch, stage):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+
+    from somi.bus import InMemoryBus
+    from somi.plugins.catalog import RegisteredCapability, install_plugin
+    from somi.plugins.lifecycle import ManagedCapability
+
+    install_plugin(sensor_plugin)
+    entered = Event()
+    calls = []
+    backend = Mock(embodiment_id="fake")
+    backend.close.side_effect = lambda: calls.append("backend")
+
+    def sample(args):
+        if stage == "inflight":
+            entered.set()
+            assert backend.cancel_event.wait(3)
+        return args
+
+    def start():
+        calls.append("start")
+        if stage == "startup_error":
+            raise RuntimeError("failed start")
+
+    instance = ManagedCapability({"sample": sample}, lambda: calls.append("stop"), start)
+    monkeypatch.setattr(RegisteredCapability, "load_handlers", lambda self, **kw: instance)
+
+    def build():
+        return SomiRuntime.build(
+            space_dir=tmp_path / "vault",
+            body="sensor_bot",
+            brain_mode="disabled",
+            backend_override=backend,
+        )
+
+    if stage == "startup_error":
+        with pytest.raises(RuntimeError, match="failed start"):
+            build()
+        assert calls == ["start", "stop"]
+        return
+    rt = build()
+    bus = InMemoryBus()
+    rt.connect_bus(bus)
+    assert any(t.name == "sample" for t in bus.discover_nodes()[0].tools)
+    try:
+        if stage == "inflight":
+            with ThreadPoolExecutor() as pool:
+                result = pool.submit(rt.arbiter.dispatch, "sample", {"channel": 1})
+                assert entered.wait(3)
+                rt.revoke_capability("sample_sensor")
+                with pytest.raises(GuardRejectionError):
+                    result.result(timeout=3)
+        elif stage == "revoke":
+            rt.revoke_capability("sample_sensor")
+        if stage != "normal":
+            assert all(t.name != "sample" for t in bus.discover_nodes()[0].tools)
+            with pytest.raises(GuardRejectionError, match="revoked"):
+                rt.arbiter.dispatch("sample", {"channel": 1})
+            backend.execute.assert_not_called()
+    finally:
+        rt.close()
+        rt.close()
+    assert calls == ["start", "stop", "backend"]

@@ -13,6 +13,7 @@ from somi.plugins.catalog import (
     user_plugins_dir,
     validate_plugin_dir,
 )
+from somi.plugins.lifecycle import ManagedCapability
 from somi.plugins.manifest import (
     CapabilityContribution,
     DemoContribution,
@@ -27,6 +28,7 @@ __all__ = [
     "BUILTIN_PLUGINS_DIR",
     "CapabilityContribution",
     "DemoContribution",
+    "ManagedCapability",
     "PluginCatalog",
     "PluginManifest",
     "RegisteredCapability",

@@ -72,7 +72,7 @@ def robot_state(
             body=robot_id,
             gui=False,
             vision=False,
-            require_brain=False,
+            brain_mode="disabled",
         )
         try:
             st = rt.arbiter.dispatch("get_body_state", {}, actor="cli")

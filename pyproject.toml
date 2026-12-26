@@ -20,18 +20,19 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "mujoco>=3.1",
   "numpy>=1.24",
   "pydantic>=2.5",
   "pyyaml>=6.0",
   "typer>=0.9",
   "rich>=13",
-  "textual>=0.80",
-  "openai>=1.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
+mujoco = ["mujoco>=3.1"]
+llm = ["openai>=1.0"]
+tui = ["textual>=0.80"]
+all = ["somi[mujoco,llm,tui]"]
+dev = ["somi[all]", "pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
 mcp = ["mcp>=1.0"]
 
 [project.scripts]

@@ -1,0 +1,56 @@
+"""Smoke-test an installed minimal wheel outside the checkout, without network access."""
+
+import os
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def main() -> None:
+    for package in ("mujoco", "openai", "textual"):
+        assert find_spec(package) is None, package
+
+    def offline(event: str, args: tuple[object, ...]) -> None:
+        if event in {"socket.connect", "socket.getaddrinfo"}:
+            raise AssertionError(event)
+
+    sys.addaudithook(offline)
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        os.environ["SOMI_HOME"] = str(root / "home")
+        os.environ.pop("SOMI_PLUGIN_PATH", None)
+        os.environ["SOMI_LLM_API_KEY"] = "dummy"
+        from somi.core.errors import GuardRejectionError
+        from somi.hal import SharedZoneCoordinator, StationPose
+        from somi.plugins import PluginCatalog, install_plugin, scaffold_plugin
+        from somi.runtime import SomiRuntime
+
+        assert not SharedZoneCoordinator().has_zones()
+        assert StationPose().world_to_local_pos([1, 2, 3]).tolist() == [1, 2, 3]
+        assert "mujoco" in PluginCatalog.discover().get_robot("cartesian").status
+        install_plugin(scaffold_plugin(root / "source", "minimal_arm"))
+        rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", brain_mode="disabled")
+        try:
+            assert rt.brain is None
+            target = {"x": 0.1, "y": 0.1, "z": 0.2}
+            assert rt.arbiter.dispatch("move_to_pose", target)["reached_pos_m"] == [0.1, 0.1, 0.2]
+            for takeover in (False, True):
+                if takeover:
+                    rt.arbiter.takeover()
+                try:
+                    rt.arbiter.dispatch("move_to_pose", target if takeover else dict(target, x=9))
+                except GuardRejectionError:
+                    continue
+                raise AssertionError("Unexpected movement")
+            events = list(rt.audit.read_all())
+            assert any(e.event_type == "human_takeover" for e in events)
+            assert any(e.tool == "move_to_pose" and e.outcome == "ok" for e in events)
+        finally:
+            rt.close()
+        assert "somi.brain.openai_brain" not in sys.modules
+        print("Minimal runtime OK")
+
+
+if __name__ == "__main__":
+    main()

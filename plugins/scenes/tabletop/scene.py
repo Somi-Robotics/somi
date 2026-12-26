@@ -54,7 +54,7 @@ def launch(
         body=body,
         gui=gui,
         vision=True,
-        require_brain=False,
+        brain_mode="disabled",
     )
     try:
         print(f"[scene:tabletop] body={rt.backend.embodiment_id} gui={gui}")
@@ -79,7 +79,7 @@ def check(*, body: str = "cartesian", **_: Any) -> dict[str, Any]:
         body=body,
         gui=False,
         vision=False,
-        require_brain=False,
+        brain_mode="disabled",
     )
     try:
         st = rt.backend.state()
@@ -195,7 +195,7 @@ def run_pick_place_demo(
         gui=gui,
         vision=False,
         audit_filename=str(audit_path or f"demo_audit_{target_body}.jsonl"),
-        require_brain=False,
+        brain_mode="disabled",
     )
 
     def call(tool: str, **args: Any) -> dict[str, Any]:

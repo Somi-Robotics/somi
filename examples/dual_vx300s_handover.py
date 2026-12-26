@@ -5,7 +5,7 @@ from pathlib import Path
 
 from somi.core.workspace import env_file
 from somi.demos.handover import run_llm_handover, run_scripted_handover
-from somi.hal.dual_vx300s_scene import build_dual_vx300s_runtimes
+from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes
 from somi.runtime import scene_space
 
 
