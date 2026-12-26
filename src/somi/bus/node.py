@@ -78,13 +78,14 @@ class SomiNode:
 
     def descriptor(self) -> NodeDescriptor:
         rt = self._runtime
+        tools = rt.registry.list_tools()
         return NodeDescriptor(
             robot_id=self._robot_id,
             world_id=self._world_id,
             embodiment_id=rt.backend.embodiment_id,
             mount_pose=rt.identity.robot.mount_pose,
-            tools=rt.registry.list_tools(),
-            capabilities=list(rt.body_profile.capabilities),
+            tools=tools,
+            capabilities=sorted({tool.capability for tool in tools if tool.capability}),
             human_active=rt.arbiter.human_active,
             active_task_id=rt.arbiter.active_task_id,
         )

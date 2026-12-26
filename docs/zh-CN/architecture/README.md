@@ -215,3 +215,9 @@ def build(*, context: CapabilityContext):
 - `experience.propose` 通过 `propose(topic, title, lesson)` 提交候选，限非只读工具。审批仍由人工完成。
 
 仅安装可信代码。旧能力省略 permissions 时默认可获得 backend，示例中的开关关闭这条兼容路径。授权限制仅覆盖自定义能力的宿主接口。驱动、场景和其他同进程 Python 代码仍具有当前用户的系统权限，版本匹配也无法验证代码来源。
+
+## 替换 RGB-D 检测器
+
+在启用视觉且配有 RGB-D 的机器人上，向 `SomiRuntime.build` 传入 `vision_detector=my_detector`。检测器遵循 `somi.contracts.RGBDDetector`，接收单帧相机数据，返回包含 `camera` 和 `objects` 的字典。默认实现由 `vision_tabletop` 清单加载。相机访问仍由驱动校验。
+
+调用 `rt.revoke_capability("vision_tabletop")` 会撤下视觉工具，场景真值保持隐藏。直接调用旧后端的视觉入口仅用于兼容，应用应通过 `rt.arbiter.dispatch` 调用，以使用当前检测器、权限检查和审计。

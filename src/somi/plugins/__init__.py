@@ -1,5 +1,7 @@
 """Built-in plugin helpers, manifest schema, catalog discovery, and scaffolding."""
 
+from typing import TYPE_CHECKING, Any
+
 from somi.plugins.catalog import (
     BUILTIN_PLUGINS_DIR,
     PluginCatalog,
@@ -22,7 +24,18 @@ from somi.plugins.manifest import (
     SceneContribution,
 )
 from somi.plugins.scaffold import scaffold_plugin
-from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+
+if TYPE_CHECKING:
+    from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+
+
+def __getattr__(name: str) -> Any:
+    if name == "detect_tabletop_objects_from_rgbd":
+        from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+
+        return detect_tabletop_objects_from_rgbd
+    raise AttributeError(name)
+
 
 __all__ = [
     "BUILTIN_PLUGINS_DIR",

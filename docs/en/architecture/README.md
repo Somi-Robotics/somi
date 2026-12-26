@@ -215,3 +215,9 @@ At startup every requested permission must match both the charter ceiling (empty
 - `experience.propose` allows writable tools to call `propose(topic, title, lesson)` for human review.
 
 Install trusted code only. Omitting permissions enables legacy backend access by default. The example disables that path. Policy covers custom capability host services only. Drivers, scenes and all in-process Python still run with user privileges. Version matching cannot authenticate code.
+
+## Replacing the RGB-D detector
+
+Pass `vision_detector=my_detector` to `SomiRuntime.build` with vision enabled on an RGB-D body. A `somi.contracts.RGBDDetector` consumes one camera frame and returns a dictionary with `camera` and `objects`. The `vision_tabletop` manifest loads the default adapter. The driver enforces camera access.
+
+Calling `rt.revoke_capability("vision_tabletop")` withdraws detection and keeps scene truth hidden. The direct backend entry point remains for compatibility. Use `rt.arbiter.dispatch` for the configured detector, control checks and auditing.

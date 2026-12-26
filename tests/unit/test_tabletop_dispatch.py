@@ -6,7 +6,7 @@ import pytest
 
 from somi import hal
 from somi.core.errors import PluginError
-from somi.plugins.mujoco import tabletop
+from somi.plugins import vision
 from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
 from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
 from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
@@ -23,7 +23,7 @@ def test_dispatch(driver, monkeypatch):
     backend.set_gripper = Mock()
     backend.render_rgbd = Mock()
     detector = Mock()
-    monkeypatch.setattr(tabletop, "detect_tabletop_objects_from_rgbd", detector)
+    monkeypatch.setattr(vision, "detect_tabletop_objects_from_rgbd", detector)
     pose = {"x": 0.1, "y": 0.2, "z": 0.3}
     backend.execute("move_to_pose", dict(pose, yaw_rad=None))
     backend.move_to_pose.assert_called_once_with(**pose, speed_scale=0.3)

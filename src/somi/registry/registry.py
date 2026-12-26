@@ -84,7 +84,7 @@ class CapabilityRegistry:
                     tool=tool.name,
                     owner=owner,
                 )
-        self._specs[plugin_id] = spec
+        self._specs[plugin_id] = spec.model_copy(update={"tools": tools}) if excluded else spec
         for tool in tools:
             self._tools[tool.name] = (plugin_id, tool)
 

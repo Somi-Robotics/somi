@@ -20,3 +20,20 @@ def test_pure_vision_rgbd_localization_accuracy(require_offscreen_gl: None) -> N
             assert vision[name]["source"] == "rgbd_vision"
     finally:
         backend.close()
+
+
+def test_default_vision_capability(tmp_path, require_offscreen_gl, monkeypatch):
+    from somi.runtime import SomiRuntime
+
+    rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="cartesian", brain_mode="disabled")
+    try:
+
+        def unexpected(*args, **kwargs):
+            raise AssertionError("Vision reached the legacy backend dispatcher")
+
+        monkeypatch.setattr(rt.backend, "execute", unexpected)
+        result = rt.arbiter.dispatch("detect_objects_vision", {})
+        assert result["camera"] == "top_cam"
+        assert set(result["objects"]) == {"red_cube", "blue_cube", "tray"}
+    finally:
+        rt.close()

@@ -19,6 +19,7 @@ from somi.brain import (
     resolve_brain_config,
 )
 from somi.bus import SomiBus, SomiNode
+from somi.contracts.perception import RGBDDetector
 from somi.core.errors import ConfigError, PluginError
 from somi.core.identity import IdentityScope, MountPose, RobotIdentity
 from somi.core.lifecycle import startup
@@ -72,6 +73,7 @@ class SomiRuntime:
         body: str = "arm6dof",
         gui: bool = False,
         vision: bool = True,
+        vision_detector: RGBDDetector | None = None,
         max_turns: int = 32,
         include_task_hints: bool = True,
         audit_filename: str = "session.jsonl",
@@ -112,22 +114,29 @@ class SomiRuntime:
         registry.load_yaml(
             driver_if, exclude_tools={"get_scene_objects"} if vision and has_rgbd else None
         )
-        # Only the selected robot may opt in to third-party executable capabilities.
-        custom = []
+        selected = []
         for cap in cat.capabilities.values():
             if cap.plugin.source != "builtin":
                 continue
-            kind = cap.spec.builtin_kind
-            if kind == "experience" or (kind == "vision" and vision and has_rgbd):
+            if cap.spec.builtin_kind == "experience":
                 registry.load_yaml(cap.interface_path)
+            elif cap.spec.builtin_kind == "vision" and vision and has_rgbd:
+                selected.append(cap)
+        if vision_detector is not None and not selected:
+            raise ConfigError("A detector requires enabled RGB-D vision")
+        # Only the selected robot may opt in to third-party executable capabilities.
         for cap_id in robot.spec.capabilities:
             cap = cat.get_capability(cap_id)
             if cap.spec.builtin_kind != "custom" or not cap.spec.entrypoint:
                 raise ConfigError(f"Expected a custom capability factory: {cap_id}")
+            selected.append(cap)
+        capabilities = []
+        for cap in selected:
+            cap_id = cap.id
             interface = registry.load_yaml(cap.interface_path)
             if interface.plugin.kind != "capability":
                 raise ConfigError(f"Expected capability interface: {cap_id}")
-            custom.append(
+            capabilities.append(
                 (
                     cap,
                     interface.plugin.id,
@@ -144,9 +153,10 @@ class SomiRuntime:
             base_identity = base_identity.model_copy(update={"mount_pose": mount_pose})
         identity = IdentityScope(base_identity)
         audit = AuditLogger(space_dir / "audit" / audit_filename, identity)
+        custom = [cap for cap in selected if cap.spec.builtin_kind == "custom"]
         if custom:
             grants = load_grants(space_dir)
-            for cap, _, _, _ in custom:
+            for cap in custom:
                 authorize(cap, charter.plugin_policy, grants.get(cap.id), audit)
         backend: RobotBackend = (
             backend_override if backend_override is not None else robot.create_backend(gui=gui)
@@ -163,17 +173,17 @@ class SomiRuntime:
             )
             arbiter.register_handlers(exp_engine.as_tool_handlers())
             plugins: dict[str, tuple[str, set[str], ExitStack]] = {}
-            for cap, interface_id, expected, read_only in custom:
-                host = (
-                    CapabilityHost(cap, backend, audit, exp_engine)
-                    if cap.spec.permissions is not None
-                    else None
-                )
-                instance = (
-                    cap.load_handlers(context=host.context)
-                    if host
-                    else cap.load_handlers(backend=backend)
-                )
+            for cap, interface_id, expected, read_only in capabilities:
+                host = None
+                if cap.spec.builtin_kind == "vision":
+                    instance = cap.load_handlers(
+                        capture=getattr(backend, "render_rgbd", None), detector=vision_detector
+                    )
+                elif cap.spec.permissions is not None:
+                    host = CapabilityHost(cap, backend, audit, exp_engine)
+                    instance = cap.load_handlers(context=host.context)
+                else:
+                    instance = cap.load_handlers(backend=backend)
                 cleanup = ExitStack()
                 rollback.callback(cleanup.close)
                 if isinstance(instance, ManagedCapability):
@@ -237,7 +247,7 @@ class SomiRuntime:
             return runtime
 
     def revoke_capability(self, cap_id: str) -> None:
-        """Disable dispatch before releasing a selected external capability."""
+        """Disable dispatch before releasing a registered capability."""
         if cap_id not in self._plugins:
             raise ConfigError(f"Inactive capability: {cap_id}")
         interface_id, names, cleanup = self._plugins.pop(cap_id)
