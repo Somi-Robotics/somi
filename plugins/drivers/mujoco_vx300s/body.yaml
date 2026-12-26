@@ -32,7 +32,8 @@ notes:
   - Same Trossen ViperX 300S Menagerie model used in Somi Relay (unmodified vendor meshes).
   - Mounted at (0, -0.18, 0) in base_link facing +Y; supports optional yaw_rad gripper rotation (0=+x, pi/2=+y).
   - Equipped with first-person wrist_cam looking along the gripper fingers, plus top_cam and side_cam.
-  - Center divider obstacle at x=0, y=0.25, z<=0.06m; lift above it when crossing.
-  - holding_object checks all 9 collision pads on each finger and ignores static bodies (world, tray, divider); null when not grasped firmly.
-  - For stable transport across large yaw_rad or waist rotations, use force_limit >= 22 N (22-28 N within charter limit) to prevent mid-swing slip.
+  - "get_body_state reports collision_bounds_pinch in meters at current opening. Pinch +X points toward fingertips (nominally down), +Y along the opening axis at yaw_rad, +Z completes the right-handed frame."
+  - "Finger collision pads extend 36.38 mm beyond pinch and span 61 mm across pinch Z. Gripper housing spans about 70.3 mm across Z and 150 mm along Y."
+  - "holding_object means bilateral contact only. Risk is indicated by stability=tip_only when all contacts are in the distal 5 mm. Unknown stability gives no assurance of secure transport."
+  - "pad_x_range_m measures contact along pinch X. contact_shift_m is each contact range midpoint change since closing, not a direct slip measurement. The object can rotate or slide relative to pinch. Confirm actual pose with a fresh observation."
   - When holding an object, wrist_cam is partially occluded in the near field by the object between the fingers; factor in parallax or cross-check with another available camera or higher hover altitude (z >= 0.20 m) before descending to release.

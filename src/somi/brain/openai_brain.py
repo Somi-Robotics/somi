@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Protocol
 
-from somi.arbiter.arbiter import Arbiter, Priority
+from somi.arbiter.arbiter import Priority
 from somi.core.errors import ConfigError, SomiError
+from somi.core.feedback import extract_reassessment_reason
+from somi.core.identity import IdentityScope
+from somi.core.models import dotenv_values, model_from_file, resolve
 from somi.guard.charter import Charter
 from somi.hal.body_profile import BodyProfile
 from somi.memory.store import ExperienceMeta, ExperienceNote, MemoryStore
@@ -38,17 +42,8 @@ _TASK_HINT_PICK_PLACE = (
 
 def load_dotenv(path: Path) -> None:
     """Minimal ``.env`` loader (does not overwrite existing environment variables)."""
-    if not path.is_file():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
+    for key, value in dotenv_values(path).items():
+        os.environ.setdefault(key, value)
 
 
 @dataclass(frozen=True)
@@ -57,20 +52,20 @@ class BrainConfig:
     base_url: str = "https://api.deepseek.com"
     model: str = "deepseek-chat"
     max_turns: int = 32
+    collect_usage: bool = False
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:
-        if dotenv_path is not None:
-            load_dotenv(dotenv_path)
-        api_key = os.environ.get("SOMI_LLM_API_KEY", "").strip()
+        values = dotenv_values(dotenv_path) | dict(os.environ)
+        api_key = values.get("SOMI_LLM_API_KEY", "").strip()
         if not api_key or api_key == "your-api-key-here":
             raise ConfigError(
-                "SOMI_LLM_API_KEY is not set; copy .env.example to .env and add your key"
+                "SOMI_LLM_API_KEY is not set; run somi space info to locate the active .env"
             )
         return cls(
             api_key=api_key,
-            base_url=os.environ.get("SOMI_LLM_BASE_URL", "https://api.deepseek.com").strip(),
-            model=os.environ.get("SOMI_LLM_MODEL", "deepseek-chat").strip(),
+            base_url=values.get("SOMI_LLM_BASE_URL", "").strip() or "https://api.deepseek.com",
+            model=model_from_file(dotenv_path),
         )
 
 
@@ -83,6 +78,23 @@ class RunResult:
     completed: bool = True
 
 
+class BrainControl(Protocol):
+    identity: IdentityScope
+
+    @property
+    def token(self) -> Event: ...
+    def ensure_active(self, token: Event, *, manual: bool = False) -> None: ...
+    def dispatch(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        *,
+        actor: str = "brain",
+        priority: Priority = Priority.BRAIN,
+        token: Event | None = None,
+    ) -> dict[str, Any]: ...
+
+
 class OpenAIBrain:
     """Runs an observe-plan-act tool-calling loop via an OpenAI-compatible API."""
 
@@ -90,7 +102,7 @@ class OpenAIBrain:
         self,
         config: BrainConfig,
         registry: CapabilityRegistry,
-        arbiter: Arbiter,
+        arbiter: BrainControl,
         *,
         embodiment_id: str,
         memory: MemoryStore | None = None,
@@ -98,8 +110,10 @@ class OpenAIBrain:
         charter: Charter | None = None,
         include_task_hints: bool = True,
         client: Any = None,
+        session_description: str | None = None,
     ) -> None:
         self._config = config
+        self._session_description = session_description
         self._registry = registry
         self._arbiter = arbiter
         self._embodiment_id = embodiment_id
@@ -119,7 +133,14 @@ class OpenAIBrain:
 
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
+    def select_model(self, name: str) -> str:
+        """Switch the next task on this client without changing endpoint or key."""
+        self._config = replace(self._config, model=resolve(name))
+        return self._config.model
+
     def build_system_prompt(self) -> str:
+        if self._session_description:
+            return _SYSTEM_PROMPT_BASE + "\n" + self._session_description
         robot = self._arbiter.identity.robot
         parts = [
             _SYSTEM_PROMPT_BASE,
@@ -152,6 +173,98 @@ class OpenAIBrain:
         with self._arbiter.identity.ensure_run():
             return self._run(task, save_experience, on_event, token, replay_feedback)
 
+    def _complete_turn(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        turn: int,
+        token: Event,
+        on_event: Any,
+    ) -> tuple[str, str, list[Any]]:
+        self._arbiter.ensure_active(token)
+
+        def usage(item: Any) -> None:
+            total = getattr(getattr(item, "usage", None), "total_tokens", None)
+            if self._config.collect_usage and on_event and isinstance(total, int):
+                on_event("usage", {"turn": turn, "total_tokens": total})
+
+        if self._config.collect_usage and on_event:
+            on_event("turn", {"turn": turn})
+        response = self._client.chat.completions.create(
+            model=self._config.model,
+            messages=messages,
+            tools=tools,
+            stream=True,
+            **({"stream_options": {"include_usage": True}} if self._config.collect_usage else {}),
+        )
+        # Preserve compatibility with non-streaming test doubles returning choices directly.
+        if isinstance(getattr(response, "choices", None), list):
+            self._arbiter.ensure_active(token)
+            usage(response)
+            msg = response.choices[0].message
+            reasoning = str(getattr(msg, "reasoning_content", None) or "")
+            raw_content = str(msg.content or "")
+            tool_calls = list(getattr(msg, "tool_calls", None) or [])
+            return reasoning, raw_content, tool_calls
+
+        reasoning_parts: list[str] = []
+        content_parts: list[str] = []
+        tc_acc: dict[int, dict[str, str]] = {}
+        try:
+            for chunk in response:
+                self._arbiter.ensure_active(token)
+                usage(chunk)
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                delta = choices[0].delta
+                r_piece = getattr(delta, "reasoning_content", None)
+                if r_piece:
+                    r_text = str(r_piece)
+                    reasoning_parts.append(r_text)
+                    if on_event is not None:
+                        on_event(
+                            "stream_delta",
+                            {"turn": turn, "kind": "reasoning", "text": r_text},
+                        )
+                c_piece = getattr(delta, "content", None)
+                if c_piece:
+                    c_text = str(c_piece)
+                    content_parts.append(c_text)
+                    if on_event is not None:
+                        on_event(
+                            "stream_delta",
+                            {"turn": turn, "kind": "content", "text": c_text},
+                        )
+                for tc_delta in getattr(delta, "tool_calls", None) or []:
+                    idx = int(getattr(tc_delta, "index", 0))
+                    entry = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    tc_id = getattr(tc_delta, "id", None)
+                    if tc_id:
+                        entry["id"] = str(tc_id)
+                    fn = getattr(tc_delta, "function", None)
+                    if fn is not None:
+                        fn_name = getattr(fn, "name", None)
+                        if fn_name:
+                            entry["name"] += str(fn_name)
+                        fn_args = getattr(fn, "arguments", None)
+                        if fn_args:
+                            entry["arguments"] += str(fn_args)
+        finally:
+            close_fn = getattr(response, "close", None)
+            if callable(close_fn):
+                close_fn()
+
+        self._arbiter.ensure_active(token)
+        tool_calls = [
+            SimpleNamespace(
+                id=entry["id"],
+                function=SimpleNamespace(name=entry["name"], arguments=entry["arguments"]),
+            )
+            for _, entry in sorted(tc_acc.items())
+        ]
+        return "".join(reasoning_parts), "".join(content_parts), tool_calls
+
     def _run(
         self,
         task: str,
@@ -173,17 +286,10 @@ class OpenAIBrain:
         reply = ""
 
         for turn in range(1, self._config.max_turns + 1):
-            self._arbiter.ensure_active(token)
-            response = self._client.chat.completions.create(
-                model=self._config.model,
-                messages=messages,
-                tools=tools,
+            reasoning, raw_content, tool_calls = self._complete_turn(
+                messages, tools, turn, token, on_event
             )
-            self._arbiter.ensure_active(token)
-            msg = response.choices[0].message
-            reasoning = getattr(msg, "reasoning_content", None) or ""
-            thought = str(msg.content or "").strip()
-            tool_calls = getattr(msg, "tool_calls", None) or []
+            thought = raw_content.strip()
 
             if on_event is not None and (reasoning or thought):
                 on_event("thought", {"turn": turn, "reasoning": reasoning, "content": thought})
@@ -198,24 +304,26 @@ class OpenAIBrain:
                     experience_path=exp_path,
                 )
 
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": msg.content or "",
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            },
-                        }
-                        for tc in tool_calls
-                    ],
-                }
-            )
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": raw_content,
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in tool_calls
+                ],
+            }
+            if reasoning:
+                assistant_msg["reasoning_content"] = reasoning
+            messages.append(assistant_msg)
 
+            interrupted: str | None = None
             for tc in tool_calls:
                 name = str(tc.function.name)
                 args: dict[str, Any] = {}
@@ -227,12 +335,23 @@ class OpenAIBrain:
                     if not isinstance(parsed, dict):
                         raise SomiError("Expected a JSON object")
                     args = parsed
+                    if interrupted and name.rsplit("__", 1)[-1] != "stop_motion":
+                        raise SomiError(
+                            "Skipped queued tool; reassess after " + interrupted,
+                            failure_kind="batch_interrupted",
+                        )
                     result = self._arbiter.dispatch(
                         name, args, actor="brain", priority=Priority.BRAIN, token=token
                     )
                     payload: dict[str, Any] = {"ok": True, "result": result}
+                    fb_reason = extract_reassessment_reason(result)
+                    if fb_reason is not None:
+                        interrupted = fb_reason
                 except SomiError as exc:
                     self._arbiter.ensure_active(token)
+                    fb_reason = extract_reassessment_reason(exc.details)
+                    if fb_reason is not None:
+                        interrupted = fb_reason
                     payload = {"ok": False, "error": exc.to_dict()}
                 recorded_calls.append({"tool": name, "args": args, "payload": payload})
                 if on_event is not None:

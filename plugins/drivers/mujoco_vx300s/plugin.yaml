@@ -1,0 +1,17 @@
+schema: somi.plugin/v1
+id: mujoco_vx300s
+kind: driver
+version: 0.1.0
+name: Trossen ViperX 300S
+summary: Relay-aligned ViperX 300S 6-DOF MuJoCo driver with wrist camera and yaw control
+robots:
+  - id: vx300s
+    embodiment_id: sim_vx300s_v1
+    name: Trossen ViperX 300S
+    robot_type: ViperX 300S
+    dof: 6
+    body: body.yaml
+    interface: interface.yaml
+    entrypoint: backend.py:create_backend
+    assets: [vx300s]
+    summary: Pinned Menagerie 6-DOF arm with gripper yaw, 9-pad contact state, and wrist_cam

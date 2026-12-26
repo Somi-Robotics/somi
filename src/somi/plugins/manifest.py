@@ -1,0 +1,82 @@
+"""Declarative plugin manifest schema (``somi.plugin/v1``)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class RobotContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    embodiment_id: str
+    capabilities: list[str] = Field(default_factory=list)
+    name: str
+    robot_type: str
+    dof: int = Field(ge=1)
+    body: str = "body.yaml"
+    interface: str = "interface.yaml"
+    entrypoint: str
+    assets: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class CapabilityContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    interface: str = "interface.yaml"
+    summary: str = ""
+    builtin_kind: Literal["vision", "experience", "custom"] = "custom"
+    entrypoint: str | None = None
+
+
+class SceneContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    aliases: list[str] = Field(default_factory=list)
+    robots: int = Field(default=1, ge=1)
+    engine: str = "MuJoCo"
+    stage: Literal["ready", "preview"] = "ready"
+    tui_supported: bool = True
+    vision_required: bool = False
+    supports_drive: bool = False
+    assets: list[str] = Field(default_factory=list)
+    summary: str = ""
+    session_entrypoint: str | None = None
+    launch_entrypoint: str | None = None
+    check_entrypoint: str | None = None
+
+
+class DemoContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    robots: int = Field(default=1, ge=1)
+    supports_llm: bool = False
+    options: list[Literal["audit_path", "vision", "task_hints"]] = Field(default_factory=list)
+    default_body: str | None = None
+    assets: list[str] = Field(default_factory=list)
+    summary: str = ""
+    entrypoint: str
+    benchmark_entrypoint: str | None = None
+
+
+class PluginManifest(BaseModel):
+    """Top-level ``plugin.yaml`` contract for built-in and external Somi plugins."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    kind: Literal["driver", "capability", "scene", "bundle"]
+    version: str
+    name: str
+    summary: str = ""
+    robots: list[RobotContribution] = Field(default_factory=list)
+    capabilities: list[CapabilityContribution] = Field(default_factory=list)
+    scenes: list[SceneContribution] = Field(default_factory=list)
+    demos: list[DemoContribution] = Field(default_factory=list)

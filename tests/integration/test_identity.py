@@ -58,9 +58,14 @@ def test_correlation(build, body):
         )
         assert (
             attrs.items()
-            <= ExperienceNote.from_markdown(path.read_text()).meta.model_dump().items()
+            <= ExperienceNote.from_markdown(path.read_text(encoding="utf-8"))
+            .meta.model_dump()
+            .items()
         )
-        assert attrs.items() <= json.loads((rt.space_dir / "audit/runs.jsonl").read_text()).items()
+        assert (
+            attrs.items()
+            <= json.loads((rt.space_dir / "audit/runs.jsonl").read_text(encoding="utf-8")).items()
+        )
         events = rt.audit.read_all()
         assert events and all(attrs.items() <= e.model_dump().items() for e in events)
     with rt.identity.run(task_id="handover") as retry:
@@ -97,7 +102,9 @@ def test_shared_vault_no_cross_replay(build):
         assert not try_replay_cached(**kw, arbiter=rt.arbiter).hit
         assert rt.backend.state()["ee_pos_m"][0] == 0
     assert try_replay_cached(**kw, arbiter=a.arbiter).hit
-    replay = json.loads((a.space_dir / "audit/runs.jsonl").read_text().splitlines()[-1])
+    replay = json.loads(
+        (a.space_dir / "audit/runs.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    )
     assert replay["run_id"] != ids.run_id
     assert replay["run_id"] == a.audit.read_all()[-1].run_id
 
@@ -115,7 +122,7 @@ def test_parallel_scopes(build):
 
 def test_config_and_legacy_data(tmp_path, build):
     old = tmp_path / "vault" / "somi.yaml"
-    old.write_text("schema: somi.vault/v1\n")
+    old.write_text("schema: somi.vault/v1\n", encoding="utf-8")
     first = RobotIdentity.load(old.parent, "arm")
     assert first == RobotIdentity.load(old.parent, "arm")
     assert first.robot_id != RobotIdentity.load(tmp_path, "arm").robot_id

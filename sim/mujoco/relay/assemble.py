@@ -8,7 +8,7 @@ from pathlib import Path
 from fixture import bench
 from road import BASE, DURATION, END, command, drive, paint
 
-ROOT = Path(__file__).resolve().parent
+VENDOR_DIR = Path(__file__).resolve().parent / "vendor"
 BLUE = ".06 .43 .68 1"
 TEAL = ".04 .61 .51 1"
 DARK = ".12 .17 .24 1"
@@ -26,7 +26,7 @@ def part(body, pos, size, color, kind="box", **attrs):
 
 
 def source(file):
-    path = ROOT / "vendor" / file
+    path = VENDOR_DIR / file
     root = ET.parse(path).getroot()
     root.remove(root.find("keyframe"))
     for asset in root.find("asset"):
@@ -270,6 +270,30 @@ def trip(quality="fast"):
         raise RuntimeError("drive check failed")
 
 
+def check_layouts(quality="fast"):
+    import mujoco
+
+    for parked in (False, True):
+        model, data = load(parked, quality=quality)
+        allowed = (
+            {frozenset(("cup", "cart_01")), frozenset(("cup", "peg"))}
+            if parked
+            else {frozenset(("cup", "world")), frozenset(("peg", "world"))}
+        )
+        for _ in range(2000):
+            mujoco.mj_step(model, data)
+            contacts = {
+                frozenset(model.body(model.geom_bodyid[g]).name for g in c.geom)
+                for c in data.contact
+            }
+            if contacts - allowed:
+                raise RuntimeError(f"Unexpected contact at {data.time}: {contacts - allowed}")
+        if contacts != allowed:
+            raise RuntimeError(f"Missing support: {allowed - contacts}")
+        print(f"parked={parked}: 1 s contact check passed")
+    trip(quality)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -294,34 +318,17 @@ if __name__ == "__main__":
             xml.find(".//body[@name='cart_01']").set("pos", numbers((*END, 0)))
         print(ET.tostring(xml, encoding="unicode"))
     elif args.check:
-        import mujoco
-
-        for parked in (False, True):
-            model, data = load(parked, quality=args.quality)
-            allowed = (
-                {frozenset(("cup", "cart_01")), frozenset(("cup", "peg"))}
-                if parked
-                else {frozenset(("cup", "world")), frozenset(("peg", "world"))}
-            )
-            for _ in range(2000):
-                mujoco.mj_step(model, data)
-                contacts = {
-                    frozenset(model.body(model.geom_bodyid[g]).name for g in c.geom)
-                    for c in data.contact
-                }
-                if contacts - allowed:
-                    raise RuntimeError(f"Unexpected contact at {data.time}: {contacts - allowed}")
-            if contacts != allowed:
-                raise RuntimeError(f"Missing support: {allowed - contacts}")
-            print(f"parked={parked}: 1 s contact check passed")
-        trip(args.quality)
+        check_layouts(args.quality)
     elif args.drive:
         import time
 
-        import mujoco.viewer
+        import mujoco
 
+        from somi.hal.viewer_support import launch_passive_viewer, maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=True, script_path=Path(__file__).resolve())
         model, data = load(travel=True, quality=args.quality)
-        with mujoco.viewer.launch_passive(model, data) as viewer:
+        with launch_passive_viewer(model, data) as viewer:
             with viewer.lock():
                 mujoco.mjv_defaultFreeCamera(model, viewer.cam)
             last = time.monotonic()

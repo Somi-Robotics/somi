@@ -1,0 +1,374 @@
+"""Dual Trossen ViperX 300S shared tabletop handover scene and session builder."""
+
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from somi.bus import BusToolRouter, InMemoryBus
+from somi.core.errors import ConfigError
+from somi.core.identity import MountPose
+from somi.hal.shared_world import SharedMuJoCoWorld, StationPose
+from somi.hal.vx300s_backend import _BASE_POS, VX300S_VENDOR_XML, MuJoCoVX300SBackend
+
+if TYPE_CHECKING:
+    from somi.brain import BrainConfig
+    from somi.runtime import SomiRuntime
+    from somi.session import SomiSession
+
+LEFT_STATION = StationPose(origin_xyz=(-0.30, 0.0, 0.0), yaw_rad=0.0)
+RIGHT_STATION = StationPose(origin_xyz=(0.30, 0.0, 0.0), yaw_rad=0.0)
+RED_CUBE_INIT_WORLD = (-0.56, 0.20, 0.026)
+RED_CUBE_HALF_SIZE = (0.080, 0.026, 0.026)
+MIDAIR_HANDOVER_WORLD = (0.0, 0.20, 0.18)
+TRAY_CENTER_WORLD = (0.56, 0.20, 0.005)
+
+_PREFIX_ATTRS = (
+    "name",
+    "class",
+    "childclass",
+    "material",
+    "mesh",
+    "texture",
+    "joint",
+    "joint1",
+    "joint2",
+    "body1",
+    "body2",
+)
+
+
+def _load_prefixed_vx300s(vendor_xml: Path, prefix: str, station: StationPose) -> ET.Element:
+    """Parse unmodified Menagerie vx300s MJCF and prefix all entity names."""
+    if not vendor_xml.exists():
+        raise ConfigError(
+            "Missing VX300S XML. Run: somi asset fetch vx300s",
+            path=str(vendor_xml),
+        )
+    arm = ET.parse(vendor_xml).getroot()
+    kf = arm.find("keyframe")
+    if kf is not None:
+        arm.remove(kf)
+
+    assets = arm.find("asset")
+    if assets is None:
+        assets = ET.SubElement(arm, "asset")
+    asset_dir = vendor_xml.parent / "assets"
+    for item in assets:
+        if "file" in item.attrib:
+            mesh_file = Path(item.attrib["file"])
+            if not (asset_dir / mesh_file).is_file():
+                raise ConfigError(
+                    "Missing VX300S asset. Run: somi asset fetch vx300s",
+                    path=str(asset_dir / mesh_file),
+                )
+            item.set("name", item.attrib.get("name", mesh_file.stem))
+            item.set("file", str(asset_dir / mesh_file))
+
+    for node in arm.iter():
+        for attr in _PREFIX_ATTRS:
+            if attr in node.attrib:
+                node.set(attr, prefix + node.attrib[attr])
+
+    world = arm.find("worldbody")
+    if world is None:
+        raise ConfigError("Invalid vx300s MJCF: missing <worldbody>", path=str(vendor_xml))
+    base = world.find("body")
+    if base is None:
+        raise ConfigError("Invalid vx300s MJCF: missing arm base <body>", path=str(vendor_xml))
+
+    pedestal_world = station.local_to_world_pos(_BASE_POS)
+    base_yaw = station.local_to_world_yaw(math.pi / 2.0)
+    base.set("pos", f"{pedestal_world[0]:.6f} {pedestal_world[1]:.6f} {pedestal_world[2]:.6f}")
+    base.set("euler", f"0 0 {base_yaw:.11f}")
+
+    # First-person wrist camera looking along gripper local +X (toward pinch site).
+    gripper_body = base.find(f".//body[@name='{prefix}gripper_link']")
+    if gripper_body is not None:
+        ET.SubElement(
+            gripper_body,
+            "camera",
+            name=f"{prefix}wrist_cam",
+            pos="0.02 0 0.045",
+            xyaxes="0 -1 0 0 0 1",
+            fovy="62",
+        )
+    return arm
+
+
+@dataclass(frozen=True)
+class HandoverLayout:
+    cube: tuple[float, float, float] = RED_CUBE_INIT_WORLD
+    tray: tuple[float, float, float] = TRAY_CENTER_WORLD
+    cube_yaw: float = 0.0
+    tray_yaw: float = 0.0
+
+
+def build_dual_vx300s_xml(
+    vendor_xml: Path | None = None, *, layout: HandoverLayout = HandoverLayout()
+) -> str:
+    """Build a single shared-tabletop MJCF containing two ViperX 300S arms."""
+    xml_path = VX300S_VENDOR_XML if vendor_xml is None else vendor_xml
+    root = ET.Element("mujoco", model="somi_dual_vx300s_handover")
+    ET.SubElement(root, "compiler", angle="radian")
+    ET.SubElement(
+        root,
+        "option",
+        timestep="0.002",
+        gravity="0 0 -9.81",
+        integrator="implicitfast",
+    )
+    ET.SubElement(root, "statistic", center="0.0 0.14 0.18", extent="1.35")
+
+    visual = ET.SubElement(root, "visual")
+    ET.SubElement(
+        visual,
+        "global",
+        offwidth="1280",
+        offheight="720",
+        azimuth="90",
+        elevation="-32",
+        fovy="45",
+    )
+    ET.SubElement(visual, "quality", shadowsize="512", offsamples="0")
+    ET.SubElement(visual, "headlight", diffuse="0.7 0.7 0.7", ambient="0.34 0.34 0.34")
+
+    assets = ET.SubElement(root, "asset")
+    ET.SubElement(
+        assets,
+        "texture",
+        name="table_grid",
+        type="2d",
+        builtin="checker",
+        rgb1="0.90 0.91 0.93",
+        rgb2="0.82 0.84 0.87",
+        width="512",
+        height="512",
+    )
+    ET.SubElement(
+        assets,
+        "material",
+        name="table_mat",
+        texture="table_grid",
+        texrepeat="8 6",
+        reflectance="0.08",
+    )
+
+    world = ET.SubElement(root, "worldbody")
+    ET.SubElement(
+        world,
+        "light",
+        pos="0 0 2.6",
+        dir="0 0 -1",
+        directional="true",
+        castshadow="false",
+    )
+    # Viewer-only overview camera (never exposed to any robot backend).
+    ET.SubElement(
+        world,
+        "camera",
+        name="overview",
+        pos="0.0 -1.35 0.95",
+        xyaxes="1 0 0 0 0.58 0.81",
+        fovy="46",
+    )
+    ET.SubElement(
+        world,
+        "geom",
+        name="table",
+        type="plane",
+        pos="0 0 0",
+        size="1.6 1.2 0.05",
+        material="table_mat",
+        condim="4",
+        friction="1.5 0.01 0.001",
+    )
+
+    # Target green tray on right arm's far side (unreachable by arm_left).
+    tray = ET.SubElement(
+        world,
+        "body",
+        name="tray",
+        pos=" ".join(map(str, layout.tray)),
+        quat=f"{math.cos(layout.tray_yaw / 2)} 0 0 {math.sin(layout.tray_yaw / 2)}",
+    )
+    ET.SubElement(
+        tray,
+        "geom",
+        name="tray_base",
+        type="box",
+        size="0.12 0.12 0.005",
+        rgba="0.18 0.65 0.35 1",
+        condim="4",
+        friction="1.8 0.01 0.001",
+    )
+
+    # Larger rectangular red block (160 x 52 x 52 mm) so both grippers can co-hold opposite ends.
+    cube = ET.SubElement(
+        world,
+        "body",
+        name="red_cube",
+        pos=" ".join(map(str, layout.cube)),
+        quat=f"{math.cos(layout.cube_yaw / 2)} 0 0 {math.sin(layout.cube_yaw / 2)}",
+    )
+    ET.SubElement(cube, "freejoint", name="red_cube_joint")
+    ET.SubElement(
+        cube,
+        "geom",
+        name="red_cube_geom",
+        type="box",
+        size=f"{RED_CUBE_HALF_SIZE[0]} {RED_CUBE_HALF_SIZE[1]} {RED_CUBE_HALF_SIZE[2]}",
+        mass="0.06",
+        rgba="0.88 0.22 0.22 1",
+        condim="4",
+        friction="2.0 0.01 0.001",
+    )
+
+    for prefix, station in (("arm_left__", LEFT_STATION), ("arm_right__", RIGHT_STATION)):
+        arm = _load_prefixed_vx300s(xml_path, prefix, station)
+        for section in ("asset", "default", "worldbody", "actuator", "contact", "equality"):
+            src = arm.find(section)
+            if src is None:
+                continue
+            dst = root.find(section)
+            if dst is None:
+                dst = ET.SubElement(root, section)
+            dst.extend(list(src))
+
+        # Per-station cameras scoped strictly to each robot's own local workspace.
+        sx, sy, _ = station.origin_xyz
+        ET.SubElement(
+            world,
+            "camera",
+            name=f"{prefix}top_cam",
+            pos=f"{sx:.4f} {sy + 0.14:.4f} 1.05",
+            xyaxes="1 0 0 0 1 0",
+            fovy="54",
+        )
+        ET.SubElement(
+            world,
+            "camera",
+            name=f"{prefix}side_cam",
+            pos=f"{sx:.4f} {sy - 0.82:.4f} 0.45",
+            xyaxes="1 0 0 0 0.45 0.89",
+            fovy="52",
+        )
+
+    ET.indent(root)
+    return ET.tostring(root, encoding="unicode")
+
+
+@dataclass
+class DualVX300SSession:
+    """Two isolated SomiRuntimes sharing one MuJoCo physics world over InMemoryBus."""
+
+    world: SharedMuJoCoWorld
+    bus: InMemoryBus
+    router: BusToolRouter
+    arm_left: SomiRuntime
+    arm_right: SomiRuntime
+
+    def close(self) -> None:
+        self.arm_left.close()
+        self.arm_right.close()
+        self.world.close()
+
+
+def build_dual_vx300s_runtimes(
+    base_space_dir: Path,
+    *,
+    world_id: str = "dual_vx300s_lab",
+    layout: HandoverLayout = HandoverLayout(),
+    vendor_xml: Path | None = None,
+    gui: bool = False,
+    realtime: bool = False,
+    vision: bool = True,
+    max_turns: int = 40,
+    include_task_hints: bool = False,
+    require_brain: bool = False,
+    dotenv_path: Path | None = None,
+) -> DualVX300SSession:
+    """Create a shared dual-ViperX 300S world with two bus-connected SomiRuntimes."""
+    from somi.runtime import SomiRuntime
+
+    xml_str = build_dual_vx300s_xml(vendor_xml, layout=layout)
+    world = SharedMuJoCoWorld.from_xml_string(
+        xml_str, world_id=world_id, gui=gui, realtime=realtime
+    )
+
+    left_backend = MuJoCoVX300SBackend(
+        vendor_xml=vendor_xml,
+        shared_world=world,
+        prefix="arm_left__",
+        station_pose=LEFT_STATION,
+    )
+    right_backend = MuJoCoVX300SBackend(
+        vendor_xml=vendor_xml,
+        shared_world=world,
+        prefix="arm_right__",
+        station_pose=RIGHT_STATION,
+    )
+
+    arm_left = SomiRuntime.build(
+        space_dir=base_space_dir / "arm_left",
+        body="vx300s",
+        vision=vision,
+        max_turns=max_turns,
+        include_task_hints=include_task_hints,
+        require_brain=require_brain,
+        dotenv_path=dotenv_path,
+        robot_id="arm_left",
+        world_id=world_id,
+        backend_override=left_backend,
+        mount_pose=MountPose(
+            xyz_m=LEFT_STATION.origin_xyz, rpy_rad=(0.0, 0.0, LEFT_STATION.yaw_rad)
+        ),
+    )
+    arm_right = SomiRuntime.build(
+        space_dir=base_space_dir / "arm_right",
+        body="vx300s",
+        vision=vision,
+        max_turns=max_turns,
+        include_task_hints=include_task_hints,
+        require_brain=require_brain,
+        dotenv_path=dotenv_path,
+        robot_id="arm_right",
+        world_id=world_id,
+        backend_override=right_backend,
+        mount_pose=MountPose(
+            xyz_m=RIGHT_STATION.origin_xyz, rpy_rad=(0.0, 0.0, RIGHT_STATION.yaw_rad)
+        ),
+    )
+
+    bus = InMemoryBus()
+    arm_left.connect_bus(bus)
+    arm_right.connect_bus(bus)
+    router = BusToolRouter(bus, world_id=world_id, caller_id="coordinator")
+    return DualVX300SSession(
+        world=world,
+        bus=bus,
+        router=router,
+        arm_left=arm_left,
+        arm_right=arm_right,
+    )
+
+
+def handover_session(
+    pair: DualVX300SSession, config: BrainConfig | None, *, client: Any = None
+) -> SomiSession:
+    """Expose scene facts without prescribing a grasp, sequence or assignment."""
+    from somi.session import SomiSession
+
+    return SomiSession.shared(
+        "dual_handover",
+        [pair.arm_left, pair.arm_right],
+        pair.router,
+        pair.close,
+        config,
+        client=client,
+        facts="Shared worktable with a red rectangular block (160 x 52 x 52 mm) "
+        "and a green tray. The station mounts are calibrated in the same simulation frame.",
+    )

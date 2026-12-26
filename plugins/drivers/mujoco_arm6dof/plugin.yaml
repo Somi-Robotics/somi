@@ -1,0 +1,16 @@
+schema: somi.plugin/v1
+id: mujoco_arm6dof
+kind: driver
+version: 0.1.0
+name: Articulated 6-DOF Arm
+summary: Built-in 6-DOF articulated MuJoCo arm with Jacobian DLS IK
+robots:
+  - id: arm6dof
+    embodiment_id: sim_arm6dof_v1
+    name: Articulated 6-DOF Arm
+    robot_type: Articulated Arm
+    dof: 6
+    body: body.yaml
+    interface: interface.yaml
+    entrypoint: backend.py:create_backend
+    summary: Self-built 6-DOF articulated tabletop manipulator with dual cameras

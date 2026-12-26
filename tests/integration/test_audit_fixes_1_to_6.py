@@ -93,7 +93,9 @@ def test_fix3_granular_pending_approve_and_reject(tmp_path: Path) -> None:
     assert len(engine.search("lesson")["matches"]) == 1
 
 
-def test_fix4_cartesian_side_cam_and_holding_object_symmetry(tmp_path: Path) -> None:
+def test_fix4_cartesian_side_cam_and_holding_object_symmetry(
+    tmp_path: Path, require_offscreen_gl: None
+) -> None:
     rt = SomiRuntime.build(space_dir=tmp_path / "space", body="cartesian", require_brain=False)
     try:
         side = rt.arbiter.dispatch("detect_objects_vision", {"camera": "side_cam"})

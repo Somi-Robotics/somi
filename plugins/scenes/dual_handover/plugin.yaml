@@ -1,0 +1,27 @@
+schema: somi.plugin/v1
+id: scene_dual_handover
+kind: scene
+version: 0.1.0
+name: Dual ViperX 300S Mid-Air Handover
+summary: Two ViperX 300S arms sharing one MuJoCo world with a 160 mm red block and no center tray
+scenes:
+  - id: dual_handover
+    aliases: [dual_vx300s]
+    robots: 2
+    engine: MuJoCo
+    stage: ready
+    tui_supported: true
+    vision_required: true
+    assets: [vx300s]
+    summary: Dual ViperX 300S shared tabletop scene for mid-air cooperative handover
+    session_entrypoint: scene.py:build_session
+    launch_entrypoint: scene.py:launch
+    check_entrypoint: scene.py:check
+demos:
+  - id: dual_handover
+    robots: 2
+    supports_llm: true
+    assets: [vx300s]
+    entrypoint: scene.py:run_demo
+    benchmark_entrypoint: scene.py:benchmark
+    summary: Scripted or LLM dual-arm pure-vision mid-air block handover

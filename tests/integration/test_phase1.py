@@ -154,7 +154,7 @@ def test_failed_task(tmp_path):
         tool_calls=[observe(), dict(tool="move_to_pose", args={}, payload=dict(ok=False))],
         summary="FAILED",
     )
-    assert "outcome: success" not in p.read_text()
+    assert "outcome: success" not in p.read_text(encoding="utf-8")
 
 
 def test_context(tmp_path):
@@ -257,11 +257,11 @@ def test_restore_only_missing_files(tmp_path):
     vault = tmp_path / "vault"
     assert runner.invoke(app, ["init", str(vault)]).exit_code == 0
     charter = vault / "charter.yaml"
-    charter.write_text("custom")
+    charter.write_text("custom", encoding="utf-8")
     assert runner.invoke(app, ["init", str(vault), "--force"]).exit_code == 0
-    assert charter.read_text() == "custom"
+    assert charter.read_text(encoding="utf-8") == "custom"
     assert runner.invoke(app, ["init", str(tmp_path), "--force"]).exit_code != 0
-    assert charter.read_text() == "custom"
+    assert charter.read_text(encoding="utf-8") == "custom"
 
 
 def test_changed_note_not_replayed(robot, tmp_path):
@@ -273,7 +273,7 @@ def test_changed_note_not_replayed(robot, tmp_path):
         ],
     )
     approve_experience(path)
-    path.write_text(path.read_text().replace("x: 0.1", "x: 0.2"))
+    path.write_text(path.read_text(encoding="utf-8").replace("x: 0.1", "x: 0.2"), encoding="utf-8")
     assert not try_replay_cached(**kw, arbiter=setup_robot(robot)).hit
     assert robot.state()["ee_pos_m"][0] == 0
 

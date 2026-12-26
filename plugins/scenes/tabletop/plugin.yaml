@@ -1,0 +1,32 @@
+schema: somi.plugin/v1
+id: scene_tabletop
+kind: scene
+version: 0.1.0
+name: Single-Arm Tabletop Scene
+summary: Standard single-arm MuJoCo tabletop pick-and-place scene and demos
+scenes:
+  - id: tabletop
+    robots: 1
+    engine: MuJoCo
+    stage: ready
+    tui_supported: true
+    vision_required: false
+    summary: Single tabletop robot with cubes, cup, divider, and green tray
+    session_entrypoint: scene.py:build_session
+    launch_entrypoint: scene.py:launch
+    check_entrypoint: scene.py:check
+demos:
+  - id: pick_place
+    robots: 1
+    supports_llm: true
+    options: [audit_path, vision, task_hints]
+    default_body: vx300s
+    entrypoint: scene.py:run_pick_place_demo
+    summary: Scripted or LLM single-arm tabletop pick-and-place through Guard & Arbiter
+  - id: llm_pick_place
+    robots: 1
+    supports_llm: true
+    options: [audit_path, vision, task_hints]
+    default_body: vx300s
+    entrypoint: scene.py:run_llm_pick_place_demo
+    summary: Natural-language single-arm pick-and-place with optional zero-hint mode

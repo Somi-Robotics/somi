@@ -1,0 +1,518 @@
+"""Integration tests for dual ViperX 300S mid-air handover in one MuJoCo world (N04)."""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+
+import mujoco
+import pytest
+
+from somi.core.errors import GuardRejectionError, PluginError
+from somi.hal.dual_vx300s_scene import (
+    LEFT_STATION,
+    MIDAIR_HANDOVER_WORLD,
+    RED_CUBE_INIT_WORLD,
+    RIGHT_STATION,
+    TRAY_CENTER_WORLD,
+    build_dual_vx300s_runtimes,
+)
+from somi.hal.vx300s_backend import VX300S_VENDOR_XML
+
+pytestmark = pytest.mark.skipif(
+    not VX300S_VENDOR_XML.exists(),
+    reason="VX300S vendor assets not downloaded (run sim/mujoco/relay/fetch.py --model vx300s)",
+)
+
+
+def _read_audit_events(path: Path) -> list[dict[str, object]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def test_single_arm_cannot_complete_cross_station_transfer(tmp_path: Path) -> None:
+    session = build_dual_vx300s_runtimes(tmp_path / "vault")
+    try:
+        # No middle handover pad in mid-air relay scene.
+        pad_id = mujoco.mj_name2id(session.world.model, mujoco.mjtObj.mjOBJ_BODY, "handover_pad")
+        assert pad_id < 0
+
+        tray_in_left = LEFT_STATION.world_to_local_pos(TRAY_CENTER_WORLD).tolist()
+        cube_in_right = RIGHT_STATION.world_to_local_pos(RED_CUBE_INIT_WORLD).tolist()
+        left_check = session.router.dispatch(
+            "arm_left__check_reachability",
+            {"x": tray_in_left[0], "y": tray_in_left[1], "z": 0.08},
+        )
+        right_check = session.router.dispatch(
+            "arm_right__check_reachability",
+            {"x": cube_in_right[0], "y": cube_in_right[1], "z": 0.08},
+        )
+        assert left_check["reachable"] is False
+        assert right_check["reachable"] is False
+
+        # No God's-eye global camera or ground-truth object listing in shared worlds.
+        with pytest.raises(PluginError, match="unauthorized camera"):
+            session.arm_left.backend.render_rgbd(camera="overview")  # type: ignore[attr-defined]
+        with pytest.raises(PluginError, match="disabled in shared worlds"):
+            session.arm_left.backend.execute("get_scene_objects", {})
+    finally:
+        session.close()
+
+
+def test_peer_collision_preflight_blocks_same_end_midair_grasp(tmp_path: Path) -> None:
+    session = build_dual_vx300s_runtimes(tmp_path / "vault")
+    try:
+        mid_l = LEFT_STATION.world_to_local_pos(
+            (MIDAIR_HANDOVER_WORLD[0] - 0.048, MIDAIR_HANDOVER_WORLD[1], MIDAIR_HANDOVER_WORLD[2])
+        ).tolist()
+        same_end_r = RIGHT_STATION.world_to_local_pos(
+            (MIDAIR_HANDOVER_WORLD[0] - 0.048, MIDAIR_HANDOVER_WORLD[1], MIDAIR_HANDOVER_WORLD[2])
+        ).tolist()
+        free_end_r = RIGHT_STATION.world_to_local_pos(
+            (MIDAIR_HANDOVER_WORLD[0] + 0.048, MIDAIR_HANDOVER_WORLD[1], MIDAIR_HANDOVER_WORLD[2])
+        ).tolist()
+
+        session.router.dispatch(
+            "arm_left__move_to_pose",
+            {
+                "x": mid_l[0],
+                "y": mid_l[1],
+                "z": mid_l[2],
+                "speed_scale": 0.45,
+                "yaw_rad": math.pi / 2,
+            },
+            task_id="task_peer_col",
+        )
+        # Targeting the exact same spot as arm_left's gripper must be rejected before motion.
+        with pytest.raises(GuardRejectionError) as exc_info:
+            session.router.dispatch(
+                "arm_right__move_to_pose",
+                {
+                    "x": same_end_r[0],
+                    "y": same_end_r[1],
+                    "z": same_end_r[2],
+                    "speed_scale": 0.45,
+                    "yaw_rad": math.pi / 2,
+                },
+                task_id="task_peer_col",
+            )
+        assert exc_info.value.rule == "coordination.peer_collision_risk"
+        details = exc_info.value.details
+        assert details["own_link"].startswith("arm_right__")
+        assert details["peer_link"].startswith("arm_left__")
+        assert details["frame"] == "base_link" and len(details["contact_m"]) == 3
+
+        # Targeting the free opposite end of the 160 mm block is allowed.
+        res = session.router.dispatch(
+            "arm_right__move_to_pose",
+            {
+                "x": free_end_r[0],
+                "y": free_end_r[1],
+                "z": free_end_r[2],
+                "speed_scale": 0.45,
+                "yaw_rad": math.pi / 2,
+            },
+            task_id="task_peer_col",
+        )
+        assert res["estopped"] is False
+    finally:
+        session.close()
+
+
+def test_shared_zone_mutex_blocks_peer_when_zone_registered(tmp_path: Path) -> None:
+    session = build_dual_vx300s_runtimes(tmp_path / "vault")
+    try:
+        zone_id = "explicit_zone"
+        session.world.zones.register(zone_id, (-0.13, 0.05, 0.0), (0.13, 0.32, 0.45))
+        hl = LEFT_STATION.world_to_local_pos(MIDAIR_HANDOVER_WORLD).tolist()
+        hr = RIGHT_STATION.world_to_local_pos(MIDAIR_HANDOVER_WORLD).tolist()
+
+        session.router.dispatch(
+            "arm_left__move_to_pose",
+            {"x": hl[0], "y": hl[1], "z": 0.16, "speed_scale": 0.45},
+            task_id="task_mutex",
+        )
+        assert session.world.zones.owner(zone_id) == "arm_left"
+
+        with pytest.raises(GuardRejectionError) as exc_info:
+            session.router.dispatch(
+                "arm_right__move_to_pose",
+                {"x": hr[0], "y": hr[1], "z": 0.16, "speed_scale": 0.45},
+                task_id="task_mutex",
+            )
+        assert exc_info.value.rule == "coordination.shared_zone_conflict"
+
+        session.router.dispatch(
+            "arm_left__move_to_pose",
+            {"x": -0.10, "y": 0.12, "z": 0.24, "speed_scale": 0.45},
+            task_id="task_mutex",
+        )
+        assert session.world.zones.owner(zone_id) is None
+
+        session.router.dispatch(
+            "arm_right__move_to_pose",
+            {"x": hr[0], "y": hr[1], "z": 0.16, "speed_scale": 0.45},
+            task_id="task_mutex",
+        )
+        assert session.world.zones.owner(zone_id) == "arm_right"
+    finally:
+        session.close()
+
+
+def test_dual_vx300s_midair_physical_handover_end_to_end(
+    tmp_path: Path, require_offscreen_gl: None
+) -> None:
+    examples_dir = str(Path(__file__).resolve().parents[2] / "examples")
+    if examples_dir not in sys.path:
+        sys.path.insert(0, examples_dir)
+    from dual_vx300s_handover import run_scripted_handover
+
+    from somi.demos.handover_score import HandoverJudge
+
+    session = build_dual_vx300s_runtimes(tmp_path / "vault")
+    try:
+        judge = HandoverJudge(session.world)
+        session.world.tick_observer = judge.observe
+        res = run_scripted_handover(session, task_id="task_handover_midair_e2e")
+        score = judge.score()
+        assert score["physical_pass"], score
+        assert list(score["grip_ticks"]) == ["left", "both", "right"]
+        assert res["min_handover_z_m"] > 0.13
+        assert res["xy_err_m"] < 0.025
+        assert abs(res["final_yaw_err_deg"]) < 5.0
+        assert 0.025 <= res["final_world_pos"][2] <= 0.045
+    finally:
+        session.close()
+
+
+def test_concurrent_shared_world_motion_and_takeover_chained_pause(tmp_path: Path) -> None:
+    session = build_dual_vx300s_runtimes(tmp_path / "vault")
+    try:
+        task_id = "task_shared_01"
+        started_left = Event()
+        started_right = Event()
+
+        def move_left() -> None:
+            started_left.set()
+            session.router.dispatch(
+                "arm_left__move_to_pose",
+                {"x": -0.24, "y": 0.16, "z": 0.10, "speed_scale": 0.1},
+                task_id=task_id,
+            )
+
+        def move_right() -> None:
+            started_right.set()
+            session.router.dispatch(
+                "arm_right__move_to_pose",
+                {"x": 0.24, "y": 0.16, "z": 0.10, "speed_scale": 0.1},
+                task_id=task_id,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_left = pool.submit(move_left)
+            f_right = pool.submit(move_right)
+            assert started_left.wait(timeout=2.0)
+            assert started_right.wait(timeout=2.0)
+            tick_before = session.world.tick
+            deadline = time.monotonic() + 2.0
+            while session.world.tick < tick_before + 10 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            session.arm_left.arbiter.takeover("operator estop")
+
+            with pytest.raises((GuardRejectionError, PluginError), match=r"(?i)cancel|preempt"):
+                f_left.result(timeout=5.0)
+            with pytest.raises((GuardRejectionError, PluginError), match=r"(?i)cancel|preempt"):
+                f_right.result(timeout=5.0)
+
+        assert session.arm_left.arbiter.human_active is True
+        events_right = _read_audit_events(
+            tmp_path / "vault" / "arm_right" / "audit" / "session.jsonl"
+        )
+        assert any(
+            ev.get("event_type") == "peer_pause" and ev.get("task_id") == task_id
+            for ev in events_right
+        )
+
+        with pytest.raises(GuardRejectionError) as exc_info:
+            session.router.resume_task(task_id)
+        assert exc_info.value.rule == "bus.peer_human_active"
+
+        session.arm_left.arbiter.release()
+        with pytest.raises(GuardRejectionError):
+            session.router.dispatch("arm_right__get_body_state", {}, task_id=task_id)
+        resumed = session.router.resume_task(task_id)
+        assert resumed["arm_right"] is True
+        st = session.router.dispatch("arm_right__get_body_state", {}, task_id=task_id)
+        assert st["robot_id"] == "arm_right"
+    finally:
+        session.close()
+
+
+def test_shared_session_prompt_tools_and_run_binding(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from somi.brain import BrainConfig
+    from somi.hal.dual_vx300s_scene import handover_session
+
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "")
+    pair = build_dual_vx300s_runtimes(tmp_path / "pair")
+    client = Mock()
+    calls = [
+        SimpleNamespace(
+            id=name, function=SimpleNamespace(name=name + "__get_body_state", arguments="{}")
+        )
+        for name in ("arm_left", "arm_right")
+    ]
+    client.chat.completions.create.side_effect = [
+        SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=calls))]
+        ),
+        SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[]))]
+        ),
+    ]
+    session = handover_session(pair, BrainConfig(api_key="mock"), client=client)
+    try:
+        prompt = session.brain.build_system_prompt()
+        assert (
+            "Task hint" not in prompt and "left releases" not in prompt and "divider" not in prompt
+        )
+        assert "arm_left" in prompt and "arm_right" in prompt
+        ids = session.identity.new_run()
+        with session.task(ids, session.token):
+            result = session.brain.run("inspect")
+        assert len(result.tool_calls) == 2 and all(t["payload"]["ok"] for t in result.tool_calls)
+        for rt in (pair.arm_left, pair.arm_right):
+            assert rt.arbiter.active_task_id is None
+            assert any(
+                (e.task_id, e.run_id, e.robot_id)
+                == (ids.task_id, ids.run_id, rt.identity.robot.robot_id)
+                for e in rt.audit.read_all()
+            )
+        with pytest.raises(GuardRejectionError, match="Expired"):
+            pair.router.dispatch(
+                "arm_left__get_body_state", {}, task_id=ids.task_id, bound_run_id=ids.run_id
+            )
+    finally:
+        session.close()
+
+
+def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from somi.brain import BrainConfig
+    from somi.cli.tui import SomiTUI
+    from somi.hal.dual_vx300s_scene import handover_session
+
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "")
+    pair = build_dual_vx300s_runtimes(tmp_path / "pair")
+    started, release = Event(), Event()
+    client = Mock()
+
+    def delayed_reply(**kwargs):
+        started.set()
+        assert release.wait(8)
+        call = SimpleNamespace(
+            id="stale", function=SimpleNamespace(name="arm_left__get_body_state", arguments="{}")
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[call]))]
+        )
+
+    client.chat.completions.create.side_effect = delayed_reply
+    session = handover_session(pair, BrainConfig(api_key="mock"), client=client)
+    app = SomiTUI.from_session(session, model_name="mock")
+
+    async def run():
+        async with app.run_test(size=(125, 42)) as pilot:
+            for command in (
+                "/scene",
+                "/robots",
+                "/sensors arm_right",
+                "/body arm_left",
+                "/focus arm_right",
+            ):
+                app._execute_command(command)
+            assert session.focus == "arm_right"
+            app._execute_command("/model provider/fast")
+            token = session.token
+            app._execute_command("inspect")
+            assert await asyncio.to_thread(started.wait, 4)
+            assert client.chat.completions.create.call_args.kwargs["model"] == "provider/fast"
+            await pilot.press("f6", "f6")
+            assert session.focus == "arm_right" and session.token is token
+            task_id = pair.arm_left.arbiter.active_task_id
+            assert task_id and task_id == pair.arm_right.arbiter.active_task_id
+            await pilot.press("f2")
+            assert pair.arm_right.arbiter.human_active and not pair.arm_left.arbiter.human_active
+            assert token.is_set() and session.paused == task_id
+            assert any(
+                e.event_type == "peer_pause" and e.task_id == task_id
+                for e in pair.arm_left.audit.read_all()
+            )
+            await pilot.press("f3")
+            assert not session.human_active and session.paused == task_id
+            release.set()
+            await asyncio.wait_for(app.workers.wait_for_complete(), timeout=4)
+            assert not any(e.event_type == "tool_call" for e in pair.arm_left.audit.read_all())
+            app._execute_command("/resume")
+            assert not session.paused and not session.token.is_set()
+            with pytest.raises(GuardRejectionError):
+                session.ensure_active(token)
+            app._execute_command("/takeover all")
+            assert all(m.arbiter.human_active for m in session.members.values())
+            await pilot.press("f3")
+            assert not session.human_active
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(asyncio.wait_for(run(), timeout=15))
+    finally:
+        release.set()
+        loop.close()
+        session.close()
+
+
+@pytest.mark.parametrize("force_loss", [True, False])
+def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, force_loss: bool) -> None:
+    pair = build_dual_vx300s_runtimes(tmp_path)
+
+    def move(side: str, x: float, y: float, z: float, speed: float = 0.3):
+        return pair.router.dispatch(
+            f"arm_{side}__move_to_pose",
+            dict(x=x, y=y, z=z, yaw_rad=1.5708, speed_scale=speed),
+            task_id="contact",
+        )
+
+    def grip(side: str, state: str):
+        return pair.router.dispatch(
+            f"arm_{side}__set_gripper",
+            dict(state=state, force_limit=25 if state == "close" else 20),
+            task_id="contact",
+        )
+
+    try:
+        g = pair.arm_left.backend.get_body_state()["gripper"]
+        assert g["collision_bounds_pinch"]["left_finger_link"]["max_m"][0] == pytest.approx(
+            0.03638, abs=0.0001
+        )
+        grip("left", "open")
+        move("left", -0.325, 0.199, 0.12)
+        move("left", -0.325, 0.199, 0.026, 0.2)
+        grip("left", "close")
+        move("left", -0.325, 0.199, 0.2)
+        move("left", 0.235, 0.2, 0.2)
+        grip("right", "open")
+        move("right", -0.22, 0.2, 0.3)
+        move("right", -0.22, 0.199, 0.162, 0.2)
+        grasp = grip("right", "close")["grasp_state"]
+        assert grasp["contact"] == "bilateral"
+        assert grasp["contact_shift_m"] == {"left": 0, "right": 0}
+        assert set(grasp["pad_x_range_m"]) == {"left", "right"}
+        if force_loss:
+            # Place the block at the distal pad in pinch coordinates without
+            # stepping time. Restore the physical grasp before testing loss.
+            world = pair.world
+            saved = world.data.qpos.copy()
+            pinch = world.data.site("arm_right__pinch")
+            joint = world.data.joint("red_cube_joint")
+            joint.qpos[:3] = pinch.xpos + pinch.xmat.reshape(3, 3)[:, 0] * 0.060
+            joint.qpos[3:] = [1, 0, 0, 0]
+            for side in ("left", "right"):
+                world.data.joint(f"arm_right__{side}_finger").qpos[:] *= 0.9
+            mujoco.mj_forward(world.model, world.data)
+            tip = pair.arm_right.backend.get_body_state()["gripper"]["grasp_state"]
+            assert tip["contact"] == "bilateral" and tip["stability"] == "tip_only", tip
+            world.data.qpos[:] = saved
+            mujoco.mj_forward(world.model, world.data)
+        grip("left", "open")
+        if force_loss:
+            # Inject a dropped block during peer motion. Natural slip timing varies
+            # across solvers, so hold the grip and disturb only the free object.
+            world = pair.world
+            start = world.tick
+
+            def dislodge(tick: int) -> None:
+                if tick == start + 10:
+                    world.data.joint("red_cube_joint").qpos[2] = 0.03
+                    world.data.joint("red_cube_joint").qvel[:] = 0
+
+            world.tick_observer = dislodge
+            with pytest.raises(PluginError) as exc:
+                move("left", -0.3, 0.2, 0.3)
+            assert exc.value.details["failure_kind"] == "grasp_lost"
+            assert exc.value.details["robot_id"] == "arm_right"
+            assert pair.arm_left.backend.get_body_state()["motion"]["estopped"]
+        else:
+            assert grasp["stability"] == "unknown"
+            move("left", -0.3, 0.2, 0.3)
+            carried = move("right", 0.333, 0.2, 0.25)
+            assert any(carried["grasp_state"]["contact_shift_m"].values())
+            assert (
+                pair.arm_right.backend.get_body_state()["gripper"]["holding_object"] == "red_cube"
+            )
+            assert pair.world.body_world_pos("red_cube")[2] > 0.15
+    finally:
+        pair.close()
+
+
+def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from typer.testing import CliRunner
+
+    from somi.cli.main import app
+    from somi.memory.experience_engine import KnowledgeEntry, TopicDocument
+
+    monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "fake-key")
+    monkeypatch.delenv("SOMI_ENV_FILE", raising=False)
+    client = MagicMock()
+    monkeypatch.setattr("openai.OpenAI", client)
+    create = client.return_value.__enter__.return_value.chat.completions.create
+    create.side_effect = lambda **kwargs: iter(
+        [
+            SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="完成"))]),
+            SimpleNamespace(choices=[], usage=SimpleNamespace(total_tokens=27)),
+        ]
+    )
+    space = tmp_path / "source"
+    args = ["demo", "test", "dual_handover", "--compare", "--space", str(space), "--model", "flash"]
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 2
+    assert not create.called
+    rel = Path("arm_left/experience/grasping.md")
+    source = space / "scenes/dual_handover" / rel
+    source.parent.mkdir(parents=True)
+    content = TopicDocument(
+        "grasping",
+        "grasping",
+        [
+            KnowledgeEntry("a", "approved-tip", status="reviewed", human_approved=True),
+            KnowledgeEntry("b", "pending-tip"),
+        ],
+    ).to_markdown()
+    source.write_text(content, encoding="utf-8")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1 and create.call_count == 2, result.output
+    path = next((tmp_path / "home").rglob("report.json"))
+    assert "fake-key" not in path.read_text(encoding="utf-8")
+    a, b = json.loads(path.read_text(encoding="utf-8"))["trials"]
+    assert a["layout"] == b["layout"]
+    for row in (a, b):
+        assert row["model_completed"] and not row["passed"]
+        assert "midair" in row["failed"] and row["tokens"] == 27
+    assert not (path.parent / a["case"] / rel).exists()
+    notes = (path.parent / b["case"] / rel).read_text(encoding="utf-8")
+    assert "approved-tip" in notes and "pending-tip" not in notes
+    assert source.read_text(encoding="utf-8") == content

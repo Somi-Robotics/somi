@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from threading import Event
@@ -17,7 +19,6 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import (
     Button,
-    Footer,
     Header,
     Input,
     OptionList,
@@ -28,30 +29,45 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option
 
+from somi import i18n
 from somi.arbiter import Arbiter, Priority
 from somi.brain import OpenAIBrain
 from somi.core.errors import SomiError
+from somi.core.feedback import extract_reassessment_reason
 from somi.core.identity import RunIds
+from somi.core.models import aliases
 from somi.guard import Charter
 from somi.hal import RobotBackend
+from somi.i18n import t
 from somi.memory import ExperienceEngine, MemoryStore
-from somi.reflect import reflect_and_save, try_replay_cached
+from somi.reflect import reflect_and_save
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
 from somi.runtime import handle_review_command
+from somi.session import Member, SomiSession
 
 # (command, description, auto_run_on_select)
 _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
-    ("/takeover", "Human takeover & E-Stop / 人工抢占急停", True),
-    ("/release", "Release control to AI / 交回自主控制权", True),
-    ("/caches", "List trajectories / 查看轨迹与审批状态", True),
-    ("/pending", "Inspect pending knowledge & cache / 查看待审经验", True),
-    ("/approve ", "Approve topic/id, cache:ID or all knowledge / 按ID或all批准", False),
-    ("/reject ", "Reject topic/id or cache:ID / 按ID或cache拒绝", False),
-    ("/nudge ", "Manual nudge: /nudge dx dy dz (m) / 手动微调", False),
-    ("/copy", "Copy entire session transcript / 复制整个会话", True),
-    ("/clear", "Clear chat log / 清空对话记录", True),
-    ("/quit", "Exit Somi TUI / 退出界面", True),
+    ("/takeover", "cmd.takeover", True),
+    ("/release", "cmd.release", True),
+    ("/robots", "cmd.robots", True),
+    ("/scene", "cmd.scene", True),
+    ("/focus ", "cmd.focus", False),
+    ("/body", "cmd.body", True),
+    ("/sensors", "cmd.sensors", True),
+    ("/resume", "cmd.resume", True),
+    ("/caches", "cmd.caches", True),
+    ("/pending", "cmd.pending", True),
+    ("/approve ", "cmd.approve", False),
+    ("/reject ", "cmd.reject", False),
+    ("/nudge ", "cmd.nudge", False),
+    ("/copy", "cmd.copy", True),
+    ("/clear", "cmd.clear", True),
+    ("/quit", "cmd.quit", True),
+    ("/help", "cmd.help", True),
+    ("/model ", "cmd.model", False),
+    ("/lang ", "cmd.lang", False),
+    ("/sidebar", "cmd.sidebar", True),
 )
 
 _CSS = """
@@ -61,8 +77,8 @@ Screen {
 }
 
 #status-bar {
-    height: 1;
-    padding: 0 2;
+    height: 2;
+    padding: 0 1;
     background: $primary-background;
     color: $text;
 }
@@ -72,7 +88,8 @@ Screen {
 }
 
 #sidebar {
-    width: 42;
+    width: 36%;
+    max-width: 46;
     min-width: 32;
     border-right: tall $primary;
     background: $panel;
@@ -83,6 +100,13 @@ Screen {
     layout: vertical;
 }
 
+#welcome {
+    height: auto;
+    padding: 1 2;
+    border-left: thick $accent;
+    background: $panel;
+    margin: 0 0 1 0;
+}
 #chat-scroll {
     height: 1fr;
     padding: 1 2;
@@ -114,7 +138,7 @@ Screen {
 #slash-menu {
     display: none;
     height: auto;
-    max-height: 10;
+    max-height: 45%;
     margin: 0 1;
     border: tall $primary;
     background: $panel;
@@ -126,6 +150,14 @@ Screen {
     border: tall $accent;
 }
 
+#keys, #command-guide {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
+#keys { background: $panel; }
+#command-guide { margin: 0 1; }
+#guard-info, #memory-info { overflow-y: auto; height: 1fr; }
 .info-box {
     padding: 1;
 }
@@ -138,44 +170,69 @@ class SomiTUI(App[None]):
     TITLE = "Somi Robotics"
     CSS = _CSS
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("f2", "takeover", "Takeover (E-Stop)", show=True),
+        Binding("f1", "help", "Help"),
+        Binding("f6", "language", "Language"),
+        Binding("f8", "sidebar", "Panel"),
+        Binding("f2", "takeover", "Takeover", show=True),
         Binding("f3", "release", "Release", show=True),
         Binding("f4", "approve", "Approve Exp", show=True),
         Binding("f10", "quit", "Quit", show=True),
         Binding("ctrl+c", "quit", "Quit", show=False),
     ]
 
+    @classmethod
+    def from_session(
+        cls, session: SomiSession, *, model_name: str, vision_mode: bool = True
+    ) -> SomiTUI:
+        return cls(session=session, model_name=model_name, vision_mode=vision_mode)
+
     def __init__(
         self,
         *,
-        backend: RobotBackend,
-        registry: CapabilityRegistry,
-        charter: Charter,
-        arbiter: Arbiter,
-        memory: MemoryStore,
-        brain: OpenAIBrain | None,
-        space_dir: Path,
+        backend: RobotBackend | None = None,
+        registry: CapabilityRegistry | None = None,
+        charter: Charter | None = None,
+        arbiter: Arbiter | None = None,
+        memory: MemoryStore | None = None,
+        brain: OpenAIBrain | None = None,
+        session: SomiSession | None = None,
+        space_dir: Path | None = None,
         model_name: str,
         vision_mode: bool,
         gui: bool = False,
     ) -> None:
         super().__init__()
-        self._backend = backend
-        self._cap_registry = registry
-        self._charter = charter
-        self._arbiter = arbiter
-        self._memory = memory
-        self._exp_engine = ExperienceEngine(space_dir, embodiment_id=backend.embodiment_id)
-        self._traj_dir = space_dir / "cache" / "trajectories"
-        self._brain = brain
-        self._space_dir = space_dir
+        if session is None:
+            # Preserve the original single-body construction API.
+            if (
+                backend is None
+                or arbiter is None
+                or charter is None
+                or registry is None
+                or space_dir is None
+            ):
+                raise ValueError("Supply a session or the single-robot dependencies")
+            engine = ExperienceEngine(
+                space_dir, embodiment_id=backend.embodiment_id, identity=arbiter.identity
+            )
+            session = SomiSession(
+                [Member(backend, arbiter, charter, space_dir, engine)],
+                registry,
+                backend.close,
+                scene=backend.embodiment_id,
+                brain=brain,
+            )
+        self.session = session
+        self._cap_registry = session.registry
+        self._brain = session.brain
         self._model_name = model_name
         self._vision_mode = vision_mode
-        self._gui = gui
         self._last_note_path: Path | None = None
         self._nudging = False
         self._current_ids: RunIds | None = None
         self._current_task = "Manual control"
+        self._started = 0.0
+        self._panel_override: bool | None = None
         self._busy = False
         self._session_lines: list[str] = []
         self._turn_transcripts: dict[int, list[str]] = {}
@@ -186,27 +243,65 @@ class SomiTUI(App[None]):
         yield Static(self._status_text(), id="status-bar")
         with Horizontal(id="main-split"):
             with Vertical(id="sidebar"), TabbedContent():
-                with TabPane("Plugins & Tools", id="tab-plugins"):
-                    yield Tree("Loaded Plugins", id="plugin-tree")
-                with TabPane("Guard", id="tab-guard"):
+                with TabPane(t("tui.tools"), id="tab-plugins"):
+                    yield Tree(t("tui.tree"), id="plugin-tree")
+                with TabPane(t("tui.guard"), id="tab-guard"):
                     yield Static(self._guard_summary(), id="guard-info", classes="info-box")
-                with TabPane("Memory", id="tab-memory"):
+                with TabPane(t("tui.memory"), id="tab-memory"):
                     yield Static(self._memory_summary(), id="memory-info", classes="info-box")
             with Vertical(id="workspace"):
-                yield VerticalScroll(id="chat-scroll")
+                with VerticalScroll(id="chat-scroll"):
+                    yield Static(self._welcome(), id="welcome")
+                yield Static(t("tui.guide"), id="command-guide")
                 yield OptionList(id="slash-menu")
                 yield Input(
-                    placeholder="Type a task or '/' for commands...",
+                    placeholder=t("tui.prompt"),
                     id="prompt-input",
                 )
-        yield Footer()
+        yield Static(t("tui.keys"), id="keys")
+
+    def _welcome(self) -> str:
+        rows = [
+            f"[bold cyan]{t('tui.start')}[/]   "
+            f"{t('tui.tool_count', n=len(self._cap_registry.list_tools()))}"
+        ]
+        for name, member in self.session.members.items():
+            rows.append(f"  {escape(name)}  ·  [dim]{escape(member.backend.embodiment_id)}[/]")
+        rows.append("")
+        rows.append(f"[cyan]/robots   /body   /sensors[/]   {t('tui.try')}")
+        if self._brain:
+            rows.append(f"[cyan]/model flash[/]   {t('tui.choose')}")
+        rows.append(f"[cyan]/help[/]   {t('tui.shortcuts')}")
+        if self.session.router:
+            rows.append(t("tui.safety_hint"))
+        return "\n".join(rows)
 
     def _copy_text(self, text: str) -> None:
         self.copy_to_clipboard(text)
+        if sys.platform == "darwin":
+            pbcopy = shutil.which("pbcopy")
+            if pbcopy:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run([pbcopy], input=text.encode("utf-8"), check=False, timeout=2)
+                return
         clip = shutil.which("clip.exe")
         if clip:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 subprocess.run([clip], input=text.encode("utf-16le"), check=False, timeout=2)
+
+    def _update_live_stream(self, markup: str) -> None:
+        scroll = self.query_one("#chat-scroll", VerticalScroll)
+        existing = self.query("#live-stream-entry")
+        if existing:
+            widget = existing.first(Static)
+            widget.update(markup)
+        else:
+            scroll.mount(Static(markup, markup=True, id="live-stream-entry", classes="chat-entry"))
+        scroll.scroll_end(animate=False)
+
+    def _clear_live_stream(self) -> None:
+        for widget in self.query("#live-stream-entry"):
+            widget.remove()
 
     def _append_log(
         self, markup: str, *, plain: str | None = None, turn_id: int | None = None
@@ -221,7 +316,7 @@ class SomiTUI(App[None]):
 
     def _mount_copy_button(self, turn_id: int) -> None:
         scroll = self.query_one("#chat-scroll", VerticalScroll)
-        scroll.mount(Button("📋 Copy", id=f"copy-turn-{turn_id}", classes="copy-btn"))
+        scroll.mount(Button(t("tui.copy"), id=f"copy-turn-{turn_id}", classes="copy-btn"))
         scroll.scroll_end(animate=False)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -230,39 +325,110 @@ class SomiTUI(App[None]):
             turn_id = int(bid.removeprefix("copy-turn-"))
             text = "\n".join(self._turn_transcripts.get(turn_id, []))
             self._copy_text(text)
-            event.button.label = "✓ Copied"
+            event.button.label = t("tui.copied")
 
     def on_mount(self) -> None:
         self._populate_plugin_tree()
-        mode = "pure-vision RGB-D" if self._vision_mode else "standard"
-        self._append_log(
-            f"[bold cyan]Welcome to Somi Robotics[/bold cyan] · "
-            f"body=[bold]{self._backend.embodiment_id}[/bold] · "
-            f"model=[bold]{self._model_name}[/bold] · mode=[bold]{mode}[/bold]",
-            plain=(
-                f"Welcome to Somi Robotics · body={self._backend.embodiment_id} "
-                f"· model={self._model_name} · mode={mode}"
-            ),
-        )
-        self._append_log(
-            "[dim]Press F2 anytime for instant Human Takeover (E-Stop), "
-            "F3 to Release, F4 to Approve. Type /copy to copy full session.[/dim]",
-            plain="Tip: F2 Takeover | F3 Release | F4 Approve | /copy full session",
-        )
+        self._layout_panels()
+        self.set_interval(0.5, self._refresh_status)
         self.query_one("#prompt-input", Input).focus()
+
+    def _layout_panels(self, event: events.Resize | None = None) -> None:
+        size = event.size if event else self.size
+        width = size.width
+        self.query_one("#sidebar").display = (
+            width >= 96 if self._panel_override is None else self._panel_override and width >= 68
+        )
+        self.query_one("#keys", Static).update(
+            t("tui.narrowest" if width < 54 else "tui.narrow" if width < 78 else "tui.keys")
+        )
+        self.query_one("#command-guide").display = width >= 72 and size.height >= 18
+
+    def on_resize(self, event: events.Resize) -> None:
+        if self.query("#keys"):
+            self._layout_panels(event)
+
+    def action_sidebar(self) -> None:
+        self._panel_override = not self.query_one("#sidebar").display
+        self._layout_panels()
+
+    def action_language(self, lang: str | None = None) -> None:
+        i18n.set_lang(lang or ("en" if i18n.get_lang() == "zh-CN" else "zh-CN"))
+        tabs = self.query_one(TabbedContent)
+        for tab, key in (("plugins", "tools"), ("guard", "guard"), ("memory", "memory")):
+            tabs.get_tab("tab-" + tab).label = t("tui." + key)
+        tree = self.query_one("#plugin-tree", Tree)
+        tree.root.set_label(t("tui.tree"))
+        for plugin in tree.root.children:
+            for tool in plugin.children:
+                if tool.data:
+                    name, risk = tool.data
+                    tool.set_label(f"[green]{escape(name)}[/] [dim]· {t('tui.' + risk)}[/]")
+        self.query_one("#guard-info", Static).update(self._guard_summary())
+        self._refresh_memory()
+        self._refresh_status()
+        self._layout_panels()
+        self.query_one("#command-guide", Static).update(t("tui.guide"))
+        self.query_one("#welcome", Static).update(self._welcome())
+        for button in self.query(".copy-btn").results(Button):
+            button.label = t("tui.copy")
+        inp = self.query_one("#prompt-input", Input)
+        inp.placeholder = t("tui.prompt")
+        if self.query_one("#slash-menu").display:
+            self._update_slash_menu(inp.value)
+
+    def action_help(self) -> None:
+        groups = {
+            "control": "takeover release resume nudge",
+            "status": "robots scene focus body sensors",
+            "review": "pending caches approve reject",
+            "ui": "model lang sidebar copy clear help quit",
+        }
+        usage = {
+            "takeover": "[ID|all]",
+            "focus": "ID",
+            "body": "[ID]",
+            "sensors": "[ID]",
+            "nudge": "dx dy dz",
+            "approve": "[topic/id|cache:ID|all]",
+            "reject": "topic/id|cache:ID",
+            "model": "[ID]",
+            "lang": "en|zh-CN",
+        }
+        lines = []
+        for group, names in groups.items():
+            lines.append(t("tui.help_" + group))
+            for name in names.split():
+                lines.append(f"  /{name} {usage.get(name, '')}  ·  {t('cmd.' + name)}")
+        if self.session.router:
+            lines.append(t("tui.safety_hint"))
+        msg = "\n".join(lines)
+        self._append_log(escape(msg), plain=msg)
 
     def _status_text(self) -> str:
         state = (
-            "[bold yellow]HUMAN TAKEOVER[/bold yellow]"
-            if self._arbiter.human_active
-            else "[bold green]AUTONOMOUS[/bold green]"
+            "manual"
+            if self.session.human_active
+            else "paused"
+            if self.session.paused
+            else "busy"
+            if self._busy
+            else "ready"
         )
-        vision = "RGB-D Vision" if self._vision_mode else "Standard"
-        busy = " · [cyan]THINKING/MOVING...[/cyan]" if self._busy else ""
-        return (
-            f"Body: [bold]{self._backend.embodiment_id}[/bold]  |  "
-            f"Model: {self._model_name}  |  {vision}  |  Control: {state}{busy}"
+        color = {"manual": "yellow", "paused": "yellow", "busy": "cyan", "ready": "green"}[state]
+        mode = "RGB-D" if self._vision_mode else t("tui.standard")
+        label = (
+            self.session.focus
+            if self.session.router
+            else self.session.current.backend.embodiment_id
         )
+        timer = f" · {int(time.monotonic() - self._started)}s" if self._busy else ""
+        line = (
+            f"[bold {color}]● {t('tui.' + state)}[/]{timer} · "
+            f"{t('tui.focus')} {escape(label)} · {escape(self.session.scene)}"
+        )
+        model = escape(self._model_name) if self._brain else t("tui.without_model")
+        return f"{line}\n{model} · {mode} · {i18n.get_lang()}"
 
     def _refresh_status(self) -> None:
         self.query_one("#status-bar", Static).update(self._status_text())
@@ -274,61 +440,78 @@ class SomiTUI(App[None]):
         registered_tools = {t.name for t in self._cap_registry.list_tools()}
         for spec in self._cap_registry.list_specs():
             p = spec.plugin
-            p_node = tree.root.add(f"[bold]{p.id}[/bold] [dim]({p.kind} v{p.version})[/dim]")
+            p_node = tree.root.add(f"[bold]{escape(p.id)}[/bold] [dim]v{p.version}[/dim]")
             p_node.expand()
             for tool in spec.tools:
                 if tool.name not in registered_tools:
                     continue
-                t_node = p_node.add(f"[green]{tool.name}[/green] [dim][{tool.safety.risk}][/dim]")
-                t_node.add_leaf(f"[dim]{tool.summary}[/dim]")
+                t_node = p_node.add(
+                    f"[green]{escape(tool.name.split('__', 1)[-1])}[/green] "
+                    f"[dim]· {t('tui.' + tool.safety.risk)}[/dim]"
+                )
+                t_node.data = (tool.name.split("__", 1)[-1], tool.safety.risk)
+                t_node.add_leaf(f"[dim]{escape(tool.summary)}[/dim]")
                 for pname, pspec in tool.params.items():
                     unit = f" {pspec.unit.value}" if pspec.unit else ""
                     rng = f" {list(pspec.range)}" if pspec.range else ""
                     t_node.add_leaf(f"• {pname}: {pspec.type}{unit}{rng}")
 
     def _guard_summary(self) -> str:
-        ws = self._charter.workspace
-        lim = self._charter.limits
+        charter = self.session.current.charter
+        ws = charter.workspace
+        lim = charter.limits
         lines = [
-            "[bold]Safety Charter (somi.charter/v1)[/bold]",
-            f"Frame: {ws.frame}",
+            f"[bold]{t('tui.charter')}[/bold]",
+            f"{t('tui.frame')}: {ws.frame}",
             f"X: [{ws.x.min_si():.2f}, {ws.x.max_si():.2f}] m",
             f"Y: [{ws.y.min_si():.2f}, {ws.y.max_si():.2f}] m",
             f"Z: [{ws.z.min_si():.2f}, {ws.z.max_si():.2f}] m",
             "",
-            "[bold]Motion Limits[/bold]",
-            f"Max speed_scale: {lim.max_speed_scale}",
-            f"Max gripper force: {lim.max_gripper_force}",
+            f"[bold]{t('tui.motion')}[/bold]",
+            f"{t('tui.speed')}: {lim.max_speed_scale}",
+            f"{t('tui.force')}: {lim.max_gripper_force}",
             "",
-            f"[bold]Forbidden zones:[/bold] {len(self._charter.forbidden_zones)}",
-            f"[bold]Privacy level:[/bold] {self._charter.privacy.default_data_level}",
+            f"[bold]{t('tui.zones')}:[/bold] {len(charter.forbidden_zones)}",
+            f"[bold]{t('tui.privacy')}:[/bold] {charter.privacy.default_data_level}",
         ]
         return "\n".join(lines)
 
     def _memory_summary(self) -> str:
-        entries = self._exp_engine.list_all_entries()
-        lines = [f"[bold]Knowledge Topics ({len(entries)})[/bold]"]
+        entries = self.session.current.exp_engine.list_all_entries()
+        lines = [f"[bold]{t('tui.topics')} ({len(entries)})[/bold]"]
         for topic, ent in entries[-12:]:
             color = (
                 "green"
                 if ent.status in ("reviewed", "verified") and ent.human_approved
                 else "yellow"
             )
-            badge = f"[{color}]{ent.status}[/{color}]"
+            status = {
+                "verified": "verified",
+                "reviewed": "reviewed",
+                "pending": "pending",
+                "draft": "draft_status",
+            }.get(ent.status)
+            label = t("tui." + status) if status else ent.status
+            badge = f"[{color}]{label}[/{color}]"
             ev = f"S:{ent.successes}/F:{ent.failures}"
             lines.append(
                 f"• {badge} [cyan]{escape(topic)}[/cyan]/{escape(ent.title)} [dim]({ev})[/dim]"
             )
         if not entries:
-            lines.append("[dim]No topic knowledge yet.[/dim]")
+            lines.append(t("tui.empty"))
 
-        traj_store = MemoryStore(self._space_dir, exp_dir=self._traj_dir)
+        traj_store = MemoryStore(
+            self.session.current.space_dir,
+            exp_dir=(self.session.current.space_dir / "cache" / "trajectories"),
+        )
         caches = [
             n
             for n in traj_store.list_experiences()
             if n.meta.status != "deprecated"
             and n.meta.outcome != "failed"
-            and self._arbiter.identity.robot.matches_cache(n.meta.robot_id, n.meta.world_id)
+            and self.session.current.arbiter.identity.robot.matches_cache(
+                n.meta.robot_id, n.meta.world_id
+            )
             and replayable(n.meta.steps)
             and (n.meta.status == "draft" or n.meta.reviewed_digest == n.digest())
         ]
@@ -336,7 +519,7 @@ class SomiTUI(App[None]):
         lines.extend(
             [
                 "",
-                f"[bold]Trajectory Caches:[/bold] {reviewed_caches} reviewed / {len(caches)} total",
+                t("tui.caches", n=reviewed_caches, total=len(caches)),
             ]
         )
         return "\n".join(lines)
@@ -344,33 +527,132 @@ class SomiTUI(App[None]):
     def _refresh_memory(self) -> None:
         self.query_one("#memory-info", Static).update(self._memory_summary())
 
-    def action_takeover(self) -> None:
-        self._current_ids = self._current_ids or self._arbiter.identity.new_run()
-        with self._arbiter.identity.run(ids=self._current_ids):
-            self._arbiter.takeover("TUI F2 takeover")
+    def action_takeover(self, everyone: bool = False) -> None:
+        self._current_ids = self._current_ids or self.session.identity.new_run()
+        self.session.takeover(self._current_ids, everyone=everyone)
         self._refresh_status()
-        self._append_log(
-            "[bold yellow]✋ Human Takeover (E-Stop)! Autonomous commands paused.[/bold yellow]",
-            plain="✋ Human Takeover (E-Stop)! Autonomous commands paused.",
-        )
+        self._append_log(f"{t('tui.takeover')}: {t('tui.all') if everyone else self.session.focus}")
 
     def action_release(self) -> None:
-        with self._arbiter.identity.run(ids=self._current_ids):
-            self._arbiter.release()
+        if not self.session.human_active:
+            return
+        self.session.release(self._current_ids)
         self._current_ids = None
         self._current_task = "Manual control"
         self._refresh_status()
-        self._append_log(
-            "[bold green]▶ Control released back to autonomous mode.[/bold green]",
-            plain="▶ Control released back to autonomous mode.",
+        self._append_log(t("tui.release_paused") if self.session.paused else t("tui.release"))
+
+    def _body_text(self, member: Member) -> str:
+        profile = member.profile
+        if not profile:
+            return member.backend.embodiment_id
+        robot = member.arbiter.identity.robot
+        body = profile.structure
+        mount = robot.mount_pose
+        lines = [
+            f"{member.name} · {profile.identity.embodiment_id}",
+            f"{t('tui.world')}  {robot.world_id} · {body.base_frame}",
+            f"{t('tui.mount')}  xyz={mount.xyz_m} m · rpy={mount.rpy_rad} rad",
+            f"{t('tui.dof')}  {body.degrees_of_freedom}",
+            f"{t('tui.effector')}  {body.end_effector}",
+            f"{t('tui.control')}  {profile.motion.control_mode}",
+        ]
+        if body.gripper_max_opening_m is not None:
+            lines.append(f"{t('tui.opening')}  {body.gripper_max_opening_m * 1000:g} mm")
+        if body.max_payload_kg is not None:
+            lines.append(f"{t('tui.payload')}  {body.max_payload_kg:g} kg")
+        lines.append(
+            t("tui.sensors") + "  " + (", ".join(s.id for s in profile.sensors) or t("tui.none"))
         )
+        if profile.notes:
+            lines.extend([t("tui.note"), *profile.notes])
+        return "\n".join(lines)
+
+    def _session_command(self, text: str) -> None:
+        parts = text.split()
+        verb = parts[0]
+        target = parts[1] if len(parts) > 1 else self.session.focus
+        if len(parts) > 2 or (
+            len(parts) > 1 and verb not in ("/focus", "/body", "/sensors", "/takeover")
+        ):
+            raise SomiError(t("tui.invalid"))
+        if verb == "/takeover" and target == "all":
+            self.action_takeover(everyone=True)
+            return
+        if verb == "/focus" and len(parts) != 2:
+            raise SomiError(t("tui.invalid"))
+        if target not in self.session.members:
+            raise SomiError(t("tui.unknown_robot"))
+        member = self.session.members[target]
+        if verb in ("/focus", "/takeover"):
+            if self._nudging and target != self.session.focus:
+                raise SomiError(t("tui.moving"))
+            self.session.focus = target
+            self._last_note_path = None
+            self.query_one("#guard-info", Static).update(self._guard_summary())
+            self._refresh_memory()
+            if verb == "/takeover":
+                self.action_takeover()
+                return
+            msg = f"{t('tui.focus_set')}: {target}"
+        elif verb == "/robots":
+            msg = "\n".join(
+                f"{'*' if name == self.session.focus else '-'} {name} · "
+                f"{m.backend.embodiment_id} · "
+                + (
+                    t("tui.manual")
+                    if m.arbiter.human_active
+                    else t("tui.paused")
+                    if self.session.paused
+                    else t("tui.busy")
+                    if m.arbiter.active_task_id
+                    else t("tui.idle")
+                )
+                for name, m in self.session.members.items()
+            )
+        elif verb == "/scene":
+            msg = (
+                f"{self.session.scene} · {t('tui.world')}={self.session.identity.robot.world_id} · "
+                + ", ".join(self.session.members)
+            )
+        elif verb == "/body":
+            msg = self._body_text(member)
+        elif verb == "/sensors":
+            msg = (
+                target
+                + ": "
+                + (
+                    (", ".join(s.id for s in member.profile.sensors) or t("tui.none"))
+                    if member.profile
+                    else t("tui.no_profile")
+                )
+            )
+        else:
+            if self.session.human_active or self._busy:
+                raise SomiError(t("tui.resume_wait"))
+            if not self.session.paused:
+                raise SomiError(t("tui.no_pause"))
+            self.session.resume()
+            msg = t("tui.resumed")
+        self._refresh_status()
+        self._append_log(escape(msg), plain=msg)
 
     def _run_review_cmd(self, cmd: str) -> None:
         try:
             msgs, self._last_note_path = handle_review_command(
-                cmd, self._exp_engine, self._last_note_path
+                cmd, self.session.current.exp_engine, self._last_note_path
             )
             for m in msgs:
+                if m == "Nothing pending approval.":
+                    m = t("tui.review_empty")
+                elif m == "No trajectory caches.":
+                    m = t("tui.cache_empty")
+                elif m.startswith("Multiple items pending."):
+                    m = t("tui.approve_many")
+                elif m.startswith("Use /pending and select /approve"):
+                    m = t("tui.earlier")
+                elif m.startswith("Usage: /reject"):
+                    m = t("tui.reject_usage")
                 self._append_log(escape(m), plain=m)
             self._refresh_memory()
         except SomiError as exc:
@@ -386,6 +668,25 @@ class SomiTUI(App[None]):
 
     def _update_slash_menu(self, value: str) -> None:
         menu = self.query_one("#slash-menu", OptionList)
+        verb, space, prefix = value.partition(" ")
+        if space and verb in ("/model", "/lang", "/focus", "/sensors", "/body"):
+            if verb == "/model":
+                try:
+                    choices = aliases()
+                except (SomiError, OSError):
+                    choices = {}
+            elif verb == "/lang":
+                choices = {"zh-CN": "中文", "en": "English"}
+            else:
+                choices = {k: v.backend.embodiment_id for k, v in self.session.members.items()}
+            self._hide_slash_menu()
+            for name, label in choices.items():
+                if name.startswith(prefix) and name != prefix:
+                    menu.add_option(Option(f"{name}  ·  {escape(label)}", id=verb + " " + name))
+            if menu.option_count:
+                menu.highlighted = 0
+                menu.display = True
+            return
         if not value.startswith("/") or " " in value:
             self._hide_slash_menu()
             return
@@ -397,12 +698,14 @@ class SomiTUI(App[None]):
         menu.clear_options()
         for cmd, desc, _ in matches:
             menu.add_option(
-                Option(f"[bold cyan]{cmd.strip():<10}[/bold cyan] [dim]{desc}[/dim]", id=cmd)
+                Option(
+                    f"[bold cyan]{cmd.strip():<10}[/bold cyan] [dim]{escape(t(desc))}[/dim]", id=cmd
+                )
             )
         menu.highlighted = 0
         menu.display = True
 
-    def _apply_slash_selection(self) -> bool:
+    def _apply_slash_selection(self, *, complete_only: bool = False) -> bool:
         menu = self.query_one("#slash-menu", OptionList)
         if not menu.display or menu.option_count == 0:
             return False
@@ -412,7 +715,7 @@ class SomiTUI(App[None]):
         self._hide_slash_menu()
         inp = self.query_one("#prompt-input", Input)
         auto_run = next((run for c, _, run in _SLASH_COMMANDS if c == cmd), False)
-        if auto_run:
+        if (auto_run or " " in cmd.strip()) and not complete_only:
             inp.value = ""
             self._execute_command(cmd.strip())
         else:
@@ -442,7 +745,7 @@ class SomiTUI(App[None]):
             event.prevent_default()
             event.stop()
         elif event.key == "tab":
-            self._apply_slash_selection()
+            self._apply_slash_selection(complete_only=True)
             event.prevent_default()
             event.stop()
 
@@ -452,6 +755,8 @@ class SomiTUI(App[None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         menu = self.query_one("#slash-menu", OptionList)
+        if event.value in ("/model", "/lang") and menu.highlighted in (None, 0):
+            self._hide_slash_menu()
         if menu.display and self._apply_slash_selection():
             return
         text = event.value.strip()
@@ -461,23 +766,77 @@ class SomiTUI(App[None]):
         self._execute_command(text)
 
     def _execute_command(self, text: str) -> None:
+        parts = text.split()
+        if not parts:
+            return
+        if text == "/help":
+            self.action_help()
+            return
+        if text == "/sidebar":
+            self.action_sidebar()
+            return
+        if parts[0] == "/lang":
+            if len(parts) == 1:
+                self.action_language()
+            elif len(parts) == 2 and parts[1] in ("en", "zh-CN", "zh"):
+                self.action_language("en" if parts[1] == "en" else "zh-CN")
+            else:
+                self._append_log(t("tui.lang_usage"))
+            return
+        if parts[0] == "/model":
+            try:
+                if len(parts) == 1:
+                    msg = t(
+                        "model.active", model=self._model_name if self._brain else t("tui.offline")
+                    )
+                    msg += (
+                        "\n"
+                        + " · ".join(f"{k} → {v}" for k, v in aliases().items())
+                        + "\n"
+                        + t("tui.model_usage")
+                    )
+                elif len(parts) != 2:
+                    msg = t("tui.model_usage")
+                elif self._busy or self._nudging:
+                    msg = t("tui.model_busy")
+                elif self._brain is None:
+                    msg = t("tui.no_brain")
+                else:
+                    self._model_name = self._brain.select_model(parts[1])
+                    msg = t("model.active", model=self._model_name)
+                    self._refresh_status()
+            except (OSError, SomiError) as exc:
+                msg = str(exc)
+            self._append_log(escape(msg), plain=msg)
+            return
         if text in ("/quit", "/exit"):
             self.exit()
             return
         if text == "/clear":
             scroll = self.query_one("#chat-scroll", VerticalScroll)
-            scroll.remove_children()
+            scroll.query(".chat-entry, .copy-btn, #live-stream-entry").remove()
             self._session_lines.clear()
             self._turn_transcripts.clear()
             return
         if text == "/copy":
             full = "\n".join(self._session_lines)
             self._copy_text(full)
-            msg = f"✓ Copied full session ({len(self._session_lines)} lines) to clipboard."
+            msg = t("tui.full_copy", count=len(self._session_lines))
             self._append_log(f"[green]{msg}[/green]", plain=msg)
             return
-        if text == "/takeover":
-            self.action_takeover()
+        if text.split()[0] in (
+            "/scene",
+            "/robots",
+            "/focus",
+            "/body",
+            "/sensors",
+            "/takeover",
+            "/resume",
+        ):
+            try:
+                self._session_command(text)
+            except SomiError as exc:
+                self._append_log(escape(str(exc)))
             return
         if text == "/release":
             self.action_release()
@@ -485,71 +844,89 @@ class SomiTUI(App[None]):
         if text.split()[0] in ("/pending", "/caches", "/approve", "/reject"):
             self._run_review_cmd(text)
             return
-        if text.startswith("/nudge"):
+        if parts[0] == "/nudge":
             parts = text.split()
             if len(parts) != 4:
                 self._append_log(
-                    "[yellow]Usage: /nudge dx dy dz (meters)[/yellow]",
-                    plain="Usage: /nudge dx dy dz (meters)",
+                    t("tui.nudge"),
+                    plain=t("tui.nudge"),
                 )
                 return
-            if not self._arbiter.human_active:
-                self._append_log("Use /takeover before /nudge")
+            if not self.session.current.arbiter.human_active:
+                self._append_log(t("tui.nudge_first"))
                 return
             if self._nudging:
-                self._append_log("Manual motion in progress")
+                self._append_log(t("tui.moving"))
                 return
             self._nudging = True
-            self._nudge(parts, self._arbiter.token, self._current_task, self._current_ids)
+            self._nudge(
+                parts, self.session.current.arbiter.token, self._current_task, self._current_ids
+            )
             return
 
-        if self._arbiter.human_active:
-            self._append_log("Use /release before starting another task")
+        if text.startswith("/"):
+            self._append_log(t("tui.unknown"))
+            return
+        if self.session.human_active:
+            self._append_log(t("tui.release_first"))
+            return
+        if self.session.paused:
+            self._append_log(t("tui.resume_first"))
             return
         if self._busy:
             self._append_log(
-                "[yellow]Robot is busy. Press F2 to takeover/pause first.[/yellow]",
-                plain="Robot is busy. Press F2 to takeover/pause first.",
+                t("tui.wait"),
+                plain=t("tui.wait"),
             )
             return
 
         self._turn_counter += 1
         turn_id = self._turn_counter
         self._append_log(
-            f"\n[bold blue]You:[/bold blue] {escape(text)}", plain=f"You: {text}", turn_id=turn_id
+            f"\n[bold blue]{t('tui.you')}:[/bold blue] {escape(text)}",
+            plain=f"{t('tui.you')}: {text}",
+            turn_id=turn_id,
         )
+        self._started = time.monotonic()
         self._busy = True
         self._current_task = text
-        self._current_ids = self._arbiter.identity.new_run()
-        self._run_task_worker(text, self._arbiter.token, turn_id, self._current_ids)
+        self._current_ids = self.session.identity.new_run()
+        self._run_task_worker(text, self.session.token, turn_id, self._current_ids)
 
     @work(thread=True)
     def _nudge(self, parts: list[str], token: Event, task: str, parent: RunIds | None) -> None:
-        with self._arbiter.identity.run(task_id=parent.task_id if parent else None):
+        with self.session.current.arbiter.identity.run(task_id=parent.task_id if parent else None):
             self._execute_nudge(parts, token, task)
 
     def _execute_nudge(self, parts: list[str], token: Event, task: str) -> None:
         try:
-            dx, dy, dz = map(float, parts[1:])
-            self._arbiter.ensure_active(token, manual=True)
-            x, y, z = self._backend.state()["ee_pos_m"]
-            result = self._arbiter.dispatch(
+            try:
+                dx, dy, dz = map(float, parts[1:])
+                if not all(math.isfinite(v) for v in (dx, dy, dz)):
+                    raise ValueError
+            except ValueError as exc:
+                raise SomiError(t("tui.bad_step")) from exc
+            self.session.current.arbiter.ensure_active(token, manual=True)
+            x, y, z = self.session.current.backend.state()["ee_pos_m"]
+            result = self.session.current.arbiter.dispatch(
                 "move_to_pose",
                 {"x": x + dx, "y": y + dy, "z": z + dz, "speed_scale": 0.2},
                 actor="human",
                 priority=Priority.HUMAN,
                 token=token,
             )
-            corr = f"nudged ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {result['reached_pos_m']}"
+            corr = (
+                f"{t('tui.nudged')} ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {result['reached_pos_m']}"
+            )
             reflect_and_save(
-                ids=self._arbiter.identity.current,
+                ids=self.session.current.arbiter.identity.current,
                 task=task,
-                embodiment_id=self._backend.embodiment_id,
+                embodiment_id=self.session.current.backend.embodiment_id,
                 tool_calls=[],
-                space_dir=self._space_dir,
+                space_dir=self.session.current.space_dir,
                 human_corrections=[corr],
                 completed=False,
-                cache_dir=self._traj_dir,
+                cache_dir=(self.session.current.space_dir / "cache" / "trajectories"),
             )
             self.call_from_thread(self._append_log, escape(corr), plain=corr)
         except (SomiError, ValueError) as exc:
@@ -559,10 +936,6 @@ class SomiTUI(App[None]):
 
     @work(thread=True)
     def _run_task_worker(self, task: str, token: Event, turn_id: int, ids: RunIds) -> None:
-        with self._arbiter.identity.run(ids=ids):
-            self._execute_task(task, token, turn_id)
-
-    def _execute_task(self, task: str, token: Event, turn_id: int) -> None:
         self._busy = True
         self.call_from_thread(self._refresh_status)
 
@@ -570,50 +943,78 @@ class SomiTUI(App[None]):
             self.call_from_thread(self._append_log, markup, plain=plain, turn_id=turn_id)
 
         try:
-            replay = try_replay_cached(
-                task,
-                embodiment_id=self._backend.embodiment_id,
-                space_dir=self._space_dir,
-                arbiter=self._arbiter,
-                token=token,
-                cache_dir=self._traj_dir,
-            )
-            if replay.hit:
-                msg = (
-                    f"⚡ Cache hit! {replay.steps_executed} steps in "
-                    f"{replay.elapsed_s}s (LLM calls: 0)"
-                )
-                write(f"[bold green]{msg}[/bold green]", plain=msg)
-                return
+            with self.session.task(ids, token):
+                replay = self.session.replay(task, token)
+                if replay.hit:
+                    msg = t("tui.cache_hit", steps=replay.steps_executed, seconds=replay.elapsed_s)
+                    write(f"[bold green]{msg}[/bold green]", plain=msg)
+                    return
 
-            if self._brain is None:
-                msg = "No LLM Brain configured (check SOMI_LLM_API_KEY in .env)."
-                write(f"[red]{msg}[/red]", plain=msg)
-                return
+                if self._brain is None:
+                    msg = t("tui.no_brain")
+                    write(f"[red]{msg}[/red]", plain=msg)
+                    return
 
-            def on_event(kind: str, data: dict[str, Any]) -> None:
-                if kind == "thought":
-                    if data["reasoning"]:
-                        raw = f"💭 [Turn {data['turn']}] {data['reasoning']}"
-                        write(f"[dim]{escape(raw)}[/dim]", plain=raw)
-                    if data["content"]:
-                        raw = f"🧠 [Turn {data['turn']}] {data['content']}"
-                        write(f"[cyan]{escape(raw)}[/cyan]", plain=raw)
-                elif kind == "tool":
-                    payload = data["payload"]
-                    if payload.get("ok"):
-                        raw = f"  ▶ {data['tool']}({data['args']}) -> OK"
-                        write(f"[green]{escape(raw)}[/green]", plain=raw)
-                    else:
-                        err = payload["error"]
-                        raw = (
-                            f"  ✖ {data['tool']}({data['args']}) -> {err['code']}: {err['message']}"
-                        )
-                        write(f"[red]{escape(raw)}[/red]", plain=raw)
+                stream_buf: dict[str, Any] = {
+                    "turn": None,
+                    "reasoning": "",
+                    "content": "",
+                    "last_ui": 0.0,
+                }
 
-            t0 = time.perf_counter()
-            current_ids = self._arbiter.identity.current
-            with self._arbiter.task_context(current_ids.task_id, current_ids.run_id):
+                def on_event(kind: str, data: dict[str, Any]) -> None:
+                    if kind == "stream_delta":
+                        if stream_buf["turn"] != data["turn"]:
+                            stream_buf["turn"] = data["turn"]
+                            stream_buf["reasoning"] = ""
+                            stream_buf["content"] = ""
+                        dk = data["kind"]
+                        if dk == "reasoning":
+                            stream_buf[dk] = True
+                        else:
+                            stream_buf[dk] += str(data["text"])
+                        now = time.monotonic()
+                        if now - float(stream_buf["last_ui"]) >= 0.12:
+                            stream_buf["last_ui"] = now
+                            parts: list[str] = []
+                            if stream_buf["reasoning"]:
+                                r_raw = f"{t('tui.waiting')} · {data['turn']}"
+                                parts.append(f"[dim]{escape(r_raw)}[/dim]")
+                            if stream_buf["content"]:
+                                c_raw = (
+                                    f"🧠 {t('tui.round')} {data['turn']} · {stream_buf['content']}"
+                                )
+                                parts.append(f"[cyan]{escape(c_raw)}[/cyan]")
+                            if parts:
+                                self.call_from_thread(self._update_live_stream, "\n".join(parts))
+                    elif kind == "thought":
+                        self.call_from_thread(self._clear_live_stream)
+                        stream_buf["reasoning"] = ""
+                        stream_buf["content"] = ""
+                        if data["content"]:
+                            stream_buf["pending"] = data["content"]
+                    elif kind == "tool":
+                        self.call_from_thread(self._clear_live_stream)
+                        if pending := stream_buf.pop("pending", None):
+                            raw = f"{t('tui.round')} {data['turn']} · {pending}"
+                            write(f"[cyan]{escape(raw)}[/cyan]", plain=raw)
+                        payload = data["payload"]
+                        if payload.get("ok"):
+                            raw = f"  ▶ {data['tool']}({data['args']}) -> OK"
+                            write(f"[green]{escape(raw)}[/green]", plain=raw)
+
+                            warning = extract_reassessment_reason(payload.get("result", {}))
+                            if warning:
+                                msg = t("tui.warning") + " · " + warning
+                                write(f"[yellow]{escape(msg)}[/]", plain=msg)
+                        else:
+                            err = payload["error"]
+                            raw = f"  ✖ {data['tool']}({data['args']}) -> {err['code']}: " + str(
+                                err["message"]
+                            )
+                            write(f"[red]{escape(raw)}[/red]", plain=raw)
+
+                t0 = time.perf_counter()
                 result = self._brain.run(
                     task,
                     save_experience=False,
@@ -621,44 +1022,47 @@ class SomiTUI(App[None]):
                     token=token,
                     replay_feedback=replay.feedback(),
                 )
+            self.session.ensure_active(token)
             elapsed = round(time.perf_counter() - t0, 2)
-            raw_reply = f"Somi ({result.turns} turns, {elapsed}s): {result.reply}"
-            write(
-                f"[bold]Somi[/bold] ({result.turns} turns, {elapsed}s): {escape(result.reply)}",
-                plain=raw_reply,
-            )
+            raw_reply = f"Somi ({result.turns} {t('tui.turns')}, {elapsed}s): {result.reply}"
+            write(f"[bold]{escape(raw_reply)}[/]", plain=raw_reply)
 
-            self._arbiter.ensure_active(token)
-            if result.tool_calls:
+            if not result.completed:
+                write(t("tui.limit"))
+            if result.tool_calls and not self.session.router:
                 self._last_note_path = reflect_and_save(
-                    ids=self._arbiter.identity.current,
+                    ids=ids,
                     task=task,
-                    embodiment_id=self._backend.embodiment_id,
+                    embodiment_id=self.session.current.backend.embodiment_id,
                     tool_calls=result.tool_calls,
-                    space_dir=self._space_dir,
+                    space_dir=self.session.current.space_dir,
                     completed=result.completed,
                     allow_replay=not replay.results,
                     summary=result.reply,
-                    cache_dir=self._traj_dir,
+                    cache_dir=(self.session.current.space_dir / "cache" / "trajectories"),
                 )
 
                 self.call_from_thread(self._refresh_memory)
                 if self._last_note_path.suffix == ".jsonl":
                     self._last_note_path = None
-                    write("Run logged without a replayable trajectory.")
+                    write(t("tui.logged"))
                     return
-                draft_msg = f"Saved trajectory cache: {self._last_note_path.name} (F4 to approve)"
+                draft_msg = t("tui.draft", name=self._last_note_path.name)
                 write(f"[dim]{draft_msg}[/dim]", plain=draft_msg)
         except SomiError as exc:
-            write(escape(str(exc)), plain=str(exc))
+            message = t("tui.cancelled") if token.is_set() else str(exc)
+            write(escape(message), plain=message)
+        except Exception as exc:
+            # Provider errors can contain secrets. Keep the terminal usable.
+            write(t("tui.error", error=type(exc).__name__))
         finally:
+            self.call_from_thread(self._clear_live_stream)
             self.call_from_thread(self._mount_copy_button, turn_id)
-            if not self._arbiter.human_active:
+            if not self.session.human_active:
                 self._current_task = "Manual control"
                 self._current_ids = None
             self._busy = False
             self.call_from_thread(self._refresh_status)
 
     def on_unmount(self) -> None:
-        self._arbiter.takeover("TUI shutdown")
-        self._backend.close()
+        self.session.close()

@@ -15,7 +15,7 @@ VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface
 CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
 
 
-def test_arm6dof_ik_and_pure_vision(tmp_path: Path) -> None:
+def test_arm6dof_ik_and_pure_vision(tmp_path: Path, require_offscreen_gl: None) -> None:
     reg = CapabilityRegistry()
     reg.load_yaml(ARM6DOF_YAML, exclude_tools={"get_scene_objects"})
     reg.load_yaml(VISION_YAML)

@@ -113,9 +113,9 @@ def test_cross_session_review_and_revoke(runtime):
 def test_legacy_replay_rejected_before_first_motion(runtime):
     opts = options(runtime)
     path = reflect_and_save(**opts, tool_calls=[move()])
-    note = ExperienceNote.from_markdown(path.read_text())
+    note = ExperienceNote.from_markdown(path.read_text(encoding="utf-8"))
     note.meta.steps.append(dict(tool="revise_experience", args={}))
-    path.write_text(note.to_markdown())
+    path.write_text(note.to_markdown(), encoding="utf-8")
     approve_experience(path)
     result = try_replay_cached(**opts, arbiter=runtime.arbiter)
     assert not result.hit and result.steps_executed == 0
@@ -126,7 +126,7 @@ def test_recovered_tool_error_not_task_failure(runtime):
     opts = options(runtime)
     calls = [dict(tool="move_to_pose", args={}, payload=dict(ok=False)), move()]
     path = reflect_and_save(**opts, tool_calls=calls, summary="Recovered")
-    trace = json.loads(path.read_text())
+    trace = json.loads(path.read_text(encoding="utf-8"))
     assert trace["planner_completed"] and trace["tool_errors"] == 1
     assert trace["task_outcome"] == "unverified" and trace["calls"] == calls
     assert not list(runtime.traj_dir.glob("*.md"))

@@ -5,7 +5,7 @@ import math
 from somi.hal import MuJoCoTabletopBackend
 
 
-def test_pure_vision_rgbd_localization_accuracy() -> None:
+def test_pure_vision_rgbd_localization_accuracy(require_offscreen_gl: None) -> None:
     backend = MuJoCoTabletopBackend(gui=False)
     try:
         gt = backend.get_scene_objects()["objects"]

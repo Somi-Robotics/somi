@@ -95,6 +95,7 @@ class BusToolRouter:
         args: dict[str, Any],
         *,
         task_id: str | None = None,
+        bound_run_id: str | None = None,
         actor: str | None = None,
         priority: Priority = Priority.BRAIN,
     ) -> dict[str, Any]:
@@ -116,6 +117,7 @@ class BusToolRouter:
                 "caller_id": self._caller_id,
                 "priority": int(priority),
                 "task_id": task_id,
+                "bound_run_id": bound_run_id,
             },
         )
         if resp.get("ok"):
