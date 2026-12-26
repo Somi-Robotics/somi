@@ -237,6 +237,7 @@ class SomiTUI(App[None]):
         self._session_lines: list[str] = []
         self._turn_transcripts: dict[int, list[str]] = {}
         self._turn_counter = 0
+        self._status_bar: Static | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -330,7 +331,9 @@ class SomiTUI(App[None]):
     def on_mount(self) -> None:
         self._populate_plugin_tree()
         self._layout_panels()
-        self.set_interval(0.5, self._refresh_status)
+        # The widget stops its timer when removed, before the app unmounts.
+        self._status_bar = self.query_one("#status-bar", Static)
+        self._status_bar.set_interval(0.5, self._refresh_status)
         self.query_one("#prompt-input", Input).focus()
 
     def _layout_panels(self, event: events.Resize | None = None) -> None:
@@ -431,7 +434,9 @@ class SomiTUI(App[None]):
         return f"{line}\n{model} · {mode} · {i18n.get_lang()}"
 
     def _refresh_status(self) -> None:
-        self.query_one("#status-bar", Static).update(self._status_text())
+        bar = self._status_bar
+        if bar is not None and bar.is_attached:
+            bar.update(self._status_text())
 
     def _populate_plugin_tree(self) -> None:
         tree = self.query_one("#plugin-tree", Tree)
@@ -1065,4 +1070,5 @@ class SomiTUI(App[None]):
             self.call_from_thread(self._refresh_status)
 
     def on_unmount(self) -> None:
+        self._status_bar = None
         self.session.close()
