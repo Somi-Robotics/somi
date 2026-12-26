@@ -9,13 +9,14 @@ from somi.brain import BrainConfig, OpenAIBrain
 from somi.guard import Charter, Guard
 from somi.hal import BodyProfile, MuJoCoArm6DOFBackend, MuJoCoTabletopBackend
 from somi.registry import CapabilityRegistry
+from somi.resources import TEMPLATE_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 CART_BODY = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
 CART_IF = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
 ARM_BODY = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
 ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-CHARTER_YAML = ROOT / "somi_space_template" / "charter.yaml"
+CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
 def test_body_profiles_load_and_summarize() -> None:

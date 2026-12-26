@@ -1,6 +1,10 @@
 # 安全策略
 
+<div align="center">
+
 [English](../../.github/SECURITY.md) | **简体中文**
+
+</div>
 
 Somi 控制物理设备，以下两类问题视为安全敏感：
 

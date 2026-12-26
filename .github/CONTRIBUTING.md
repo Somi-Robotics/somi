@@ -1,6 +1,10 @@
 # Contributing to Somi
 
+<div align="center">
+
 **English** | [简体中文](https://github.com/Somi-Robotics/somi/blob/main/docs/zh-CN/CONTRIBUTING.md)
+
+</div>
 
 Thanks for your interest in Somi!
 
@@ -45,7 +49,7 @@ docs(spec): clarify interface.yaml v1 fields
 
 ## Documentation & i18n
 
-- English is canonical; Chinese is maintained in `README.zh-CN.md` and `docs/zh-CN/`.
+- English is canonical; Chinese is maintained in [docs/zh-CN/](../docs/zh-CN/README.md).
 - Changes to English docs should update the Chinese counterpart or open a `docs-i18n` issue.
 - CLI strings live in `src/somi/i18n/locales/*.json`; add keys to `en.json` first.
 

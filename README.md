@@ -6,7 +6,7 @@
 
 Let any capable brain safely inhabit any body.
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](docs/zh-CN/README.md)
 
 [![CI](https://github.com/somi-robotics/somi/actions/workflows/ci.yml/badge.svg)](https://github.com/somi-robotics/somi/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -173,9 +173,9 @@ src/somi/             core runtime
   i18n/               CLI localisation (en, zh-CN)
   hal/ bus/ plugins/ registry/ guard/ arbiter/
   brain/ memory/ reflect/ audit/ cli/
+  templates/workspace/  template of a user's local vault
 plugins/              official & example plugins
 sim/mujoco/           simulation scenes
-somi_space_template/  template of a user's local vault
 docs/en, docs/zh-CN   documentation (English is canonical)
 docs/rfcs/            spec change proposals
 tests/                unit & integration tests

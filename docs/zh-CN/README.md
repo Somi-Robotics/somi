@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/somi_logo.svg" alt="Somi Robotics" width="96" />
+<img src="../assets/somi_logo.svg" alt="Somi Robotics" width="96" />
 
 # Somi Robotics
 
 让任何强大的大脑，安全地拥有任何身体。
 
-[English](README.md) | **简体中文**
+[English](../../README.md) | **简体中文**
 
 </div>
 
@@ -32,7 +32,7 @@ L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS
 横切基础模型     Embodiment Model · Spatial Model（局部优先） · 最小 World Model
 ```
 
-详见 [docs/zh-CN/architecture](docs/zh-CN/architecture/README.md)。
+详见 [架构说明](architecture/README.md)。
 
 ## 快速开始
 
@@ -174,9 +174,9 @@ src/somi/             内核
   i18n/               命令行多语言（en、zh-CN）
   hal/ bus/ plugins/ registry/ guard/ arbiter/
   brain/ memory/ reflect/ audit/ cli/
+  templates/workspace/  用户本地 Vault 模板
 plugins/              官方与示例插件
 sim/mujoco/           仿真场景
-somi_space_template/  用户本地 Vault 模板
 docs/en, docs/zh-CN   文档（以英文为准）
 docs/rfcs/            规范变更提案
 tests/                测试
@@ -193,8 +193,8 @@ tests/                测试
 
 ## 参与贡献
 
-请阅读 [贡献指南](docs/zh-CN/CONTRIBUTING.md) 与 [行为准则](.github/CODE_OF_CONDUCT.md)。安全漏洞请按 [安全策略](docs/zh-CN/SECURITY.md) 私下报告。
+请阅读 [贡献指南](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。安全漏洞请按 [安全策略](SECURITY.md) 私下报告。
 
 ## 许可证
 
-[Apache License 2.0](LICENSE) © 2026 Somi Robotics Contributors
+[Apache License 2.0](../../LICENSE) © 2026 Somi Robotics Contributors
