@@ -9,6 +9,7 @@ with human approval tracked independently from empirical evidence counters.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ import yaml
 from somi.core.errors import PluginError, SchemaError
 from somi.core.identity import IdentityScope, RobotIdentity, RunIds
 from somi.core.schema import SchemaId
+from somi.memory.contracts import ExperienceScorer, SearchEntry, TopicStore
 from somi.memory.store import ExperienceMeta, atomic_write
 
 KnowledgeStatus = Literal["hypothesis", "candidate", "reviewed", "verified", "deprecated"]
@@ -202,6 +204,32 @@ class TopicDocument:
         return cls(topic=topic, title=title, entries=entries)
 
 
+class MarkdownTopicStore:
+    """Default local storage for somi.topic/v1 documents."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def list_topics(self) -> list[str]:
+        return [
+            path.relative_to(self.directory).as_posix().removesuffix(".md")
+            for path in self.directory.rglob("*.md")
+            if path.name != "README.md"
+            and "somi.topic/v1" in path.read_text(encoding="utf-8")[:120]
+        ]
+
+    def load(self, topic: str) -> TopicDocument | None:
+        path = self.directory / f"{topic}.md"
+        if not path.is_file():
+            return None
+        return TopicDocument.from_markdown(path.read_text(encoding="utf-8"))
+
+    def save(self, topic: str, document: TopicDocument) -> None:
+        path = self.directory / f"{topic}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, document.to_markdown())
+
+
 class ExperienceEngine:
     """Manages topic-based reusable knowledge inside ``somi_space/experience/``."""
 
@@ -211,9 +239,13 @@ class ExperienceEngine:
         *,
         embodiment_id: str = "universal",
         identity: IdentityScope | None = None,
+        topic_store: TopicStore | None = None,
+        scorer: ExperienceScorer | None = None,
     ) -> None:
         self.identity = identity or IdentityScope(RobotIdentity.load(space_dir, embodiment_id))
         self._exp_dir = space_dir / "experience"
+        self._topics = topic_store if topic_store is not None else MarkdownTopicStore(self._exp_dir)
+        self._scorer = scorer
         self._embodiment_id = embodiment_id
         self._lock = RLock()
 
@@ -231,7 +263,7 @@ class ExperienceEngine:
             return False
         return robot.matches_cache(meta.robot_id, meta.world_id)
 
-    def _topic_path(self, topic: str) -> Path:
+    def _topic_key(self, topic: str) -> str:
         norm = topic.strip().removesuffix(".md").strip("/")
         if not _TOPIC_RE.match(norm):
             raise PluginError(
@@ -239,40 +271,36 @@ class ExperienceEngine:
                 "or 'embodiments/arm6dof')",
                 topic=topic,
             )
-        return self._exp_dir / f"{norm}.md"
+        return norm
 
     def list_topics(self) -> list[str]:
         with self._lock:
-            if not self._exp_dir.exists():
-                return []
-            topics: list[str] = []
-            for path in sorted(self._exp_dir.rglob("*.md")):
-                if path.name == "README.md":
-                    continue
-                head = path.read_text(encoding="utf-8")[:120]
-                if "somi.topic/v1" not in head:
-                    continue
-                rel = path.relative_to(self._exp_dir).as_posix().removesuffix(".md")
-                topics.append(rel)
-            return topics
+            return sorted(self._topic_key(key) for key in self._topics.list_topics())
 
-    def _load_or_init(self, topic: str) -> tuple[Path, TopicDocument]:
-        path = self._topic_path(topic)
-        norm = path.relative_to(self._exp_dir).as_posix().removesuffix(".md")
-        if path.is_file():
-            return path, TopicDocument.from_markdown(path.read_text(encoding="utf-8"))
-        return path, TopicDocument(topic=norm, title=norm)
+    def _load(self, key: str) -> TopicDocument | None:
+        doc = self._topics.load(key)
+        if doc is not None and doc.topic != key:
+            raise PluginError(f"Topic store returned a different document for {key!r}")
+        return doc
+
+    def _load_or_init(self, topic: str, *, required: bool = False) -> tuple[str, TopicDocument]:
+        key = self._topic_key(topic)
+        doc = self._load(key)
+        if doc is None:
+            if required:
+                raise PluginError(f"topic not found: {topic!r}", topic=topic)
+            doc = TopicDocument(topic=key, title=key)
+        return key, doc
 
     def _is_trusted(self, entry: KnowledgeEntry) -> bool:
         return entry.status in ("reviewed", "verified") and entry.human_approved
 
     def read_topic(self, topic: str, *, include_unreviewed: bool = False) -> dict[str, Any]:
         with self._lock:
-            path = self._topic_path(topic)
-            norm = path.relative_to(self._exp_dir).as_posix().removesuffix(".md")
-            if not path.is_file():
+            norm = self._topic_key(topic)
+            doc = self._load(norm)
+            if doc is None:
                 return {"topic": norm, "exists": False, "entries": []}
-            doc = TopicDocument.from_markdown(path.read_text(encoding="utf-8"))
             visible = [
                 e.to_dict(topic=norm, current_embodiment=self._embodiment_id)
                 for e in doc.entries
@@ -293,7 +321,7 @@ class ExperienceEngine:
                 for tok in re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]", query.lower())
                 if tok.strip()
             ]
-            scored: list[tuple[int, dict[str, Any]]] = []
+            scored: list[tuple[float, dict[str, Any]]] = []
             topics = self.list_topics()
             for topic in topics:
                 _, doc = self._load_or_init(topic)
@@ -302,11 +330,28 @@ class ExperienceEngine:
                         continue
                     if not include_unreviewed and not self._is_trusted(entry):
                         continue
-                    haystack = " ".join([topic, entry.title, *entry.lessons]).lower()
-                    score = sum(1 for tok in tokens if tok in haystack) if tokens else 1
-                    if score > 0:
-                        if entry.scope in ("universal", self._embodiment_id):
+                    # Privileged review queries never send unapproved content to a scorer.
+                    score: float
+                    if self._scorer is not None and not include_unreviewed:
+                        score = self._scorer(
+                            query,
+                            SearchEntry(
+                                topic,
+                                entry.entry_id,
+                                entry.title,
+                                tuple(entry.lessons),
+                                entry.scope,
+                                self._embodiment_id,
+                            ),
+                        )
+                        if type(score) not in (int, float) or not math.isfinite(score):
+                            raise PluginError("Experience score must be finite")
+                    else:
+                        haystack = " ".join([topic, entry.title, *entry.lessons]).lower()
+                        score = sum(1 for tok in tokens if tok in haystack) if tokens else 1
+                        if score > 0 and entry.scope in ("universal", self._embodiment_id):
                             score += 1
+                    if score > 0:
                         scored.append(
                             (
                                 score,
@@ -335,8 +380,7 @@ class ExperienceEngine:
                 raise PluginError("Title and scope must be single-line fields")
             if not title.strip() or not lessons:
                 raise PluginError("title and non-empty lesson are required")
-            path, doc = self._load_or_init(topic)
-            path.parent.mkdir(parents=True, exist_ok=True)
+            key, doc = self._load_or_init(topic)
             today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
             norm_title = title.strip().lower()
@@ -359,7 +403,7 @@ class ExperienceEngine:
                     existing.changed()
                     existing.origin = self.identity.current
                     existing.updated_at = today
-                atomic_write(path, doc.to_markdown())
+                self._topics.save(key, doc)
                 return {
                     "action": "merged" if added else "unchanged",
                     "topic": doc.topic,
@@ -387,18 +431,18 @@ class ExperienceEngine:
                 lessons=lessons,
             )
             doc.entries.append(entry)
-            atomic_write(path, doc.to_markdown())
+            self._topics.save(key, doc)
             return {
                 "action": "created",
                 "topic": doc.topic,
                 "entry": entry.to_dict(topic=doc.topic, current_embodiment=self._embodiment_id),
             }
 
-    def _entry(self, topic: str, entry_id: str) -> tuple[Path, TopicDocument, KnowledgeEntry]:
-        path, doc = self._load_or_init(topic)
+    def _entry(self, topic: str, entry_id: str) -> tuple[str, TopicDocument, KnowledgeEntry]:
+        key, doc = self._load_or_init(topic)
         for entry in doc.entries:
             if entry.entry_id == entry_id:
-                return path, doc, entry
+                return key, doc, entry
         raise PluginError(f"Unknown entry: {topic}/{entry_id}")
 
     def record_evidence(
@@ -412,7 +456,7 @@ class ExperienceEngine:
     ) -> KnowledgeEntry:
         """Trusted evaluator API only. Never expose as a Brain or replay tool."""
         with self._lock:
-            path, doc, entry = self._entry(topic, entry_id)
+            key, doc, entry = self._entry(topic, entry_id)
             if revision != entry.revision or not self._is_trusted(entry):
                 raise PluginError("Evidence requires the current reviewed revision")
             if entry.scope not in ("universal", self._embodiment_id):
@@ -431,12 +475,12 @@ class ExperienceEngine:
                 if len(entry.run_ids) >= 3 and not entry.failures:
                     entry.status = "verified"
             entry.updated_at = datetime.now(timezone.utc).date().isoformat()
-            atomic_write(path, doc.to_markdown())
+            self._topics.save(key, doc)
             return entry
 
     def revise(self, *, topic: str, entry_id: str, lesson: str) -> dict[str, Any]:
         with self._lock:
-            path, doc, entry = self._entry(topic, entry_id)
+            key, doc, entry = self._entry(topic, entry_id)
             lessons = _split_lessons(lesson)
             if not lessons:
                 raise PluginError("A non-empty lesson is required")
@@ -445,7 +489,7 @@ class ExperienceEngine:
                 entry.changed()
                 entry.origin = self.identity.current
                 entry.updated_at = datetime.now(timezone.utc).date().isoformat()
-                atomic_write(path, doc.to_markdown())
+                self._topics.save(key, doc)
             return {
                 "action": "revised",
                 "topic": doc.topic,
@@ -455,9 +499,7 @@ class ExperienceEngine:
     def approve_entry(self, topic: str, entry_id: str) -> KnowledgeEntry:
         """Human-only approval promoting an entry to ``reviewed``."""
         with self._lock:
-            path, doc = self._load_or_init(topic)
-            if not path.is_file():
-                raise PluginError(f"topic not found: {topic!r}", topic=topic)
+            key, doc = self._load_or_init(topic, required=True)
             target = next((e for e in doc.entries if e.entry_id == entry_id), None)
             if target is None:
                 raise PluginError(f"entry {entry_id!r} not found in {topic!r}")
@@ -465,22 +507,20 @@ class ExperienceEngine:
             if target.status in ("hypothesis", "candidate"):
                 target.status = "reviewed"
             target.updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            atomic_write(path, doc.to_markdown())
+            self._topics.save(key, doc)
             return target
 
     def reject_entry(self, topic: str, entry_id: str) -> KnowledgeEntry:
         """Human-only rejection marking an entry ``deprecated``."""
         with self._lock:
-            path, doc = self._load_or_init(topic)
-            if not path.is_file():
-                raise PluginError(f"topic not found: {topic!r}", topic=topic)
+            key, doc = self._load_or_init(topic, required=True)
             target = next((e for e in doc.entries if e.entry_id == entry_id), None)
             if target is None:
                 raise PluginError(f"entry {entry_id!r} not found in {topic!r}")
             target.status = "deprecated"
             target.human_approved = False
             target.updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            atomic_write(path, doc.to_markdown())
+            self._topics.save(key, doc)
             return target
 
     def _resolve(self, key: str) -> tuple[str, str]:

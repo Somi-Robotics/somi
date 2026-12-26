@@ -221,3 +221,48 @@ Install trusted code only. Omitting permissions enables legacy backend access by
 Pass `vision_detector=my_detector` to `SomiRuntime.build` with vision enabled on an RGB-D body. A `somi.contracts.RGBDDetector` consumes one camera frame and returns a dictionary with `camera` and `objects`. The `vision_tabletop` manifest loads the default adapter. The driver enforces camera access.
 
 Calling `rt.revoke_capability("vision_tabletop")` withdraws detection and keeps scene truth hidden. The direct backend entry point remains for compatibility. Use `rt.arbiter.dispatch` for the configured detector, control checks and auditing.
+
+## Replacing experience storage and retrieval
+
+`SomiRuntime.build` accepts three independent, caller-owned adapters. Import their types from `somi.contracts`. Local Markdown remains the default.
+
+| Argument | Contract | Responsibility |
+| --- | --- | --- |
+| `topic_store` | `TopicStore` | List topics, load independent `TopicDocument` snapshots and save atomically. Preserve the previous version on failure. |
+| `experience_scorer` | `ExperienceScorer` | Score a query and immutable `SearchEntry`. Return finite scores. Only positive results appear, highest first. |
+| `brain_memory` | `BrainMemory` | Build model context and support explicit legacy draft saves. |
+
+Ordinary searches filter for human approval before scoring. Review queries that include unapproved entries always use built-in search. Editing lesson content resets approval. The proposal interface exposes no approval operations.
+
+Use trusted adapters only. Storage can access every topic and approval field. Isolate it by robot and workspace. In-session review uses the injected topic store. The standalone CLI defaults to disk. Trajectory caches and replay approvals remain file-based. Adapters run in process.
+
+## Evaluators and handover benchmarks
+
+`somi.contracts.evaluate(checks, evaluator)` supplies a read-only mapping of Boolean checks. The handover benchmark defaults to `require_all` for mid-air transfer, release, tray contact, containment, centering, alignment, flatness and stability. Supply an alternative via Python with `benchmark.trial(..., evaluator=...)`. Evaluation stays outside the robot toolset.
+
+Reports separate `model_completed`, `checks`, `evaluation` and final `status`. Missing evaluators, invalid evidence and evaluator errors yield `unverified` with null `physical_pass`. These trials count separately and are excluded from success rates and paired comparisons. Rates are null without verified trials. Execution errors and turn limits prevent task success.
+
+## SDK compatibility and execution boundaries
+
+| Declaration | Behavior |
+| --- | --- |
+| `schema: somi.plugin/v1` without `sdk_api` | Legacy v1 compatibility |
+| `sdk_api: somi.sdk/v1` | Public entry points in `somi.sdk` and `somi.contracts` |
+| Unsupported API version | Manifest validation fails |
+| Missing `requires_modules` dependency | Discoverable, rejected before entry point loading |
+
+Set `plugin_policy.allow_external_drivers: false` in the workspace charter to prevent runtime selection of external drivers. Legacy drivers are enabled by default. Scenes, demos and injected brains, memory providers and evaluators run as trusted Python. Capability grants govern custom tools' host services only. Plugin version grants and SDK API versions are checked separately.
+
+On Linux a stateless capability declaring `permissions: []` can use the following workspace grant in `plugin_grants.yaml`.
+
+```yaml
+sample:
+  plugin: external_arm
+  version: "0.1.0"
+  permissions: []
+  execution: process
+```
+
+Set `plugin_policy.require_process: true` to reject all in-process custom capabilities. Each call creates a fresh factory returning a handler dictionary in a subprocess with a temporary working directory, reduced environment and limits on I/O, file size, descriptors, memory, CPU and elapsed time. Timeout or revocation stops the process group. Unsupported platforms and host permission requests are rejected. Workers run as the same OS user with filesystem and network access. Use trusted code only.
+
+To reproduce independently, install the minimal wheel in a fresh Linux environment, copy `scripts/check_extension.py` outside the repository and run `python -I check_extension.py` there. Record wheel version, Python version, OS and output. Expect `External SDK acceptance OK`.

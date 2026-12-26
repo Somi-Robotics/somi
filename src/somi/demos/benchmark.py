@@ -18,6 +18,7 @@ import mujoco
 
 from somi import __version__
 from somi.brain import BrainConfig
+from somi.contracts.evaluation import Evaluator, require_all
 from somi.core.errors import ConfigError, SomiError
 from somi.core.workspace import env_file
 from somi.demos.handover import run_scripted_handover
@@ -122,7 +123,12 @@ def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
 
 
 def trial(
-    root: Path, layout: HandoverLayout, config: BrainConfig | None, notes: dict[Path, str]
+    root: Path,
+    layout: HandoverLayout,
+    config: BrainConfig | None,
+    notes: dict[Path, str],
+    *,
+    evaluator: Evaluator | None = require_all,
 ) -> Row:
     prepare(root, notes)
     row: Row = dict(
@@ -152,12 +158,17 @@ def trial(
             row["error"] = type(exc).__name__
             if not config:
                 row["detail"] = exc.message if isinstance(exc, SomiError) else str(exc)
-        row.update(judge.score())
+        row.update(judge.score(evaluator))
         if "error" in row:
             row["failed"].append(row["error"])
         if row["model_completed"] is False:
             row["failed"].append("turn_limit")
-        row["passed"] = not row["failed"]
+        row["passed"] = row["physical_pass"] is True and not row["failed"]
+        row["status"] = (
+            "unverified"
+            if row["physical_pass"] is None
+            else ("passed" if row["passed"] else "failed")
+        )
         row["ticks"] = pair.world.tick
         row["elapsed_s"] = round(time.monotonic() - start, 3)
         return row
@@ -169,21 +180,31 @@ def summary(rows: list[Row]) -> Row:
     result: Row = {}
     for group in sorted({r["group"] for r in rows}):
         batch = [r for r in rows if r["group"] == group]
-        placed = [r["xy_mm"] for r in batch if "on_tray" not in r["failed"]]
+        verified = [r for r in batch if r["physical_pass"] is not None]
+        placed = [r["xy_mm"] for r in verified if r["checks"]["on_tray"]]
         result[group] = dict(
             placed_xy_mean_mm=mean(placed) if placed else None,
             passes=sum(r["passed"] for r in batch),
             runs=len(batch),
-            success_rate=mean(r["passed"] for r in batch),
-            physical_rate=mean(r["physical_pass"] for r in batch),
-            failures=dict(Counter(reason for r in batch for reason in r["failed"])),
+            unverified=len(batch) - len(verified),
+            success_rate=mean(r["passed"] for r in verified) if verified else None,
+            physical_rate=mean(r["physical_pass"] for r in verified) if verified else None,
+            failures=dict(Counter(reason for r in verified for reason in r["failed"])),
+            unverified_reasons=dict(
+                Counter(
+                    reason for r in batch if r["physical_pass"] is None for reason in r["failed"]
+                )
+            ),
             averages={
                 k: mean(r[k] for r in batch) if all(r[k] is not None for r in batch) else None
                 for k in ("elapsed_s", "turns", "tokens", "xy_mm", "yaw_deg", "experience_queries")
             },
         )
     if "reviewed" in result and "blank" in result:
-        pairs = {g: {r["seed"]: r for r in rows if r["group"] == g} for g in ("blank", "reviewed")}
+        pairs = {
+            g: {r["seed"]: r for r in rows if r["group"] == g and r["physical_pass"] is not None}
+            for g in ("blank", "reviewed")
+        }
         seeds = pairs["blank"].keys() & pairs["reviewed"].keys()
         differences = [
             int(pairs["reviewed"][k]["passed"]) - int(pairs["blank"][k]["passed"]) for k in seeds
@@ -261,7 +282,9 @@ def run_benchmark(
             )
             print(
                 case,
-                "PASS" if row["passed"] else "FAIL",
+                "UNVERIFIED"
+                if row["status"] == "unverified"
+                else ("PASS" if row["passed"] else "FAIL"),
                 row["failed"],
                 f"xy={row['xy_mm']:.2f} mm yaw={row['yaw_deg']:.2f} deg",
                 flush=True,

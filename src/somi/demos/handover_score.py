@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from somi.contracts.evaluation import Evaluator, evaluate, require_all
 from somi.plugins.mujoco.world import SharedMuJoCoWorld
 
 
@@ -62,7 +63,7 @@ class HandoverJudge:
             self.phase += 1
             self.consecutive = 0
 
-    def score(self) -> dict[str, Any]:
+    def score(self, evaluator: Evaluator | None = require_all) -> dict[str, Any]:
         world = self.world
         m, d = world.model, world.data
         # Let go-and-fall failures become visible without advancing the recorded handover.
@@ -88,9 +89,13 @@ class HandoverJudge:
             "flat": abs(relative[2, 2]) > math.cos(math.radians(3)),
             "stable": np.linalg.norm(velocity[:3]) < 0.005 and np.linalg.norm(velocity[3:]) < 0.05,
         }
+        evidence = {key: bool(value) for key, value in checks.items()}
+        result = evaluate(evidence, evaluator)
         return dict(
-            physical_pass=all(checks.values()),
-            failed=[k for k, v in checks.items() if not v],
+            checks=evidence,
+            evaluation=result.status,
+            physical_pass=result.status == "passed" if result.status != "unverified" else None,
+            failed=list(result.reasons),
             grip_ticks=self.events,
             min_handover_z_m=self.min_z if self.phase >= 2 else None,
             xy_mm=xy * 1000,

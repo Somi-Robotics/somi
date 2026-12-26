@@ -39,3 +39,31 @@ def test_dependency_direction():
                 ):
                     errors.append((path.name, node.lineno, name))
     assert not errors
+
+
+def test_transitive_public_imports_without_providers():
+    """Catch even indirect imports, including side effects of package initializers."""
+    import subprocess
+    import sys
+
+    for entry in ("somi.contracts", "somi.sdk", "somi.runtime"):
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                f"""
+import sys
+sys.path.insert(0, {str(ROOT.parent)!r})
+def audit(event,args):
+    if event=="import" and args[0].split(".")[0] in ("mujoco","openai","textual"):
+        raise AssertionError(args[0])
+sys.addaudithook(audit)
+import {entry}
+for module in sys.modules:
+    assert not module.startswith(("somi.plugins.mujoco","somi.plugins.scenes","somi.cli",
+        "somi.brain.openai_brain","somi.demos","somi.plugins.vision")), module
+""",
+            ],
+            check=True,
+        )

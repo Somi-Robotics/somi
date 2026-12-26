@@ -372,3 +372,45 @@ def test_audit_failure_blocks_capability(tmp_path, sensor_plugin, monkeypatch):
             assert calls == []
     finally:
         rt.close()
+
+
+@pytest.mark.parametrize(
+    "case", ["sdk", "dependency", "external_driver", "require_process", "process_grant"]
+)
+def test_plugin_activation_policy(tmp_path, sensor_plugin, case):
+    import yaml
+
+    from somi.runtime import ensure_vault
+    from somi.sdk import ConfigError, install_plugin
+
+    path = sensor_plugin / "plugin.yaml"
+    spec = yaml.safe_load(path.read_text())
+    if case == "sdk":
+        spec["sdk_api"] = "somi.sdk/v2"
+        path.write_text(yaml.safe_dump(spec))
+        with pytest.raises(ConfigError, match="sdk_api"):
+            install_plugin(sensor_plugin)
+        return
+    if case == "dependency":
+        spec["requires_modules"] = ["missing_somi_test_dependency"]
+    if case == "process_grant":
+        spec["capabilities"][0]["permissions"] = ["robot.observe"]
+    path.write_text(yaml.safe_dump(spec))
+    install_plugin(sensor_plugin)
+    vault = tmp_path / "vault"
+    ensure_vault(vault)
+    path = vault / "charter.yaml"
+    policy = yaml.safe_load(path.read_text())
+    policy["plugin_policy"] = {
+        "allow_external_drivers": case != "external_driver",
+        "require_process": case == "require_process",
+        "allowed": ["robot.observe"],
+    }
+    path.write_text(yaml.safe_dump(policy))
+    if case == "process_grant":
+        (vault / "plugin_grants.yaml").write_text(
+            "sample_sensor: {plugin: sensor_bot, version: 0.1.0, execution: process, "
+            "permissions: [robot.observe]}"
+        )
+    with pytest.raises(ConfigError, match=r"denied|disabled|missing dependencies"):
+        SomiRuntime.build(space_dir=vault, body="sensor_bot", brain_mode="disabled")

@@ -80,6 +80,7 @@ class PluginManifest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
+    sdk_api: Literal["somi.sdk/v1"] = "somi.sdk/v1"
     schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     kind: Literal["driver", "capability", "scene", "bundle"]

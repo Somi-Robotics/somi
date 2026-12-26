@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from somi.arbiter import Arbiter
-from somi.audit import AuditLogger
+from somi.audit import AuditEvent, AuditLogger
 from somi.brain import (
     Brain,
     BrainConfig,
@@ -26,10 +26,12 @@ from somi.core.lifecycle import startup
 from somi.guard import Charter, Guard
 from somi.hal import BodyProfile, RobotBackend
 from somi.memory import ExperienceEngine, MemoryStore
+from somi.memory.contracts import BrainMemory, ExperienceScorer, TopicStore
 from somi.memory.store import atomic_write
 from somi.plugins.catalog import PluginCatalog
 from somi.plugins.lifecycle import ManagedCapability
 from somi.plugins.permissions import CapabilityHost, authorize, load_grants
+from somi.plugins.process import process_handlers
 from somi.reflect import approve_experience
 from somi.reflect.reflector import replayable
 from somi.registry import CapabilityRegistry
@@ -57,7 +59,7 @@ class SomiRuntime:
     backend: RobotBackend
     guard: Guard
     arbiter: Arbiter
-    memory: MemoryStore
+    memory: BrainMemory
     exp_engine: ExperienceEngine
     brain: Brain | None
     brain_config: BrainConfig | None
@@ -74,6 +76,9 @@ class SomiRuntime:
         gui: bool = False,
         vision: bool = True,
         vision_detector: RGBDDetector | None = None,
+        topic_store: TopicStore | None = None,
+        experience_scorer: ExperienceScorer | None = None,
+        brain_memory: BrainMemory | None = None,
         max_turns: int = 32,
         include_task_hints: bool = True,
         audit_filename: str = "session.jsonl",
@@ -89,6 +94,7 @@ class SomiRuntime:
     ) -> SomiRuntime:
         """Assemble one robot. Ownership transfers to the runtime only on success.
 
+        Injected memory adapters remain caller-owned.
         Explicit brain_mode wins over legacy require_brain. A custom factory
         supplies its own configuration and is never called in disabled mode.
         """
@@ -115,11 +121,13 @@ class SomiRuntime:
             driver_if, exclude_tools={"get_scene_objects"} if vision and has_rgbd else None
         )
         selected = []
+        experience_tools: set[str] = set()
         for cap in cat.capabilities.values():
             if cap.plugin.source != "builtin":
                 continue
             if cap.spec.builtin_kind == "experience":
-                registry.load_yaml(cap.interface_path)
+                spec = registry.load_yaml(cap.interface_path)
+                experience_tools.update(tool.name for tool in spec.tools)
             elif cap.spec.builtin_kind == "vision" and vision and has_rgbd:
                 selected.append(cap)
         if vision_detector is not None and not selected:
@@ -154,8 +162,19 @@ class SomiRuntime:
         identity = IdentityScope(base_identity)
         audit = AuditLogger(space_dir / "audit" / audit_filename, identity)
         custom = [cap for cap in selected if cap.spec.builtin_kind == "custom"]
+        if robot.plugin.source != "builtin" and not charter.plugin_policy.allow_external_drivers:
+            audit.record(
+                AuditEvent(
+                    event_type="plugin_permission",
+                    actor=robot.plugin.id,
+                    tool=robot.id,
+                    rule="plugin.external_driver",
+                    outcome="rejected",
+                )
+            )
+            raise ConfigError("External drivers disabled by plugin_policy")
+        grants = load_grants(space_dir) if custom else {}
         if custom:
-            grants = load_grants(space_dir)
             for cap in custom:
                 authorize(cap, charter.plugin_policy, grants.get(cap.id), audit)
         backend: RobotBackend = (
@@ -169,9 +188,17 @@ class SomiRuntime:
             guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
             arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
             exp_engine = ExperienceEngine(
-                space_dir, embodiment_id=backend.embodiment_id, identity=identity
+                space_dir,
+                embodiment_id=backend.embodiment_id,
+                identity=identity,
+                topic_store=topic_store,
+                scorer=experience_scorer,
             )
-            arbiter.register_handlers(exp_engine.as_tool_handlers())
+            if experience_tools:
+                experience_handlers = exp_engine.as_tool_handlers()
+                if set(experience_handlers) != experience_tools:
+                    raise ConfigError("Experience tools must match the built-in interface")
+                arbiter.register_handlers(experience_handlers)
             plugins: dict[str, tuple[str, set[str], ExitStack]] = {}
             for cap, interface_id, expected, read_only in capabilities:
                 host = None
@@ -181,7 +208,10 @@ class SomiRuntime:
                     )
                 elif cap.spec.permissions is not None:
                     host = CapabilityHost(cap, backend, audit, exp_engine)
-                    instance = cap.load_handlers(context=host.context)
+                    if grants[cap.id].execution == "process":
+                        instance = process_handlers(cap, expected, backend.check_cancelled)
+                    else:
+                        instance = cap.load_handlers(context=host.context)
                 else:
                     instance = cap.load_handlers(backend=backend)
                 cleanup = ExitStack()
@@ -204,7 +234,7 @@ class SomiRuntime:
                     instance.start()
                 arbiter.register_handlers(handlers)
                 plugins[cap.id] = (interface_id, expected, cleanup)
-            memory = MemoryStore(space_dir)
+            memory = brain_memory if brain_memory is not None else MemoryStore(space_dir)
             traj_dir = space_dir / "cache" / "trajectories"
 
             brain = None

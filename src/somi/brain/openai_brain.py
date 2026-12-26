@@ -20,7 +20,8 @@ from somi.core.feedback import extract_reassessment_reason
 from somi.core.models import resolve
 from somi.guard.charter import Charter
 from somi.hal.body_profile import BodyProfile
-from somi.memory.store import ExperienceMeta, ExperienceNote, MemoryStore
+from somi.memory.contracts import BrainMemory
+from somi.memory.store import ExperienceMeta, ExperienceNote
 from somi.registry.registry import CapabilityRegistry
 
 _SYSTEM_PROMPT_BASE = """\
@@ -53,7 +54,7 @@ class OpenAIBrain:
         arbiter: BrainControl,
         *,
         embodiment_id: str,
-        memory: MemoryStore | None = None,
+        memory: BrainMemory | None = None,
         body_profile: BodyProfile | None = None,
         charter: Charter | None = None,
         include_task_hints: bool = True,

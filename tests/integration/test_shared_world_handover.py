@@ -532,3 +532,16 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     notes = (path.parent / b["case"] / rel).read_text(encoding="utf-8")
     assert "approved-tip" in notes and "pending-tip" not in notes
     assert source.read_text(encoding="utf-8") == content
+
+
+def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatch):
+    from somi.demos import benchmark
+
+    monkeypatch.setattr(benchmark, "run_scripted_handover", lambda pair: None)
+    row = benchmark.trial(tmp_path / "case", benchmark.HandoverLayout(), None, {}, evaluator=None)
+    assert row["status"] == "unverified" and row["physical_pass"] is None and not row["passed"]
+    stats = benchmark.summary(
+        [dict(row, seed=1, group="blank"), dict(row, seed=1, group="reviewed")]
+    )
+    assert stats["blank"]["physical_rate"] is None
+    assert stats["blank"]["unverified"] == 1 and stats["paired"]["count"] == 0

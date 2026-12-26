@@ -1,5 +1,6 @@
 """Host services for trusted Python capabilities. This is not a sandbox."""
 
+import sys
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from somi.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, PluginError
 from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
 from somi.hal.base import RobotBackend
-from somi.memory import ExperienceEngine
+from somi.memory.contracts import ExperienceProposer
 from somi.plugins.catalog import RegisteredCapability
 from somi.plugins.lifecycle import Handlers
 
@@ -66,7 +67,17 @@ def authorize(
             and requested <= grant.permissions
             and requested <= policy.allowed
         )
-    record(audit, cap, "legacy" if requested is None else "authorize", not allowed)
+    process = grant is not None and grant.execution == "process"
+    if (policy.require_process and not process) or (
+        process and (requested != frozenset() or sys.platform != "linux")
+    ):
+        allowed = False
+    record(
+        audit,
+        cap,
+        "process" if process else ("legacy" if requested is None else "authorize"),
+        not allowed,
+    )
     if not allowed:
         raise ConfigError(f"Capability {cap.id!r} denied by plugin_policy or plugin_grants.yaml")
 
@@ -84,7 +95,7 @@ class CapabilityHost:
         cap: RegisteredCapability,
         backend: RobotBackend,
         audit: AuditLogger,
-        engine: ExperienceEngine,
+        engine: ExperienceProposer,
     ):
         self.cap = cap
         self.audit = audit

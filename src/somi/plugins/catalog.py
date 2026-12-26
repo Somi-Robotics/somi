@@ -99,6 +99,10 @@ class RegisteredPlugin:
     def id(self) -> str:
         return self.manifest.id
 
+    def require_dependencies(self) -> None:
+        if missing := self.missing_modules:
+            raise ConfigError(f"Plugin {self.id!r} missing dependencies: {', '.join(missing)}")
+
     @property
     def missing_modules(self) -> list[str]:
         return [name for name in self.manifest.requires_modules if find_spec(name) is None]
@@ -133,6 +137,7 @@ class RegisteredRobot:
         return f"Missing assets: {', '.join(missing)}" if missing else "Ready"
 
     def create_backend(self, *, gui: bool = False) -> Any:
+        self.plugin.require_dependencies()
         factory = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.entrypoint)
         return factory(gui=gui)
 
@@ -153,6 +158,7 @@ class RegisteredCapability:
     def load_handlers(self, **context: Any) -> Handlers | ManagedCapability:
         if not self.spec.entrypoint:
             return {}
+        self.plugin.require_dependencies()
         factory = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.entrypoint)
         handlers: Handlers | ManagedCapability = factory(**context)
         return handlers
@@ -186,6 +192,7 @@ class RegisteredScene:
                 f"Scene {self.id!r} does not expose an interactive TUI session",
                 scene=self.id,
             )
+        self.plugin.require_dependencies()
         fn = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.session_entrypoint)
         return fn(**kwargs)
 
@@ -194,6 +201,7 @@ class RegisteredScene:
             raise ConfigError(
                 f"Scene {self.id!r} does not define a launch entrypoint", scene=self.id
             )
+        self.plugin.require_dependencies()
         fn = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.launch_entrypoint)
         return int(fn(**kwargs) or 0)
 
@@ -202,6 +210,7 @@ class RegisteredScene:
             raise ConfigError(
                 f"Scene {self.id!r} does not define a check entrypoint", scene=self.id
             )
+        self.plugin.require_dependencies()
         fn = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.check_entrypoint)
         result: dict[str, Any] = fn(**kwargs)
         return result
@@ -231,9 +240,11 @@ class RegisteredDemo:
         spec = self.spec.benchmark_entrypoint
         if not spec:
             raise ConfigError(f"No benchmark registered for {self.id}")
+        self.plugin.require_dependencies()
         return int(load_entrypoint(self.plugin.plugin_dir, self.plugin.id, spec)(**kwargs))
 
     def run(self, **kwargs: Any) -> int:
+        self.plugin.require_dependencies()
         fn = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.entrypoint)
         return int(fn(**kwargs) or 0)
 

@@ -221,3 +221,48 @@ def build(*, context: CapabilityContext):
 在启用视觉且配有 RGB-D 的机器人上，向 `SomiRuntime.build` 传入 `vision_detector=my_detector`。检测器遵循 `somi.contracts.RGBDDetector`，接收单帧相机数据，返回包含 `camera` 和 `objects` 的字典。默认实现由 `vision_tabletop` 清单加载。相机访问仍由驱动校验。
 
 调用 `rt.revoke_capability("vision_tabletop")` 会撤下视觉工具，场景真值保持隐藏。直接调用旧后端的视觉入口仅用于兼容，应用应通过 `rt.arbiter.dispatch` 调用，以使用当前检测器、权限检查和审计。
+
+## 替换经验存储与检索
+
+`SomiRuntime.build` 接受三个可独立注入的参数，类型从 `somi.contracts` 导入。默认沿用本地 Markdown。注入的对象由调用方管理，须使用可信实现。
+
+| 参数 | 契约 | 职责 |
+| --- | --- | --- |
+| `topic_store` | `TopicStore` | 列举主题、读取独立的 `TopicDocument` 快照、原子保存。写入失败时保留旧版本。 |
+| `experience_scorer` | `ExperienceScorer` | 接收查询和只读 `SearchEntry`，返回有限分数。正分按降序排列，其余跳过。 |
+| `brain_memory` | `BrainMemory` | 构建大脑上下文，兼容显式保存旧版草稿。 |
+
+普通检索先按审核状态筛选，再调用评分器。包含未审核内容的人工查询固定使用内置检索。修改经验正文会重置审核状态。候选提交接口不提供审批操作。
+
+自定义存储可接触全部主题和审批字段，需按机器人及工作空间隔离。运行时内的人工审核使用注入的主题存储。独立 CLI 默认读取磁盘，轨迹缓存和回放审批仍使用本地文件。注入接口不提供进程隔离。
+
+## 评价器与双臂基准
+
+`somi.contracts.evaluate(checks, evaluator)` 把只读的布尔检查结果交给评价器。双臂基准默认使用 `require_all`，保留空中交接、松手、托盘接触、边界、居中、对齐、平放和稳定八项物理证据。可通过 Python 的 `benchmark.trial(..., evaluator=...)` 替换评价器。判分留在实验端。
+
+报告分别保存 `model_completed`、`checks`、`evaluation` 和最终 `status`。缺失评价器、证据无效或判分异常时，`status` 为 `unverified`，`physical_pass` 为空。此类试验单独计数，不进入成功率或配对比较。没有已验证样本时成功率为空。执行报错或超出轮次仍不能算任务成功。
+
+## SDK 兼容与执行边界
+
+| 声明 | 处理方式 |
+| --- | --- |
+| `schema: somi.plugin/v1` 且缺省 `sdk_api` | 按旧插件兼容 v1 |
+| `sdk_api: somi.sdk/v1` | 当前公共入口为 `somi.sdk` 和 `somi.contracts` |
+| 未支持的 API 版本 | 清单校验失败 |
+| `requires_modules` 缺依赖 | 可发现，调用入口前拒绝加载 |
+
+工作空间宪章的 `plugin_policy.allow_external_drivers: false` 禁止运行时选择外部驱动。默认兼容旧驱动。场景、演示入口和注入的大脑、记忆、评价器属于可信 Python 代码。能力授权只约束自定义能力使用宿主服务。授权所绑定的插件版本与 SDK API 版本分别校验。
+
+Linux 上无状态工具可在能力声明中使用 `permissions: []`，再在工作空间的 `plugin_grants.yaml` 中指定以下授权。
+
+```yaml
+sample:
+  plugin: external_arm
+  version: "0.1.0"
+  permissions: []
+  execution: process
+```
+
+设置宪章的 `plugin_policy.require_process: true` 可拒绝全部进程内自定义能力。每次调用重建工厂并要求返回工具函数字典。独立子进程使用临时工作目录和精简环境，限制输入输出、文件大小、文件描述符、内存、CPU 和调用时长。超时或撤权会停止进程组。请求宿主权限或平台不支持时拒绝执行。子进程仍使用同一系统用户，文件系统和网络未隔离，仅运行可信代码。
+
+独立复现时在 Linux 新环境安装最小 wheel，复制 `scripts/check_extension.py` 到仓库外，在该目录运行 `python -I check_extension.py`。记录 wheel 版本、Python 版本、系统及输出。成功时显示 `External SDK acceptance OK`。

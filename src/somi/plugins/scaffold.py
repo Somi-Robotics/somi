@@ -25,6 +25,7 @@ def scaffold_plugin(target_root: Path, plugin_id: str) -> Path:
     embodiment_id = f"ext_{plugin_id}_v1"
     (dest / "plugin.yaml").write_text(
         f"""schema: somi.plugin/v1
+sdk_api: somi.sdk/v1
 id: {plugin_id}
 kind: bundle
 version: 0.1.0

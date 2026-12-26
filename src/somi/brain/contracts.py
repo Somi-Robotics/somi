@@ -15,7 +15,7 @@ from somi.core.identity import IdentityScope
 from somi.core.models import dotenv_values, model_from_file
 from somi.guard.charter import Charter
 from somi.hal.body_profile import BodyProfile
-from somi.memory.store import MemoryStore
+from somi.memory.contracts import BrainMemory
 from somi.registry.registry import CapabilityRegistry
 
 
@@ -98,7 +98,7 @@ class BrainContext:
     arbiter: BrainControl
     embodiment_id: str
     config: BrainConfig | None = None
-    memory: MemoryStore | None = None
+    memory: BrainMemory | None = None
     body_profile: BodyProfile | None = None
     charter: Charter | None = None
     include_task_hints: bool = True
