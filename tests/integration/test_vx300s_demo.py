@@ -186,6 +186,7 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
     from contextlib import nullcontext
     from unittest.mock import Mock
 
+    monkeypatch.setattr("somi.hal.viewer_support.maybe_reexec_under_mjpython", Mock())
     spec = importlib.util.spec_from_file_location("llm_demo", ROOT / "examples/llm_pick_place.py")
     assert spec and spec.loader
     demo = importlib.util.module_from_spec(spec)

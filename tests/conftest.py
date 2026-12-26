@@ -44,6 +44,9 @@ def _reset_lang() -> Iterator[None]:
 @pytest.fixture
 def require_offscreen_gl() -> None:
     if error := offscreen_gl_error():
-        if sys.platform == "win32" and os.environ.get("SOMI_ALLOW_GL_SKIP") == "1":
+        known_host_error = (sys.platform == "win32" and "gladLoadGL error" in error) or (
+            sys.platform == "darwin" and "CGLError: invalid pixel format" in error
+        )
+        if known_host_error and os.environ.get("SOMI_ALLOW_GL_SKIP") == "1":
             pytest.skip(error)
         pytest.fail(error)

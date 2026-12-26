@@ -79,7 +79,7 @@ jobs:
   cross-platform:
     env:
       PYTHONUTF8: "1"
-      SOMI_ALLOW_GL_SKIP: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
+      SOMI_ALLOW_GL_SKIP: "1"
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

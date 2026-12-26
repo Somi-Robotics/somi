@@ -38,7 +38,7 @@ L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS
 
 使用 Python 3.10+，推荐 Conda。Linux 已完成本地测试。原生 Windows 和 macOS 处于实验支持阶段，桌面窗口仍待实机验证。
 
-运行 `somi doctor` 检查图形配置。该命令不会打开窗口。若误用了 Linux 的图形环境变量，在 macOS 运行 `unset MUJOCO_GL`，在 PowerShell 运行 `Remove-Item Env:MUJOCO_GL`。Windows CI 的 OpenGL 探测失败时，任务摘要会列出跳过的渲染测试。
+运行 `somi doctor` 检查图形配置。该命令不会打开窗口。若误用了 Linux 的图形环境变量，在 macOS 运行 `unset MUJOCO_GL`，在 PowerShell 运行 `Remove-Item Env:MUJOCO_GL`。Windows 和 macOS CI 的 OpenGL 探测失败时，任务摘要会列出跳过的渲染测试。
 
 ```bash
 conda env create -f environment.yml

@@ -43,7 +43,7 @@ See [docs/en/architecture](docs/en/architecture/README.md).
 
 Use Python 3.10+ (Conda recommended). Linux is the tested baseline. Native Windows and macOS support is experimental pending desktop verification.
 
-Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows CI job reports skipped rendering tests in its summary if the OpenGL probe fails.
+Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows and macOS CI jobs report skipped rendering tests in its summary if the OpenGL probe fails.
 
 ```bash
 conda env create -f environment.yml

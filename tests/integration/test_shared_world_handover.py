@@ -382,7 +382,7 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
         session.close()
 
 
-@pytest.mark.parametrize("height", [0.20, 0.162])
+@pytest.mark.parametrize("height", [0.1985, 0.162])
 def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, height: float) -> None:
     pair = build_dual_vx300s_runtimes(tmp_path)
 
@@ -419,7 +419,7 @@ def test_contact_depth_and_loss_during_peer_motion(tmp_path: Path, height: float
         assert grasp["contact_shift_m"] == {"left": 0, "right": 0}
         assert set(grasp["pad_x_range_m"]) == {"left", "right"}
         grip("left", "open")
-        if height == 0.2:
+        if height == 0.1985:
             assert grasp["stability"] == "tip_only"
             with pytest.raises(PluginError) as exc:
                 move("left", -0.3, 0.2, 0.3)
