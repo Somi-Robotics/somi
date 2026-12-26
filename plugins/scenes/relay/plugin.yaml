@@ -1,0 +1,18 @@
+schema: somi.plugin/v1
+id: scene_relay
+kind: scene
+version: 0.1.0
+name: Somi Relay Four-Robot Preview
+summary: Four-robot Relay preview (2x ViperX 300S, cart, Unitree G1 upper body)
+scenes:
+  - id: relay
+    robots: 4
+    engine: MuJoCo
+    stage: preview
+    supports_drive: true
+    tui_supported: false
+    vision_required: false
+    assets: [vx300s, g1]
+    summary: Flagship four-robot relay static & S-curve MuJoCo preview scene
+    launch_entrypoint: scene.py:launch
+    check_entrypoint: scene.py:check

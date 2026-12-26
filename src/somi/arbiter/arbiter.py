@@ -66,6 +66,10 @@ class Arbiter:
     def active_task_id(self) -> str | None:
         return self._in_flight_task_id or self._attached_task_id
 
+    def is_bound(self, task_id: str, run_id: str) -> bool:
+        with self._transition:
+            return self._attached_task_id == task_id and self._attached_run_id == run_id
+
     def bind_task(self, task_id: str, run_id: str | None = None) -> None:
         """Keep ``task_id`` attached across tool-call gaps (e.g. while waiting for an LLM)."""
         with self._transition:

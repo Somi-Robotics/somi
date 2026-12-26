@@ -1,7 +1,8 @@
-"""Somi command-line entry point."""
+"""Somi unified ROS 2-style command-line entry point."""
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import sys
@@ -10,19 +11,68 @@ from pathlib import Path
 from typing import Any, Optional
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
 from somi import __version__, i18n
 from somi.arbiter import Priority
+from somi.assets.menagerie import list_assets
+from somi.cli.commands import (
+    asset as asset_cmd,
+)
+from somi.cli.commands import (
+    audit as audit_cmd,
+)
+from somi.cli.commands import (
+    capability as capability_cmd,
+)
+from somi.cli.commands import (
+    config_cmd,
+)
+from somi.cli.commands import (
+    demo as demo_cmd,
+)
+from somi.cli.commands import (
+    experience as experience_cmd,
+)
+from somi.cli.commands import model as model_cmd
+from somi.cli.commands import (
+    plugin as plugin_cmd,
+)
+from somi.cli.commands import (
+    robot as robot_cmd,
+)
+from somi.cli.commands import (
+    scene as scene_cmd,
+)
+from somi.cli.commands import space as space_cmd
+from somi.cli.context import (
+    WorkspaceCommand,
+    cli_errors,
+    complete_robot_id,
+    complete_scene_id,
+    console,
+    get_catalog,
+)
 from somi.core import logging as somi_logging
 from somi.core.config import Settings
 from somi.core.errors import SomiError
+from somi.core.models import complete_model, dotenv_values, effective_model, model_choice
+from somi.core.workspace import env_file, resolve_space
 from somi.reflect import reflect_and_save, try_replay_cached
-from somi.runtime import TEMPLATE_DIR, SomiRuntime, handle_review_command
+from somi.runtime import TEMPLATE_DIR, SomiRuntime, handle_review_command, scene_space
 
-console = Console()
-app = typer.Typer(no_args_is_help=True, add_completion=False)
+app = typer.Typer(no_args_is_help=True, add_completion=True)
+app.add_typer(space_cmd.app, name="space")
+app.add_typer(model_cmd.app, name="model")
+app.add_typer(robot_cmd.app, name="robot")
+app.add_typer(scene_cmd.app, name="scene")
+app.add_typer(demo_cmd.app, name="demo")
+app.add_typer(plugin_cmd.app, name="plugin")
+app.add_typer(asset_cmd.app, name="asset")
+app.add_typer(capability_cmd.app, name="capability")
+app.add_typer(experience_cmd.app, name="experience")
+app.add_typer(audit_cmd.app, name="audit")
+app.add_typer(config_cmd.app, name="config")
 
 
 @app.callback(help="Somi Robotics CLI")
@@ -33,8 +83,11 @@ def main(
 ) -> None:
     try:
         settings = Settings.from_env()
-        if lang:
-            settings = settings.with_lang(lang)
+        preference = (
+            lang or os.environ.get("SOMI_LANG") or dotenv_values(env_file()).get("SOMI_LANG")
+        )
+        if preference:
+            settings = settings.with_lang(preference)
         if log_level:
             settings = settings.with_log_level(log_level)
     except SomiError as exc:
@@ -68,13 +121,76 @@ def info(ctx: typer.Context) -> None:
     console.print(table)
 
 
+@app.command(help="Diagnose environment, plugins, assets, and LLM config / 环境诊断")
+def doctor(
+    space: Optional[Path] = typer.Option(None, "--space", help="Vault directory"),  # noqa: B008, UP045
+) -> None:
+    with cli_errors():
+        space = resolve_space(space)
+        values = dotenv_values(env_file()) | dict(os.environ)
+        cat = get_catalog()
+        table = Table(title="Somi Doctor")
+        table.add_column("CHECK", style="bold cyan")
+        table.add_column("STATUS")
+        table.add_column("DETAIL")
+
+        table.add_row("python", "[green]OK[/green]", sys.version.split()[0])
+        from somi.hal.viewer_support import gl_backend_status
+
+        gl_status, gl_detail = gl_backend_status()
+        from rich.text import Text
+
+        try:
+            import mujoco
+
+            table.add_row("mujoco", "[green]OK[/green]", str(mujoco.__version__))
+        except ModuleNotFoundError as exc:
+            table.add_row("mujoco", "[red]MISSING[/red]", Text(f"Missing module: {exc.name}"))
+        except (ImportError, RuntimeError, OSError, AttributeError, ValueError) as exc:
+            gl_status = "[yellow]WARN[/yellow]"
+            reset = "Remove-Item Env:MUJOCO_GL" if sys.platform == "win32" else "unset MUJOCO_GL"
+            gl_detail = f"Check MUJOCO_GL and graphics drivers. Reset with {reset}"
+            table.add_row("mujoco", "[red]ERROR[/red]", Text(str(exc)))
+        table.add_row("graphics", gl_status, Text(gl_detail))
+
+        api_key = values.get("SOMI_LLM_API_KEY", "").strip()
+        llm_ok = bool(api_key and api_key != "your-api-key-here")
+        model = effective_model()
+        table.add_row(
+            "llm",
+            "[green]OK[/green]" if llm_ok else "[yellow]UNSET[/yellow]",
+            f"model={model}" if llm_ok else "Set SOMI_LLM_API_KEY in .env for LLM commands",
+        )
+        table.add_row(
+            "vault",
+            "[green]OK[/green]" if space.is_dir() else "[yellow]MISSING[/yellow]",
+            str(space),
+        )
+        table.add_row(
+            "plugins",
+            "[green]OK[/green]",
+            f"{len(cat.plugins)} plugins ({len(cat.robots)} robots, "
+            f"{len(cat.scenes)} scenes, {len(cat.demos)} demos)",
+        )
+        for st in list_assets():
+            table.add_row(
+                f"asset:{st.id}",
+                "[green]READY[/green]" if st.ready else "[yellow]MISSING[/yellow]",
+                f"{st.present_count}/{st.file_count} files"
+                + ("" if st.ready else f" (run: somi asset fetch {st.id})"),
+            )
+        console.print(table)
+
+
 @app.command(help="Initialize a local somi_space vault / 初始化本地 somi_space 目录")
 def init(
-    path: Path = typer.Argument(Path("somi_space"), help="Target vault directory"),  # noqa: B008
+    path: Optional[Path] = typer.Argument(None, help="Target vault directory"),  # noqa: B008, UP045
     force: bool = typer.Option(
         False, "--force", help="Restore missing template files without overwriting existing data"
     ),
 ) -> None:
+    with cli_errors():
+        path = resolve_space(path)
     if path.exists() and not force:
         console.print(
             f"[yellow]Vault already exists:[/yellow] {path} (use --force to restore missing files)"
@@ -97,11 +213,14 @@ def init(
     console.print(f"[green]Initialized Somi vault at:[/green] {path.resolve()}")
 
 
-@app.command(help="Interactive multi-turn robot session / 交互式多轮控制会话")
+@app.command(cls=WorkspaceCommand, help="Interactive multi-turn robot session / 交互式多轮控制会话")
 def run(
-    space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
+    space: Optional[Path] = typer.Option(None, "--space", help="Path to somi_space vault"),  # noqa: B008, UP045
     body: str = typer.Option(
-        "cartesian", "--body", help="Robot body: cartesian | arm6dof | vx300s"
+        "cartesian",
+        "--body",
+        autocompletion=complete_robot_id,
+        help="Robot body id (run: somi robot list)",
     ),
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(
@@ -109,12 +228,23 @@ def run(
         "--vision",
         help="Pure-vision mode (hide ground-truth get_scene_objects; use RGB-D camera)",
     ),
-    max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+    model: str | None = typer.Option(
+        None,
+        "--model",
+        "-m",
+        autocompletion=complete_model,
+        help="Model ID or alias / 模型名或别名",
+    ),
+    max_turns: int = typer.Option(32, "--max-turns", min=1, help="Max LLM turns per task"),
     task_hints: bool = typer.Option(
         True, "--task-hints/--no-task-hints", help="Include pick-and-place step hints in prompt"
     ),
 ) -> None:
-    try:
+    with cli_errors(), model_choice(model):
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
+        space = resolve_space(space)
         rt = SomiRuntime.build(
             space_dir=space,
             body=body,
@@ -123,22 +253,42 @@ def run(
             max_turns=max_turns,
             include_task_hints=task_hints,
             audit_filename="session.jsonl",
-            dotenv_path=Path(".env"),
+            dotenv_path=env_file(),
             require_brain=True,
         )
-    except SomiError as exc:
-        console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
-        raise typer.Exit(code=2) from exc
 
     assert rt.brain is not None and rt.brain_config is not None
 
+    stream_state: dict[str, Any] = {"kind": None, "streamed_turn": None}
+
+    def _end_stream() -> None:
+        if stream_state["kind"] is not None:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            stream_state["kind"] = None
+
     def on_event(kind: str, data: dict[str, Any]) -> None:
-        if kind == "thought":
+        if kind == "stream_delta":
+            dk = data["kind"]
+            stream_state["streamed_turn"] = data["turn"]
+            if stream_state["kind"] != dk:
+                if stream_state["kind"] is not None:
+                    sys.stdout.write("\n")
+                label = "💭" if dk == "reasoning" else "🧠"
+                sys.stdout.write(f"{label} [Turn {data['turn']}] ")
+                stream_state["kind"] = dk
+            sys.stdout.write(str(data["text"]))
+            sys.stdout.flush()
+        elif kind == "thought":
+            if stream_state["streamed_turn"] == data["turn"]:
+                _end_stream()
+                return
             if data["reasoning"]:
                 console.print(f"[dim]💭 [Turn {data['turn']}] {data['reasoning']}[/dim]")
             if data["content"]:
                 console.print(f"[cyan]🧠 [Turn {data['turn']}] {data['content']}[/cyan]")
         elif kind == "tool":
+            _end_stream()
             payload = data["payload"]
             if payload.get("ok"):
                 console.print(f"  [green]▶ {data['tool']}({data['args']}) -> OK[/green]")
@@ -296,48 +446,101 @@ def run(
         rt.close()
 
 
-@app.command(help="Full-screen TUI (OpenCode/Antigravity style) / 全屏终端图形界面")
+def _tui_language(value: str | None) -> str | None:
+    if value:
+        try:
+            i18n.set_lang(Settings.from_env().with_lang(value).lang)
+        except SomiError as exc:
+            raise typer.BadParameter(exc.message) from exc
+    return value
+
+
+@app.command(cls=WorkspaceCommand, help="Interactive robot workspace / 机器人交互工作台")
 def tui(
-    space: Path = typer.Option(Path("somi_space"), "--space", help="Path to somi_space vault"),  # noqa: B008
-    body: str = typer.Option("arm6dof", "--body", help="Robot body: cartesian | arm6dof | vx300s"),
+    lang: str | None = typer.Option(
+        None, "--lang", help="en / zh-CN", callback=_tui_language, is_eager=True
+    ),
+    space: Optional[Path] = typer.Option(None, "--space", help="Path to somi_space vault"),  # noqa: B008, UP045
+    body: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--body",
+        autocompletion=complete_robot_id,
+        help="Robot body id or scene alias (run: somi robot list)",
+    ),
+    scene: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--scene",
+        autocompletion=complete_scene_id,
+        help="Scene plugin id (run: somi scene list)",
+    ),
     gui: bool = typer.Option(False, "--gui", help="Launch live MuJoCo 3D viewer"),
     vision: bool = typer.Option(True, "--vision/--no-vision", help="Pure-vision RGB-D mode"),
-    max_turns: int = typer.Option(32, "--max-turns", help="Max LLM turns per task"),
+    model: str | None = typer.Option(
+        None,
+        "--model",
+        "-m",
+        autocompletion=complete_model,
+        help="Model ID or alias / 模型名或别名",
+    ),
+    max_turns: int = typer.Option(32, "--max-turns", min=1, help="Max LLM turns per task"),
     task_hints: bool = typer.Option(
-        True, "--task-hints/--no-task-hints", help="Include pick-and-place step hints in prompt"
+        True, "--task-hints/--no-task-hints", help="Include step hints for single robots only"
     ),
 ) -> None:
-    try:
-        rt = SomiRuntime.build(
-            space_dir=space,
-            body=body,
-            gui=gui,
-            vision=vision,
-            max_turns=max_turns,
-            include_task_hints=task_hints,
-            audit_filename="tui_session.jsonl",
-            dotenv_path=Path(".env"),
-            require_brain=False,
-        )
-    except SomiError as exc:
-        console.print(f"[red]{i18n.t('error.prefix')}:[/red] {exc.message}")
-        raise typer.Exit(code=2) from exc
-
     from somi.cli.tui import SomiTUI
+    from somi.session import SomiSession
 
-    tui_app = SomiTUI(
-        backend=rt.backend,
-        registry=rt.registry,
-        charter=rt.charter,
-        arbiter=rt.arbiter,
-        memory=rt.memory,
-        brain=rt.brain,
-        space_dir=rt.space_dir,
-        model_name=rt.brain_config.model if rt.brain_config else "unconfigured",
-        vision_mode=vision,
-        gui=gui,
-    )
-    tui_app.run()
+    if scene is not None and body is not None:
+        raise typer.BadParameter(i18n.t("cli.exclusive"))
+
+    with cli_errors(), model_choice(model):
+        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+
+        maybe_reexec_under_mjpython(gui=gui)
+        space = resolve_space(space)
+        cat = get_catalog()
+        resolved_scene = cat.try_get_scene(scene) if scene is not None else None
+        if scene is not None and resolved_scene is None:
+            resolved_scene = cat.get_scene(scene)  # raises descriptive ConfigError
+        if resolved_scene is None and body is not None and body not in cat.robots:
+            # Support scene aliases passed via --body (e.g. --body dual_vx300s).
+            resolved_scene = cat.try_get_scene(body)
+
+        if resolved_scene is not None:
+            if not resolved_scene.spec.tui_supported:
+                raise typer.BadParameter(i18n.t("cli.unsupported", scene=resolved_scene.id))
+            if resolved_scene.spec.vision_required and not vision:
+                raise typer.BadParameter(i18n.t("cli.vision_required", scene=resolved_scene.id))
+            session, config = resolved_scene.build_session(
+                space_dir=scene_space(resolved_scene.id, space),
+                gui=gui,
+                vision=vision,
+                max_turns=max_turns,
+                include_task_hints=task_hints,
+                dotenv_path=env_file(),
+            )
+        else:
+            rt = SomiRuntime.build(
+                space_dir=space,
+                body=body or "arm6dof",
+                gui=gui,
+                vision=vision,
+                max_turns=max_turns,
+                include_task_hints=task_hints,
+                audit_filename="tui_session.jsonl",
+                dotenv_path=env_file(),
+                require_brain=False,
+                catalog=cat,
+            )
+            session = SomiSession.single(rt)
+            config = rt.brain_config
+
+    try:
+        SomiTUI.from_session(
+            session, model_name=config.model if config else "unconfigured", vision_mode=vision
+        ).run()
+    finally:
+        session.close()
 
 
 if __name__ == "__main__":

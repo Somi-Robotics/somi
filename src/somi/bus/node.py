@@ -155,7 +155,15 @@ class SomiNode:
 
         rt = self._runtime
         try:
-            with rt.identity.run(task_id=task_id) as ids:
+            # Capture before checking the binding so a takeover invalidates queued calls.
+            token = rt.arbiter.token
+            run_id = request.get("bound_run_id")
+            run = rt.identity.new_run(task_id)
+            if run_id is not None:
+                if not rt.arbiter.is_bound(run.task_id, run_id):
+                    raise GuardRejectionError("Expired session action", rule="bus.stale_session")
+                run = run.model_copy(update={"run_id": run_id})
+            with rt.identity.run(ids=run) as ids:
                 if self._is_task_paused(task_id):
                     reason = f"Task {task_id!r} paused due to peer takeover"
                     rt.audit.record(
@@ -177,7 +185,9 @@ class SomiNode:
                         rule="bus.peer_takeover",
                         tool=tool,
                     )
-                result = rt.arbiter.dispatch(tool, args, actor=actor, priority=priority)
+                result = rt.arbiter.dispatch(
+                    tool, args, actor=actor, priority=priority, token=token
+                )
                 resp: dict[str, Any] = {
                     "ok": True,
                     "result": result,

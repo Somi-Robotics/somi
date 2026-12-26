@@ -45,7 +45,9 @@ def test_pick_place_demo_cartesian_uses_arbiter_and_audits(tmp_path: Path) -> No
     not VX300S_VENDOR_XML.exists(),
     reason="Menagerie vx300s vendor assets not fetched locally",
 )
-def test_vx300s_yaw_wrist_cam_and_guard_preflight(tmp_path: Path) -> None:
+def test_vx300s_yaw_wrist_cam_and_guard_preflight(
+    tmp_path: Path, require_offscreen_gl: None
+) -> None:
     rt = SomiRuntime.build(
         space_dir=tmp_path / "space",
         body="vx300s",
@@ -175,7 +177,7 @@ def test_vx300s_missing_assets_give_download_command(tmp_path, missing_xml):
     xml = tmp_path / "vx300s.xml"
     if not missing_xml:
         xml.write_text('<mujoco><asset><mesh file="missing.stl"/></asset></mujoco>')
-    with pytest.raises(ConfigError, match=r"fetch\.py --model vx300s"):
+    with pytest.raises(ConfigError, match=r"somi asset fetch vx300s"):
         _build_vx300s_tabletop_xml(xml)
 
 
@@ -184,6 +186,7 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
     from contextlib import nullcontext
     from unittest.mock import Mock
 
+    monkeypatch.setattr("somi.hal.viewer_support.maybe_reexec_under_mjpython", Mock())
     spec = importlib.util.spec_from_file_location("llm_demo", ROOT / "examples/llm_pick_place.py")
     assert spec and spec.loader
     demo = importlib.util.module_from_spec(spec)

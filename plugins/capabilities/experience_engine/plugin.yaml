@@ -1,0 +1,11 @@
+schema: somi.plugin/v1
+id: experience_engine
+kind: capability
+version: 0.1.0
+name: Topic Experience Engine
+summary: Trust-gated topic knowledge search, read, proposal, and revision
+capabilities:
+  - id: experience_engine
+    interface: interface.yaml
+    builtin_kind: experience
+    summary: Persistent structured experience notes with human review lifecycle

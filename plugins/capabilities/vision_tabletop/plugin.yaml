@@ -1,0 +1,11 @@
+schema: somi.plugin/v1
+id: vision_tabletop
+kind: capability
+version: 0.1.0
+name: Tabletop & Mid-Air RGB-D Vision
+summary: Pure-vision RGB-D object detection with 3D bounding boxes and PCA grasp orientation
+capabilities:
+  - id: vision_tabletop
+    interface: interface.yaml
+    builtin_kind: vision
+    summary: Detect tabletop and mid-air objects purely from RGB-D camera pixels

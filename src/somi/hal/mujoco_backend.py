@@ -11,10 +11,9 @@ import numpy as np
 from somi.core.errors import PluginError
 from somi.hal.mujoco_base import MuJoCoBaseBackend
 from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+from somi.resources import RESOURCE_ROOT
 
-DEFAULT_SCENE = (
-    Path(__file__).resolve().parents[3] / "sim" / "mujoco" / "scenes" / "tabletop_pick_place.xml"
-)
+DEFAULT_SCENE = RESOURCE_ROOT / "sim" / "mujoco" / "scenes" / "tabletop_pick_place.xml"
 _SCENE_OBJECTS = ("red_cube", "blue_cube", "tray")
 
 

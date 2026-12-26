@@ -135,3 +135,146 @@ def test_openai_brain_self_corrects_after_guard_rejection(tmp_path: Path) -> Non
         assert result.experience_path is not None and result.experience_path.exists()
     finally:
         backend.close()
+
+
+def test_openai_brain_streams_deltas_and_preserves_reasoning_content(tmp_path: Path) -> None:
+    registry = CapabilityRegistry()
+    registry.load_yaml(INTERFACE_YAML)
+    charter = Charter.from_yaml(CHARTER_YAML)
+    backend = MuJoCoTabletopBackend(gui=False)
+    guard = Guard(charter, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry)
+
+    def _chunk(
+        *,
+        reasoning: str | None = None,
+        content: str | None = None,
+        tool_calls: list[Any] | None = None,
+    ) -> Any:
+        delta = SimpleNamespace(
+            reasoning_content=reasoning,
+            content=content,
+            tool_calls=tool_calls,
+        )
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
+
+    class _Stream:
+        def __init__(self, items: list[Any]) -> None:
+            self._items = items
+            self.closed = False
+
+        def __iter__(self) -> Any:
+            return iter(self._items)
+
+        def close(self) -> None:
+            self.closed = True
+
+    s1 = _Stream(
+        [
+            _chunk(reasoning="Check "),
+            _chunk(reasoning="pose."),
+            _chunk(content="Moving "),
+            _chunk(content="now."),
+            _chunk(
+                tool_calls=[
+                    SimpleNamespace(
+                        index=0,
+                        id="tc_1",
+                        function=SimpleNamespace(name="move_to_", arguments='{"x": 0.1, '),
+                    )
+                ]
+            ),
+            _chunk(
+                tool_calls=[
+                    SimpleNamespace(
+                        index=0,
+                        id=None,
+                        function=SimpleNamespace(name="pose", arguments='"y": 0.0, "z": 0.15}'),
+                    )
+                ]
+            ),
+        ]
+    )
+    s2 = _Stream([_chunk(content="Done.")])
+    fake_completions = _FakeCompletions([s1, s2])
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    brain = OpenAIBrain(
+        config=BrainConfig(api_key="test-key"),
+        registry=registry,
+        arbiter=arbiter,
+        embodiment_id=backend.embodiment_id,
+        client=fake_client,
+    )
+    try:
+        result = brain.run(
+            "move safely",
+            on_event=lambda kind, payload: events.append((kind, payload)),
+        )
+        assert s1.closed is True and s2.closed is True
+        assert result.turns == 2
+        assert result.reply == "Done."
+        assert result.tool_calls[0]["tool"] == "move_to_pose"
+        assert result.tool_calls[0]["args"] == {"x": 0.1, "y": 0.0, "z": 0.15}
+        assert result.tool_calls[0]["payload"]["ok"] is True
+
+        deltas = [(p["kind"], p["text"]) for k, p in events if k == "stream_delta"]
+        assert deltas == [
+            ("reasoning", "Check "),
+            ("reasoning", "pose."),
+            ("content", "Moving "),
+            ("content", "now."),
+            ("content", "Done."),
+        ]
+        # Turn 2 must receive Turn 1's assistant reasoning_content scratchpad.
+        turn2_messages = fake_completions.seen_messages[1]
+        assistant_msg = next(m for m in turn2_messages if m["role"] == "assistant")
+        assert assistant_msg["reasoning_content"] == "Check pose."
+    finally:
+        backend.close()
+
+
+def test_tip_warning_skips_queued_release_and_allows_reassessment() -> None:
+    from threading import Event
+    from unittest.mock import MagicMock
+
+    from somi.core.feedback import make_feedback
+
+    brain_src = (ROOT / "src" / "somi" / "brain" / "openai_brain.py").read_text(encoding="utf-8")
+    for hw_token in ("tip_only", "grasp_lost", "grasp_state", "peer_collision_risk"):
+        assert hw_token not in brain_src
+
+    control = MagicMock(token=Event())
+    control.dispatch.side_effect = [
+        {
+            "execution_feedback": make_feedback(
+                code="demo.reassess",
+                severity="warning",
+                requires_reassessment=True,
+                message="reassessment requested by plugin",
+            )
+        },
+        {"state": {}},
+    ]
+    batch = _tool_response("1", "arm_right__set_gripper", {"state": "close"})
+    queued = _tool_response("2", "arm_left__set_gripper", {"state": "open"})
+    batch.choices[0].message.tool_calls.extend(queued.choices[0].message.tool_calls)
+    responses = _FakeCompletions(
+        [batch, _tool_response("3", "arm_right__get_body_state", {}), _text_response("inspect")]
+    )
+    brain = OpenAIBrain(
+        config=BrainConfig(api_key="mock"),
+        registry=CapabilityRegistry(),
+        arbiter=control,
+        embodiment_id="dual",
+        client=SimpleNamespace(chat=SimpleNamespace(completions=responses)),
+    )
+    result = brain.run("inspect")
+    assert [c.args[0] for c in control.dispatch.call_args_list] == [
+        "arm_right__set_gripper",
+        "arm_right__get_body_state",
+    ]
+    assert (
+        result.tool_calls[1]["payload"]["error"]["details"]["failure_kind"] == "batch_interrupted"
+    )

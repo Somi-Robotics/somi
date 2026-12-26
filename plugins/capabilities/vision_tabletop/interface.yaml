@@ -6,7 +6,8 @@ plugin:
 tools:
   - name: detect_objects_vision
     summary: >-
-      Detect tabletop objects (center pos_m, size_m, top_z_m) purely from RGB-D camera
+      Detect tabletop and mid-air objects (center pos_m, bbox_min_m, bbox_max_m, size_m,
+      top_z_m, yaw_rad, grasp_yaw_rad) purely from RGB-D camera
       in base_link frame (+x=right, -x=left, +y=up/back, -y=down/front, +z=up).
       Use 'wrist_cam' (on vx300s) for close-up first-person views or 'side_cam' to inspect occlusion.
     capability: perception.detect

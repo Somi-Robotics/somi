@@ -12,10 +12,9 @@ import numpy as np
 from somi.core.errors import PluginError
 from somi.hal.mujoco_base import MuJoCoBaseBackend
 from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+from somi.resources import RESOURCE_ROOT
 
-ARM6DOF_SCENE = (
-    Path(__file__).resolve().parents[3] / "sim" / "mujoco" / "scenes" / "arm6dof_cluttered.xml"
-)
+ARM6DOF_SCENE = RESOURCE_ROOT / "sim" / "mujoco" / "scenes" / "arm6dof_cluttered.xml"
 _ARM_JOINTS = ("j1_yaw", "j2_shoulder", "j3_elbow", "j4_roll", "j5_pitch", "j6_yaw")
 _ARM_SWEPT_BODIES = ("link2", "link3", "link4", "link5", "ee_body", "left_finger", "right_finger")
 _SCENE_OBJECTS = ("red_cube", "blue_cube", "yellow_cup", "tray", "divider")
