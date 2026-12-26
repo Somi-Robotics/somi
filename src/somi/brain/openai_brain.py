@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import json
-import os
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from typing import Any, Protocol
+from typing import Any
 
 from somi.arbiter.arbiter import Priority
+from somi.brain.context import ObservationHistory, encode, provider_usage, request_sizes
+from somi.brain.contracts import BrainConfig as BrainConfig
+from somi.brain.contracts import BrainControl as BrainControl
+from somi.brain.contracts import RunResult as RunResult
+from somi.brain.contracts import load_dotenv as load_dotenv
 from somi.core.errors import ConfigError, SomiError
 from somi.core.feedback import extract_reassessment_reason
-from somi.core.identity import IdentityScope
-from somi.core.models import dotenv_values, model_from_file, resolve
+from somi.core.models import resolve
 from somi.guard.charter import Charter
 from somi.hal.body_profile import BodyProfile
 from somi.memory.store import ExperienceMeta, ExperienceNote, MemoryStore
@@ -38,61 +41,6 @@ _TASK_HINT_PICK_PLACE = (
     "Task hint — for pick-and-place: open gripper -> hover above object -> descend -> "
     "close gripper -> lift -> move above target -> descend -> open gripper -> lift clear."
 )
-
-
-def load_dotenv(path: Path) -> None:
-    """Minimal ``.env`` loader (does not overwrite existing environment variables)."""
-    for key, value in dotenv_values(path).items():
-        os.environ.setdefault(key, value)
-
-
-@dataclass(frozen=True)
-class BrainConfig:
-    api_key: str
-    base_url: str = "https://api.deepseek.com"
-    model: str = "deepseek-chat"
-    max_turns: int = 32
-    collect_usage: bool = False
-
-    @classmethod
-    def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:
-        values = dotenv_values(dotenv_path) | dict(os.environ)
-        api_key = values.get("SOMI_LLM_API_KEY", "").strip()
-        if not api_key or api_key == "your-api-key-here":
-            raise ConfigError(
-                "SOMI_LLM_API_KEY is not set; run somi space info to locate the active .env"
-            )
-        return cls(
-            api_key=api_key,
-            base_url=values.get("SOMI_LLM_BASE_URL", "").strip() or "https://api.deepseek.com",
-            model=model_from_file(dotenv_path),
-        )
-
-
-@dataclass
-class RunResult:
-    reply: str
-    tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    turns: int = 0
-    experience_path: Path | None = None
-    completed: bool = True
-
-
-class BrainControl(Protocol):
-    identity: IdentityScope
-
-    @property
-    def token(self) -> Event: ...
-    def ensure_active(self, token: Event, *, manual: bool = False) -> None: ...
-    def dispatch(
-        self,
-        tool_name: str,
-        args: dict[str, Any],
-        *,
-        actor: str = "brain",
-        priority: Priority = Priority.BRAIN,
-        token: Event | None = None,
-    ) -> dict[str, Any]: ...
 
 
 class OpenAIBrain:
@@ -121,6 +69,7 @@ class OpenAIBrain:
         self._body_profile = body_profile
         self._charter = charter
         self._include_task_hints = include_task_hints
+        self._owns_client = client is None
         if client is not None:
             self._client = client
         else:
@@ -132,6 +81,11 @@ class OpenAIBrain:
                 ) from err
 
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._owns_client = False
+            self._client.close()
 
     def select_model(self, name: str) -> str:
         """Switch the next task on this client without changing endpoint or key."""
@@ -184,12 +138,13 @@ class OpenAIBrain:
         self._arbiter.ensure_active(token)
 
         def usage(item: Any) -> None:
-            total = getattr(getattr(item, "usage", None), "total_tokens", None)
-            if self._config.collect_usage and on_event and isinstance(total, int):
-                on_event("usage", {"turn": turn, "total_tokens": total})
+            if self._config.collect_usage and on_event and getattr(item, "usage", None) is not None:
+                fields = provider_usage(item)
+                if "total_tokens" in fields:
+                    on_event("usage", {"turn": turn, **fields})
 
         if self._config.collect_usage and on_event:
-            on_event("turn", {"turn": turn})
+            on_event("turn", {"turn": turn, **request_sizes(messages, tools)})
         response = self._client.chat.completions.create(
             model=self._config.model,
             messages=messages,
@@ -282,6 +237,7 @@ class OpenAIBrain:
         if replay_feedback:
             messages.append({"role": "user", "content": replay_feedback})
         tools = self._registry.to_openai_tools()
+        history = ObservationHistory() if self._config.compact_history else None
         recorded_calls: list[dict[str, Any]] = []
         reply = ""
 
@@ -360,9 +316,12 @@ class OpenAIBrain:
                     {
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        "content": json.dumps(payload, ensure_ascii=False),
+                        "content": encode(payload),
                     }
                 )
+
+                if history is not None:
+                    history.track(messages, turn, name, payload)
 
         reply = "Reached maximum planning turns without final response."
         exp_path = self._maybe_save(task, recorded_calls, reply, save_experience)
