@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from somi.bus import BusMessage, InMemoryBus, NodeDescriptor
+from somi.contracts.capability import ToolSpec
+from somi.core.bus import BusMessage, InMemoryBus, NodeDescriptor
 from somi.core.errors import PluginError
-from somi.registry.models import ToolSpec
 
 
 def test_in_memory_bus_pubsub_wildcard_and_unsubscribe() -> None:

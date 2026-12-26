@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from somi.cli.main import app
 from somi.core.errors import GuardRejectionError
-from somi.runtime import SomiRuntime
+from somi.core.runtime import SomiRuntime
 
 runner = CliRunner()
 
@@ -88,7 +88,7 @@ def test_external_plugin_full_lifecycle_without_core_changes(
         rt.close()
 
     # 4. Uninstall cleanly without affecting built-in plugins.
-    from somi.plugins.loader import _LOADED_MODULES
+    from somi.core.extensions.loader import _LOADED_MODULES
 
     assert any("ext_bot" in path.parts for path in _LOADED_MODULES)
     rem = runner.invoke(app, ["plugin", "remove", "ext_bot"])
@@ -102,7 +102,7 @@ def test_external_plugin_full_lifecycle_without_core_changes(
 def sensor_plugin(tmp_path, monkeypatch):
     import yaml
 
-    from somi.plugins.scaffold import scaffold_plugin
+    from somi.core.extensions.scaffold import scaffold_plugin
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     src = scaffold_plugin(tmp_path / "plugins", "sensor_bot")
@@ -129,7 +129,7 @@ tools:
 
 
 def test_declared_capability_is_registered_and_guarded(tmp_path, sensor_plugin):
-    from somi.plugins.catalog import install_plugin
+    from somi.core.extensions.catalog import install_plugin
 
     src = sensor_plugin
     install_plugin(src)
@@ -144,7 +144,7 @@ def test_declared_capability_is_registered_and_guarded(tmp_path, sensor_plugin):
 
 
 def test_pick_place_cli_options(tmp_path, monkeypatch):
-    from somi.plugins.catalog import RegisteredDemo
+    from somi.core.extensions.catalog import RegisteredDemo
 
     seen = {}
 
@@ -178,9 +178,9 @@ def test_managed_plugin_lifecycle(tmp_path, sensor_plugin, monkeypatch, stage):
     from threading import Event
     from unittest.mock import Mock
 
-    from somi.bus import InMemoryBus
-    from somi.plugins.catalog import RegisteredCapability, install_plugin
-    from somi.plugins.lifecycle import ManagedCapability
+    from somi.core.bus import InMemoryBus
+    from somi.core.extensions.catalog import RegisteredCapability, install_plugin
+    from somi.core.extensions.lifecycle import ManagedCapability
 
     install_plugin(sensor_plugin)
     entered = Event()
@@ -246,10 +246,10 @@ def test_managed_plugin_lifecycle(tmp_path, sensor_plugin, monkeypatch, stage):
 def test_capability_permissions(tmp_path, sensor_plugin, case):
     import yaml
 
-    from somi.audit import AuditLogger
+    from somi.core.audit import AuditLogger
     from somi.core.errors import ConfigError, PluginError
-    from somi.plugins.catalog import install_plugin
-    from somi.runtime import ensure_vault
+    from somi.core.extensions.catalog import install_plugin
+    from somi.core.runtime import ensure_vault
 
     vault = tmp_path / "vault"
     ensure_vault(vault)
@@ -311,7 +311,7 @@ def build(*,context:CapabilityContext):
             return
         with pytest.raises(PluginError, match="Permission denied"):
             rt.arbiter.dispatch("sample", {"channel": 1})
-        from somi.audit import AuditEvent
+        from somi.core.audit import AuditEvent
 
         rt.audit.record(
             AuditEvent(event_type="tool_call", actor="peer", robot_id="peer", tool="private")
@@ -354,7 +354,7 @@ def test_invalid_capability_permissions(permissions):
 
 
 def test_audit_failure_blocks_capability(tmp_path, sensor_plugin, monkeypatch):
-    from somi.plugins.catalog import install_plugin
+    from somi.core.extensions.catalog import install_plugin
 
     install_plugin(sensor_plugin)
     rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="sensor_bot", brain_mode="disabled")
@@ -380,7 +380,7 @@ def test_audit_failure_blocks_capability(tmp_path, sensor_plugin, monkeypatch):
 def test_plugin_activation_policy(tmp_path, sensor_plugin, case):
     import yaml
 
-    from somi.runtime import ensure_vault
+    from somi.core.runtime import ensure_vault
     from somi.sdk import ConfigError, install_plugin
 
     path = sensor_plugin / "plugin.yaml"

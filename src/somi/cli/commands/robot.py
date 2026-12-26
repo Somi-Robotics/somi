@@ -10,9 +10,9 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_robot_id, console, get_catalog
+from somi.contracts.body import BodyProfile
+from somi.core.runtime import SomiRuntime
 from somi.core.workspace import resolve_space
-from somi.hal.body_profile import BodyProfile
-from somi.runtime import SomiRuntime
 
 app = typer.Typer(no_args_is_help=True, help="Robot body plugins / 机器人管理")
 

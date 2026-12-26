@@ -22,10 +22,13 @@ def main() -> None:
         os.environ.pop("SOMI_PLUGIN_PATH", None)
         os.environ["SOMI_LLM_API_KEY"] = "dummy"
         from somi.core.errors import GuardRejectionError
-        from somi.hal import SharedZoneCoordinator, StationPose
-        from somi.plugins import PluginCatalog, install_plugin, scaffold_plugin
-        from somi.runtime import SomiRuntime
+        from somi.core.extensions import PluginCatalog, install_plugin, scaffold_plugin
+        from somi.core.station import StationPose
+        from somi.safety.guard.shared_zone import SharedZoneCoordinator
+        from somi.sdk import SomiRuntime
 
+        for retired in ("hal", "runtime", "session", "brain", "guard", "memory"):
+            assert find_spec("somi." + retired) is None, retired
         assert not SharedZoneCoordinator().has_zones()
         assert StationPose().world_to_local_pos([1, 2, 3]).tolist() == [1, 2, 3]
         assert "mujoco" in PluginCatalog.discover().get_robot("cartesian").status
@@ -48,7 +51,7 @@ def main() -> None:
             assert any(e.tool == "move_to_pose" and e.outcome == "ok" for e in events)
         finally:
             rt.close()
-        assert "somi.brain.openai_brain" not in sys.modules
+        assert "somi.plugins.brains.openai_brain" not in sys.modules
         print("Minimal runtime OK")
 
 

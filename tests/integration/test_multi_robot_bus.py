@@ -11,11 +11,11 @@ from unittest.mock import patch
 
 import pytest
 
-from somi.bus import BusToolRouter, InMemoryBus, parse_namespaced_tool
+from somi.contracts.capability import ToolSpec
+from somi.core.bus import BusToolRouter, InMemoryBus, parse_namespaced_tool
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.guard import Charter, CoordinationPolicy
-from somi.registry.models import ToolSpec
-from somi.runtime import SomiRuntime, ensure_vault
+from somi.core.runtime import SomiRuntime, ensure_vault
+from somi.safety.guard import Charter, CoordinationPolicy
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def make_runtime(tmp_path: Path):
     ensure_vault(space)
     with (
         ExitStack() as stack,
-        patch("somi.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
+        patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
     ):
 
         def create(
@@ -126,7 +126,7 @@ def _attach_controlled_wait_tool(
     hang_timeout_s: float = 10.0,
 ) -> None:
     """Register a deterministic blocking tool controlled by explicit start/release/cancel."""
-    from somi.registry.models import InterfaceSpec, PluginMeta
+    from somi.contracts.capability import InterfaceSpec, PluginMeta
 
     rt.registry.register(
         InterfaceSpec(
@@ -457,7 +457,7 @@ def test_real_mujoco_dual_arm_motion_chained_pause(make_runtime) -> None:
 def test_shared_brain_factory_without_model_config(make_runtime):
     from unittest.mock import Mock
 
-    from somi.session import SomiSession
+    from somi.core.session import SomiSession
 
     bus = InMemoryBus()
     members = [make_runtime("arm_left"), make_runtime("arm_right")]

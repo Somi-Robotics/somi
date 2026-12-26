@@ -9,8 +9,8 @@ import yaml
 
 from somi.core.config import Settings
 from somi.core.errors import ConfigError
-from somi.memory.store import atomic_write
-from somi.resources import RESOURCE_ROOT
+from somi.core.files import atomic_write
+from somi.core.resources import RESOURCE_ROOT
 
 
 def home() -> Path:

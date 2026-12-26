@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from somi.bus import BusToolRouter, InMemoryBus
+from somi.core.bus import BusToolRouter, InMemoryBus
 from somi.core.errors import ConfigError
 from somi.core.identity import MountPose
 from somi.core.lifecycle import startup
@@ -19,9 +19,9 @@ from somi.plugins.mujoco.vx300s_model import BASE_POS, VX300S_VENDOR_XML
 from somi.plugins.mujoco.world import SharedMuJoCoWorld
 
 if TYPE_CHECKING:
-    from somi.brain import BrainConfig, BrainFactory
-    from somi.runtime import SomiRuntime
-    from somi.session import SomiSession
+    from somi.contracts.brain import BrainConfig, BrainFactory
+    from somi.core.runtime import SomiRuntime
+    from somi.core.session import SomiSession
 
 LEFT_STATION = StationPose(origin_xyz=(-0.30, 0.0, 0.0), yaw_rad=0.0)
 RIGHT_STATION = StationPose(origin_xyz=(0.30, 0.0, 0.0), yaw_rad=0.0)
@@ -298,7 +298,7 @@ def build_dual_vx300s_runtimes(
     dotenv_path: Path | None = None,
 ) -> DualVX300SSession:
     """Create a shared dual-ViperX 300S world with two bus-connected SomiRuntimes."""
-    from somi.runtime import SomiRuntime
+    from somi.core.runtime import SomiRuntime
 
     xml_str = build_dual_vx300s_xml(vendor_xml, layout=layout)
     world = SharedMuJoCoWorld.from_xml_string(
@@ -352,7 +352,7 @@ def handover_session(
     brain_factory: BrainFactory | None = None,
 ) -> SomiSession:
     """Expose scene facts without prescribing a grasp, sequence or assignment."""
-    from somi.session import SomiSession
+    from somi.core.session import SomiSession
 
     return SomiSession.shared(
         "dual_handover",

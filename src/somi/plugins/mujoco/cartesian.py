@@ -9,8 +9,8 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import PluginError
+from somi.core.resources import RESOURCE_ROOT
 from somi.plugins.mujoco.tabletop import TabletopBackend
-from somi.resources import RESOURCE_ROOT
 
 DEFAULT_SCENE = RESOURCE_ROOT / "sim" / "mujoco" / "scenes" / "tabletop_pick_place.xml"
 _SCENE_OBJECTS = ("red_cube", "blue_cube", "tray")

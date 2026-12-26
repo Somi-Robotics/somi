@@ -3,29 +3,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from somi.arbiter import Arbiter
-from somi.audit import AuditLogger
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoArm6DOFBackend
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
-
-ROOT = Path(__file__).resolve().parents[2]
-ARM6DOF_YAML = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
-CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
+from somi.sdk import SomiRuntime
 
 
 def test_arm6dof_ik_and_pure_vision(tmp_path: Path, require_offscreen_gl: None) -> None:
-    reg = CapabilityRegistry()
-    reg.load_yaml(ARM6DOF_YAML, exclude_tools={"get_scene_objects"})
-    reg.load_yaml(VISION_YAML)
-    charter = Charter.from_yaml(CHARTER_YAML)
-    audit = AuditLogger(tmp_path / "arm6dof.jsonl")
-    backend = MuJoCoArm6DOFBackend(gui=False)
-    guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
-    arbiter = Arbiter(backend=backend, guard=guard, registry=reg, audit=audit)
-
+    rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="arm6dof", brain_mode="disabled")
+    arbiter = rt.arbiter
     try:
         # 1. Pure-vision detection on cluttered 6-DOF scene
         vis = arbiter.dispatch("detect_objects_vision", {})["objects"]
@@ -42,4 +25,4 @@ def test_arm6dof_ik_and_pure_vision(tmp_path: Path, require_offscreen_gl: None) 
         err = math.dist(target, reached)
         assert err < 0.03, f"6-DOF IK error too large: target={target}, reached={reached}"
     finally:
-        backend.close()
+        rt.close()

@@ -4,12 +4,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from somi.brain import BrainConfig
-from somi.bus import InMemoryBus
+from somi.contracts.brain import BrainConfig
+from somi.core.bus import InMemoryBus
 from somi.core.errors import ConfigError, PluginError
-from somi.plugins.catalog import PluginCatalog
+from somi.core.extensions.catalog import PluginCatalog
+from somi.core.runtime import SomiRuntime
 from somi.plugins.scenes import dual_handover as scene
-from somi.runtime import SomiRuntime
 
 
 @pytest.mark.parametrize("borrowed", [False, True])
@@ -19,8 +19,10 @@ def test_brain_failure_keeps_original_exception_and_ownership(tmp_path, borrowed
     robot = PluginCatalog.discover().get_robot("arm6dof")
     with (
         patch.object(type(robot), "create_backend", return_value=backend),
-        patch("somi.runtime.BrainConfig.from_env", return_value=BrainConfig("dummy")),
-        patch("somi.brain.openai_brain.OpenAIBrain", side_effect=RuntimeError("brain failed")),
+        patch("somi.core.runtime.BrainConfig.from_env", return_value=BrainConfig("dummy")),
+        patch(
+            "somi.plugins.brains.openai_brain.OpenAIBrain", side_effect=RuntimeError("brain failed")
+        ),
         pytest.raises(RuntimeError, match="brain failed"),
     ):
         SomiRuntime.build(
@@ -59,7 +61,7 @@ def test_partial_pair_releases_resources_and_can_restart(tmp_path, stage):
         patch.object(scene, "build_dual_vx300s_xml", return_value=""),
         patch.object(scene.SharedMuJoCoWorld, "from_xml_string", return_value=world),
         patch.object(scene, "InMemoryBus", return_value=bus),
-        patch("somi.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
+        patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
         patch.object(scene, "MuJoCoVX300SBackend") as backend,
     ):
         backend.side_effect = [left, RuntimeError("backend") if stage == "backend" else right]

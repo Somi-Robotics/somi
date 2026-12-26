@@ -14,13 +14,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from somi.arbiter import Arbiter
-from somi.audit import AuditLogger
 from somi.core import GuardRejectionError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend, MuJoCoVX300SBackend, RobotBackend
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.audit import AuditLogger
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
+from somi.sdk import RobotBackend
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERFACES = {
@@ -121,7 +124,7 @@ def main() -> None:
         help="Optional JSONL audit log path",
     )
     args = parser.parse_args()
-    from somi.hal.viewer_support import maybe_reexec_under_mjpython
+    from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
     maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
     run_demo(body=args.body, gui=args.gui, audit_path=args.audit_path)

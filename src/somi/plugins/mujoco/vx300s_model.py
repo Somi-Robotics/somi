@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from somi.core.errors import ConfigError
-from somi.resources import VENDOR_DIR
+from somi.core.resources import VENDOR_DIR
 
 VX300S_VENDOR_XML = VENDOR_DIR / "trossen_vx300s" / "vx300s.xml"
 BASE_POS = (0.0, -0.18, 0.0)

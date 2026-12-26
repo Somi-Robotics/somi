@@ -14,7 +14,8 @@ import mujoco
 import pytest
 
 from somi.core.errors import GuardRejectionError, PluginError
-from somi.hal.dual_vx300s_scene import (
+from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
     RED_CUBE_INIT_WORLD,
@@ -22,7 +23,6 @@ from somi.hal.dual_vx300s_scene import (
     TRAY_CENTER_WORLD,
     build_dual_vx300s_runtimes,
 )
-from somi.hal.vx300s_backend import VX300S_VENDOR_XML
 
 pytestmark = pytest.mark.skipif(
     not VX300S_VENDOR_XML.exists(),
@@ -173,7 +173,7 @@ def test_dual_vx300s_midair_physical_handover_end_to_end(
         sys.path.insert(0, examples_dir)
     from dual_vx300s_handover import run_scripted_handover
 
-    from somi.demos.handover_score import HandoverJudge
+    from somi.plugins.demos.handover_score import HandoverJudge
 
     session = build_dual_vx300s_runtimes(tmp_path / "vault")
     try:
@@ -258,8 +258,8 @@ def test_shared_session_prompt_tools_and_run_binding(tmp_path: Path, monkeypatch
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from somi.brain import BrainConfig
-    from somi.hal.dual_vx300s_scene import handover_session
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -309,9 +309,9 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from somi.brain import BrainConfig
     from somi.cli.tui import SomiTUI
-    from somi.hal.dual_vx300s_scene import handover_session
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -472,7 +472,7 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
     from somi.cli.main import app
-    from somi.memory.experience_engine import KnowledgeEntry, TopicDocument
+    from somi.contracts.knowledge import KnowledgeEntry, TopicDocument
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("SOMI_LLM_API_KEY", "fake-key")
@@ -535,7 +535,7 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
 
 
 def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatch):
-    from somi.demos import benchmark
+    from somi.plugins.demos import benchmark
 
     monkeypatch.setattr(benchmark, "run_scripted_handover", lambda pair: None)
     row = benchmark.trial(tmp_path / "case", benchmark.HandoverLayout(), None, {}, evaluator=None)

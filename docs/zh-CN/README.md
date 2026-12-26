@@ -173,11 +173,13 @@ somi demo run my_robot_demo
 ## 目录
 
 ```text
-src/somi/             内核
-  core/               错误、配置、单位、日志等稳定基础
-  i18n/               命令行多语言（en、zh-CN）
-  hal/ bus/ plugins/ registry/ guard/ arbiter/
-  brain/ memory/ reflect/ audit/ cli/
+src/somi/
+  core/               运行时、会话、总线、审计、记忆与插件管理
+  safety/             控制权仲裁、宪章与安全检查
+  contracts/          身体、工具、控制、记忆与评价契约
+  sdk/                第三方开发入口
+  plugins/            大脑、仿真驱动、感知、场景与演示实现
+  cli/ i18n/          命令行、TUI 与本地化
   templates/workspace/  用户本地 Vault 模板
 plugins/              官方与示例插件
 sim/mujoco/           仿真场景

@@ -9,12 +9,12 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_plugin_id, console, get_catalog
-from somi.plugins.catalog import (
+from somi.core.extensions.catalog import (
     install_plugin,
     remove_plugin,
     validate_plugin_dir,
 )
-from somi.plugins.scaffold import scaffold_plugin
+from somi.core.extensions.scaffold import scaffold_plugin
 
 app = typer.Typer(no_args_is_help=True, help="Plugin management / 插件管理")
 

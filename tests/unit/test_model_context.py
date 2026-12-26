@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from somi.brain.context import ObservationHistory, encode, provider_usage
+from somi.plugins.brains.context import ObservationHistory, encode, provider_usage
 
 
 def test_observation_windows_are_independent():

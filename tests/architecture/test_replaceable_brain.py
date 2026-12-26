@@ -6,12 +6,12 @@ from typing import Any
 
 import pytest
 
-from somi.brain import BrainContext, RunResult
-from somi.bus import BusToolRouter, InMemoryBus
+from somi.contracts.brain import BrainContext, RunResult
+from somi.core.bus import BusToolRouter, InMemoryBus
 from somi.core.errors import GuardRejectionError
-from somi.plugins import install_plugin, scaffold_plugin
-from somi.runtime import SomiRuntime
-from somi.session import SomiSession
+from somi.core.extensions import install_plugin, scaffold_plugin
+from somi.core.runtime import SomiRuntime
+from somi.core.session import SomiSession
 
 
 class PositionPolicy:

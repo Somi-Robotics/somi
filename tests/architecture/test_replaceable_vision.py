@@ -4,9 +4,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from somi.bus import InMemoryBus
+from somi.core.bus import InMemoryBus
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.runtime import SomiRuntime
+from somi.core.runtime import SomiRuntime
 
 
 def test_frame_detector_and_revocation(tmp_path):

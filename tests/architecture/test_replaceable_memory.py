@@ -7,8 +7,8 @@ import pytest
 
 from somi.contracts import TopicDocument
 from somi.core.errors import PluginError
-from somi.memory import ExperienceEngine
-from somi.runtime import SomiRuntime, handle_review_command
+from somi.core.memory import ExperienceEngine
+from somi.core.runtime import SomiRuntime, handle_review_command
 
 
 class InMemoryTopics:

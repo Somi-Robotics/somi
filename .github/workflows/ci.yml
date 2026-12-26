@@ -102,7 +102,7 @@ jobs:
       - run: python sim/mujoco/relay/fetch.py --model vx300s
       - name: Verify macOS launcher
         if: runner.os == 'macOS'
-        run: mjpython -c "from somi.hal.viewer_support import is_macos_mjpython_active; assert is_macos_mjpython_active()"
+        run: mjpython -c "from somi.plugins.mujoco.viewer_support import is_macos_mjpython_active; assert is_macos_mjpython_active()"
       - run: pytest -q -rs --junitxml=platform-results.xml
       - name: Report skipped tests
         if: always()

@@ -5,7 +5,7 @@ from typing import Any
 
 from somi.contracts.perception import RGBDDetector
 from somi.core.errors import ConfigError
-from somi.plugins.lifecycle import Handlers
+from somi.core.extensions.lifecycle import Handlers
 
 
 def build(

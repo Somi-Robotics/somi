@@ -44,7 +44,7 @@ docs(spec): clarify interface.yaml v1 fields
 - **Single exit** — every action goes through Arbiter → Guard → Backend. Plugins never touch backends directly.
 - **Units and frames** — no bare numbers for physical quantities.
 - **Versioned formats** — every file carries `schema: somi.<kind>/v<N>`.
-- **Safety never calls a model** — no LLM calls inside `somi.guard` or `somi.arbiter`.
+- **Safety never calls a model** — no LLM calls inside `somi.safety.guard` or `somi.safety.arbiter`.
 - **Typed code** — `mypy --strict` must pass for `src/somi`.
 
 ## Documentation & i18n

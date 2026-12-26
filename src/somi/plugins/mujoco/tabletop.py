@@ -37,11 +37,6 @@ class TabletopBackend(MuJoCoBaseBackend):
             return self.check_reachability(**self._pose_arguments(args))
         if tool_name == "get_scene_objects":
             return self.get_scene_objects()
-        if tool_name == "detect_objects_vision":
-            # Compatibility for callers of the old direct backend API.
-            from somi.plugins.perception import build
-
-            return build(capture=self.render_rgbd)[tool_name](args)
         if tool_name == "move_to_pose":
             return self.move_to_pose(
                 **self._pose_arguments(args), speed_scale=float(args.get("speed_scale", 0.3))

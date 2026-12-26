@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from somi.cli.main import app
 from somi.core import workspace
 from somi.core.models import effective_model
-from somi.runtime import ensure_vault, scene_space
+from somi.core.runtime import ensure_vault, scene_space
 
 runner = CliRunner()
 

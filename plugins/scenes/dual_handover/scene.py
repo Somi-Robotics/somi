@@ -6,11 +6,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from somi.brain import resolve_brain_config
 from somi.core.errors import ConfigError
+from somi.core.runtime import scene_space
 from somi.core.workspace import env_file
+from somi.plugins.brains.factory import resolve_brain_config
 from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
-from somi.runtime import scene_space
 
 
 def build_session(
@@ -92,7 +92,7 @@ def run_demo(
     space: Path | None = None,
     **_: Any,
 ) -> int:
-    from somi.demos import handover as mod
+    from somi.plugins.demos import handover as mod
 
     space_dir = scene_space("dual_handover", space)
     pair = build_dual_vx300s_runtimes(
@@ -131,6 +131,6 @@ def run_demo(
 
 
 def benchmark(**kwargs: Any) -> int:
-    from somi.demos.benchmark import run_benchmark
+    from somi.plugins.demos.benchmark import run_benchmark
 
     return run_benchmark(**kwargs)

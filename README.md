@@ -172,11 +172,13 @@ suspends it for review. The model cannot submit verdicts.
 ## Repository layout
 
 ```text
-src/somi/             core runtime
-  core/               errors, config, units, logging (stable foundations)
-  i18n/               CLI localisation (en, zh-CN)
-  hal/ bus/ plugins/ registry/ guard/ arbiter/
-  brain/ memory/ reflect/ audit/ cli/
+src/somi/
+  core/               runtime, sessions, bus, audit, memory and plugin management
+  safety/             arbitration, charter and safety checks
+  contracts/          body, tool, control, memory and evaluation contracts
+  sdk/                public extension API
+  plugins/            brains, simulators, perception, scenes and demos
+  cli/ i18n/          command line, TUI and localization
   templates/workspace/  template of a user's local vault
 plugins/              official & example plugins
 sim/mujoco/           simulation scenes

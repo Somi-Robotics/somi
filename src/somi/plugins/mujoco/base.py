@@ -9,9 +9,9 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from somi.contracts.driver import RobotBackend
 from somi.core.errors import PluginError
 from somi.core.identity import IdentityScope
-from somi.hal.base import RobotBackend
 
 
 class MuJoCoBaseBackend(RobotBackend):
@@ -34,7 +34,7 @@ class MuJoCoBaseBackend(RobotBackend):
 
     def _launch_viewer_if_requested(self, gui: bool) -> None:
         if gui:
-            from somi.hal.viewer_support import launch_passive_viewer
+            from somi.plugins.mujoco.viewer_support import launch_passive_viewer
 
             self._viewer = launch_passive_viewer(self._model, self._data)
 

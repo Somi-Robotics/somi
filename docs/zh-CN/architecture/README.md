@@ -43,11 +43,11 @@ Somi 将高层任务推理、可验证闭环能力、确定性安全裁决、实
 
 | 层 | 职责 | 包 |
 | :-- | :-- | :-- |
-| L5 交互 | 命令行、全屏 Textual TUI、人工抢占、细粒度经验审批 | `somi.cli`、`somi.runtime` |
-| L4 认知 | LLM 大脑、经验引擎（`somi.topic/v1`）、轨迹回放缓存 | `somi.brain`、`somi.memory`、`somi.reflect` |
-| L3 接口与契约 | 能力注册表、`interface.yaml`、运行时绑定契约、OpenAI / MCP Schema 导出 | `somi.registry` |
-| L2 安全与仲裁 | 确定性 Guard、控制权仲裁、JSONL 审计黑匣子 | `somi.guard`、`somi.arbiter`、`somi.audit` |
-| L1 执行与控制 | Driver、`body.yaml`、本体感知、纯视觉、Controller 边界、MuJoCo HAL、可选 `SomiBus` | `somi.plugins`、`somi.hal`、`somi.bus` |
+| L5 交互 | 命令行、全屏 Textual TUI、人工抢占、细粒度经验审批 | `somi.cli`、`somi.core.runtime` |
+| L4 认知 | LLM 大脑、经验引擎（`somi.topic/v1`）、轨迹回放缓存 | `somi.plugins.brains`、`somi.core.memory`、`somi.core.reflect` |
+| L3 接口与契约 | 能力注册表、`interface.yaml`、运行时绑定契约、OpenAI / MCP Schema 导出 | `somi.contracts`, `somi.core.registry` |
+| L2 安全与仲裁 | 确定性 Guard、控制权仲裁、JSONL 审计黑匣子 | `somi.safety.guard`、`somi.safety.arbiter`、`somi.core.audit` |
+| L1 执行与控制 | Driver、`body.yaml`、本体感知、纯视觉、Controller 边界、MuJoCo HAL、可选 `SomiBus` | `somi.plugins`、`somi.contracts.driver`、`somi.core.bus` |
 | 基础 | 错误体系、带版本 Schema 基类、SI 单位、配置、日志、多语言 | `somi.core`、`somi.i18n` |
 
 每个 `SomiRuntime` 均可作为单机独立运行。通过 `SomiNode` 接入可选的 `SomiBus`（当前为 `InMemoryBus`，后续可扩展跨进程传输）后，节点按 `world_id` 互相发现，以 `<robot_id>__<tool_name>` 命名空间聚合工具，并支持按宪章配置同任务联停，同时保持每台机器人本地 `Guard`、`Arbiter` 与 `Audit` 完全独立。
@@ -150,7 +150,7 @@ Somi 统一**空间表达协议**，但不强求所有机器人共享统一的�
 
 ## 运行时装配与资源归属
 
-单机 `SomiRuntime.build` 和协调会话 `SomiSession.shared` 共用 [Brain 契约](../../../src/somi/brain/contracts.py) 和 [工厂](../../../src/somi/brain/factory.py)。传入 `brain_factory(context)` 可自行提供实现，单机注入时由工厂管理模型设置。调用 `context.arbiter.dispatch` 执行动作，保留控制令牌和审计。工厂返回的对象提供 `run`、`select_model`、`close`。运行时关闭自己创建的大脑，协调会话关闭协调大脑。外部注入的 SDK 客户端由调用者关闭。
+单机 `SomiRuntime.build` 和协调会话 `SomiSession.shared` 共用 [Brain 契约](../../../src/somi/contracts/brain.py) 和 [工厂](../../../src/somi/plugins/brains/factory.py)。传入 `brain_factory(context)` 可自行提供实现，单机注入时由工厂管理模型设置。调用 `context.arbiter.dispatch` 执行动作，保留控制令牌和审计。工厂返回的对象提供 `run`、`select_model`、`close`。运行时关闭自己创建的大脑，协调会话关闭协调大脑。外部注入的 SDK 客户端由调用者关闭。
 
 | 单机 brain_mode | 默认工厂的行为 |
 |---|---|
@@ -162,15 +162,15 @@ Somi 统一**空间表达协议**，但不强求所有机器人共享统一的�
 
 ### 可信能力插件
 
-清单可通过 `requires_modules` 列出用于状态提示的顶层 Python 模块。该字段不安装依赖。旧工厂仍可返回处理器字典。需要生命周期钩子时，返回 `somi.plugins.ManagedCapability(handlers, close, start)`。工厂自行清理返回前的失败。运行时先登记清理钩子，校验处理器，再调用可选的 start。close 必须能处理部分初始化。
+清单可通过 `requires_modules` 列出用于状态提示的顶层 Python 模块。该字段不安装依赖。旧工厂仍可返回处理器字典。需要生命周期钩子时，返回 `somi.sdk.ManagedCapability(handlers, close, start)`。工厂自行清理返回前的失败。运行时先登记清理钩子，校验处理器，再调用可选的 start。close 必须能处理部分初始化。
 
 用 `rt.revoke_capability(cap_id)` 撤销本运行时的外部能力。正在执行的处理器应轮询 `backend.check_cancelled()`。运行时等待其退出，撤下注册表和总线节点声明，再调用清理钩子。已有客户端可能保留旧工具列表，后续分发仍会被拒绝。关闭时逆序释放能力和后端。卸载只影响后续加载，无法远程终止其他进程中的实例。仅运行可信 Python 插件，同进程取消需要插件配合。
 
 ## 仿真驱动与场景边界
 
-根目录 `plugins/drivers/` 和 `plugins/scenes/` 保存可发现的清单和工厂入口。可选的 [MuJoCo 实现](../../../src/somi/plugins/mujoco/) 随 Python 包分发，Cartesian、Arm6DOF 和 VX300S 共用桌面工具分发。VX300S 驱动独立处理偏航参数。双臂站位、场景 XML、总线和运行时装配集中在 [双臂场景](../../../src/somi/plugins/scenes/dual_handover.py)。旧的 `somi.hal` 类名和模块导入路径保留兼容。
+根目录 `plugins/drivers/` 和 `plugins/scenes/` 保存可发现的清单和工厂入口。可选的 [MuJoCo 实现](../../../src/somi/plugins/mujoco/) 随 Python 包分发，Cartesian、Arm6DOF 和 VX300S 共用桌面工具分发。VX300S 驱动独立处理偏航参数。双臂站位、场景 XML、总线和运行时装配集中在 [双臂场景](../../../src/somi/plugins/scenes/dual_handover.py)。
 
-基础安装可直接使用 `somi.core.station.StationPose` 和 `somi.guard.shared_zone.SharedZoneCoordinator`。前者只支持静态平移和绕竖直轴的旋转。后者假设调用方已将端点和区域放在同一参考系，按闭线段与轴对齐包围盒求交，边界接触也拒绝。旧参数 `samples` 保留但不影响判定。检查范围限于调用方提交的线段，完整连杆体积与动态碰撞仍需独立验证。
+基础安装可直接使用 `somi.core.station.StationPose` 和 `somi.safety.guard.shared_zone.SharedZoneCoordinator`。前者只支持静态平移和绕竖直轴的旋转。后者假设调用方已将端点和区域放在同一参考系，按闭线段与轴对齐包围盒求交，边界接触也拒绝。旧参数 `samples` 保留但不影响判定。检查范围限于调用方提交的线段，完整连杆体积与动态碰撞仍需独立验证。
 
 ## 自定义能力授权
 
@@ -220,7 +220,7 @@ def build(*, context: CapabilityContext):
 
 在启用视觉且配有 RGB-D 的机器人上，向 `SomiRuntime.build` 传入 `vision_detector=my_detector`。检测器遵循 `somi.contracts.RGBDDetector`，接收单帧相机数据，返回包含 `camera` 和 `objects` 的字典。默认实现由 `vision_tabletop` 清单加载。相机访问仍由驱动校验。
 
-调用 `rt.revoke_capability("vision_tabletop")` 会撤下视觉工具，场景真值保持隐藏。直接调用旧后端的视觉入口仅用于兼容，应用应通过 `rt.arbiter.dispatch` 调用，以使用当前检测器、权限检查和审计。
+调用 `rt.revoke_capability("vision_tabletop")` 会撤下视觉工具，场景真值保持隐藏。视觉工具只通过运行时注册，应用应通过 `rt.arbiter.dispatch` 调用，以使用当前检测器、权限检查和审计。
 
 ## 替换经验存储与检索
 
@@ -266,3 +266,12 @@ sample:
 设置宪章的 `plugin_policy.require_process: true` 可拒绝全部进程内自定义能力。每次调用重建工厂并要求返回工具函数字典。独立子进程使用临时工作目录和精简环境，限制输入输出、文件大小、文件描述符、内存、CPU 和调用时长。超时或撤权会停止进程组。请求宿主权限或平台不支持时拒绝执行。子进程仍使用同一系统用户，文件系统和网络未隔离，仅运行可信代码。
 
 独立复现时在 Linux 新环境安装最小 wheel，复制 `scripts/check_extension.py` 到仓库外，在该目录运行 `python -I check_extension.py`。记录 wheel 版本、Python 版本、系统及输出。成功时显示 `External SDK acceptance OK`。
+
+## Python 导入迁移
+
+已删除旧模块转发入口。外部代码可使用以下公共导入。创建仿真驱动时，优先向 SomiRuntime.build 传入 body 名称。需要直接操作模拟器的测试可从 somi.plugins.mujoco 下的具体模块导入实现。命令行、工作空间和经验文件格式保持不变。
+
+```python
+from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
+from somi.sdk import ManagedCapability, RobotBackend, SomiRuntime, SomiSession
+```

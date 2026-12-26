@@ -3,9 +3,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from somi.brain import BrainConfig, BrainContext, OpenAIBrain, build_brain, resolve_brain_config
+from somi.contracts.brain import BrainConfig, BrainContext
 from somi.core.errors import ConfigError, GuardRejectionError
-from somi.runtime import SomiRuntime
+from somi.core.runtime import SomiRuntime
+from somi.plugins.brains.factory import build_brain, resolve_brain_config
+from somi.plugins.brains.openai_brain import OpenAIBrain
 
 
 def test_modes_and_absent_sdk(monkeypatch):

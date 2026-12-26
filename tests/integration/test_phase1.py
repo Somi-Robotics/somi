@@ -9,14 +9,16 @@ from unittest.mock import patch
 import mujoco
 import pytest
 
-from somi.arbiter import Arbiter, Priority
+from somi.contracts.control import Priority
 from somi.core.errors import SomiError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoArm6DOFBackend, MuJoCoTabletopBackend
-from somi.memory import MemoryStore
-from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.memory import MemoryStore
+from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -168,7 +170,7 @@ def test_context(tmp_path):
 
 
 def test_note_collision(tmp_path):
-    with patch("somi.memory.store.datetime") as clock:
+    with patch("somi.core.memory.store.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
         for task in ["拿红块", "拿蓝块"]:
             reflect_and_save(task=task, embodiment_id="sim", space_dir=tmp_path, tool_calls=[])
@@ -177,7 +179,7 @@ def test_note_collision(tmp_path):
 
 def test_approval_binding(robot, tmp_path):
     kw = dict(embodiment_id=robot.embodiment_id, space_dir=tmp_path, task="pick")
-    with patch("somi.memory.store.datetime") as clock:
+    with patch("somi.core.memory.store.datetime") as clock:
         clock.now.side_effect = [
             datetime(2026, 1, 1, tzinfo=timezone.utc),
             datetime(2026, 1, 2, tzinfo=timezone.utc),
@@ -196,7 +198,8 @@ def test_approval_binding(robot, tmp_path):
 def test_release_does_not_resume_old_plan(robot):
     from types import SimpleNamespace
 
-    from somi.brain import BrainConfig, OpenAIBrain
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.brains.openai_brain import OpenAIBrain
 
     a = setup_robot(robot)
 
@@ -278,7 +281,7 @@ def test_changed_note_not_replayed(robot, tmp_path):
 
 
 def test_forbidden_zone_between_endpoints(robot):
-    from somi.guard import ForbiddenZone
+    from somi.safety.guard import ForbiddenZone
 
     charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
     zone = ForbiddenZone.model_validate(
@@ -306,7 +309,7 @@ def test_invalid_motion_arguments(robot, extra):
 
 
 def test_six_axis_preflight_with_clear_path():
-    from somi.guard import ForbiddenZone
+    from somi.safety.guard import ForbiddenZone
 
     charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
     zone = ForbiddenZone.model_validate(

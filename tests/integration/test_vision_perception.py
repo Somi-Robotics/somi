@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import math
 
-from somi.hal import MuJoCoTabletopBackend
+from somi.sdk import SomiRuntime
 
 
-def test_pure_vision_rgbd_localization_accuracy(require_offscreen_gl: None) -> None:
-    backend = MuJoCoTabletopBackend(gui=False)
+def test_pure_vision_rgbd_localization_accuracy(tmp_path, require_offscreen_gl: None) -> None:
+    rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="cartesian", brain_mode="disabled")
     try:
-        gt = backend.get_scene_objects()["objects"]
-        vision = backend.execute("detect_objects_vision", {})["objects"]
+        gt = rt.backend.get_scene_objects()["objects"]
+        vision = rt.arbiter.dispatch("detect_objects_vision", {})["objects"]
 
         assert set(vision.keys()) == {"red_cube", "blue_cube", "tray"}
         for name in ("red_cube", "blue_cube", "tray"):
@@ -19,11 +19,10 @@ def test_pure_vision_rgbd_localization_accuracy(require_offscreen_gl: None) -> N
             assert err < 0.025, f"{name}: vision={vis_pos} vs gt={gt_pos} (err={err:.4f}m)"
             assert vision[name]["source"] == "rgbd_vision"
     finally:
-        backend.close()
+        rt.close()
 
 
 def test_default_vision_capability(tmp_path, require_offscreen_gl, monkeypatch):
-    from somi.runtime import SomiRuntime
 
     rt = SomiRuntime.build(space_dir=tmp_path / "vault", body="cartesian", brain_mode="disabled")
     try:

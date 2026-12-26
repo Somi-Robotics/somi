@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from somi.core.errors import GuardRejectionError
-from somi.guard import AxisLimit, ForbiddenZone
-from somi.memory.experience_engine import ExperienceEngine, _slugify
-from somi.runtime import SomiRuntime, handle_review_command
+from somi.core.memory.experience_engine import ExperienceEngine, _slugify
+from somi.core.runtime import SomiRuntime, handle_review_command
+from somi.safety.guard import AxisLimit, ForbiddenZone
 
 
 def test_fix1_check_reachability_is_read_only_and_reports_charter(tmp_path: Path) -> None:

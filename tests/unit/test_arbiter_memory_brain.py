@@ -7,15 +7,18 @@ from typing import Any
 
 import pytest
 
-from somi.arbiter import Arbiter, Priority
-from somi.audit import AuditLogger
-from somi.brain import BrainConfig, OpenAIBrain
+from somi.contracts.brain import BrainConfig
+from somi.contracts.control import Priority
+from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core import GuardRejectionError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoTabletopBackend
-from somi.memory import ExperienceMeta, ExperienceNote, MemoryStore
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.audit import AuditLogger
+from somi.core.memory import MemoryStore
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.brains.openai_brain import OpenAIBrain
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
@@ -237,12 +240,13 @@ def test_openai_brain_streams_deltas_and_preserves_reasoning_content(tmp_path: P
 
 
 def test_tip_warning_skips_queued_release_and_allows_reassessment() -> None:
+    import inspect
     from threading import Event
     from unittest.mock import MagicMock
 
     from somi.core.feedback import make_feedback
 
-    brain_src = (ROOT / "src" / "somi" / "brain" / "openai_brain.py").read_text(encoding="utf-8")
+    brain_src = inspect.getsource(inspect.getmodule(OpenAIBrain))
     for hw_token in ("tip_only", "grasp_lost", "grasp_state", "peer_collision_risk"):
         assert hw_token not in brain_src
 

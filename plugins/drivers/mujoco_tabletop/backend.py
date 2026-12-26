@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from somi.hal.base import RobotBackend
 from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.sdk import RobotBackend
 
 
 def create_backend(*, gui: bool = False) -> RobotBackend:

@@ -22,9 +22,9 @@ from typing import Any
 
 from rich.console import Console
 
+from somi.core.reflect import reflect_and_save
 from somi.core.workspace import env_file, resolve_space
-from somi.reflect import reflect_and_save
-from somi.runtime import SomiRuntime
+from somi.sdk import SomiRuntime
 
 
 def main() -> None:
@@ -65,7 +65,7 @@ def main() -> None:
         help="Print the exact system prompt and tool schemas sent to the LLM",
     )
     args = parser.parse_args()
-    from somi.hal.viewer_support import maybe_reexec_under_mjpython
+    from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
     maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
     args.space = resolve_space(args.space)

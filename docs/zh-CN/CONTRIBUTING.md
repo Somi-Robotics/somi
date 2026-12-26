@@ -41,7 +41,7 @@ fix(hal): 修复 MuJoCo 夹爪力单位
 - **单一出口**：一切动作经 Arbiter → Guard → Backend，插件不得直接操作后端。
 - **单位与坐标系**：物理量禁止裸数字。
 - **格式带版本**：每个文件含 `schema: somi.<kind>/v<N>`。
-- **安全层不调用模型**：`somi.guard`、`somi.arbiter` 中禁止调用 LLM。
+- **安全层不调用模型**：`somi.safety.guard`、`somi.safety.arbiter` 中禁止调用 LLM。
 - **类型完备**：`src/somi` 需通过 `mypy --strict`。
 
 ## 文档与多语言

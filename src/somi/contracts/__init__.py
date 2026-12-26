@@ -1,20 +1,23 @@
 """Public contract types shared by hosts and plugins."""
 
-from somi.brain.contracts import Brain, BrainConfig, BrainContext, BrainFactory, RunResult
+from somi.contracts.body import BodyProfile
+from somi.contracts.brain import Brain, BrainConfig, BrainContext, BrainFactory, RunResult
+from somi.contracts.capability import InterfaceSpec, ToolSpec
+from somi.contracts.control import Priority
+from somi.contracts.driver import RobotBackend
 from somi.contracts.evaluation import Evaluation, Evaluator, evaluate, require_all
-from somi.contracts.perception import RGBDDetector
-from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
-from somi.hal.body_profile import BodyProfile
-from somi.memory import ExperienceNote, TopicDocument
-from somi.memory.contracts import (
+from somi.contracts.knowledge import TopicDocument
+from somi.contracts.memory import (
     BrainMemory,
     ExperienceProposer,
     ExperienceScorer,
     SearchEntry,
     TopicStore,
 )
-from somi.plugins.manifest import PluginManifest
-from somi.registry.models import InterfaceSpec, ToolSpec
+from somi.contracts.note import ExperienceNote
+from somi.contracts.perception import RGBDDetector
+from somi.contracts.plugin import PluginManifest
+from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
 
 __all__ = [
     "BodyProfile",
@@ -33,7 +36,9 @@ __all__ = [
     "Permission",
     "PluginManifest",
     "PluginPolicy",
+    "Priority",
     "RGBDDetector",
+    "RobotBackend",
     "RunResult",
     "SearchEntry",
     "ToolSpec",

@@ -9,13 +9,13 @@ from textual.widgets import Input, OptionList, Static
 from typer.testing import CliRunner
 
 from somi import i18n
-from somi.brain import BrainConfig
 from somi.cli.main import app
 from somi.cli.tui import SomiTUI
+from somi.contracts.brain import BrainConfig
+from somi.core.extensions.catalog import RegisteredDemo
 from somi.core.models import effective_model
-from somi.plugins.catalog import RegisteredDemo
-from somi.runtime import SomiRuntime
-from somi.session import SomiSession
+from somi.core.runtime import SomiRuntime
+from somi.core.session import SomiSession
 
 runner = CliRunner()
 

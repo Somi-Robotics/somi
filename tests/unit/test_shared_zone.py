@@ -5,7 +5,7 @@ import math
 import pytest
 
 from somi.core.errors import GuardRejectionError
-from somi.guard.shared_zone import SharedZoneCoordinator
+from somi.safety.guard.shared_zone import SharedZoneCoordinator
 
 
 @pytest.mark.parametrize(

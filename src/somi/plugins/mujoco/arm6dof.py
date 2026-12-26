@@ -10,8 +10,8 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import PluginError
+from somi.core.resources import RESOURCE_ROOT
 from somi.plugins.mujoco.tabletop import TabletopBackend
-from somi.resources import RESOURCE_ROOT
 
 ARM6DOF_SCENE = RESOURCE_ROOT / "sim" / "mujoco" / "scenes" / "arm6dof_cluttered.xml"
 _ARM_JOINTS = ("j1_yaw", "j2_shoulder", "j3_elbow", "j4_roll", "j5_pitch", "j6_yaw")

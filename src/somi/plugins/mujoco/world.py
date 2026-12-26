@@ -12,7 +12,7 @@ import numpy as np
 
 from somi.core.errors import PluginError
 from somi.core.station import FloatArray, StationPose
-from somi.guard.shared_zone import SharedZoneCoordinator
+from somi.safety.guard.shared_zone import SharedZoneCoordinator
 
 
 class SharedMuJoCoWorld:
@@ -67,7 +67,7 @@ class SharedMuJoCoWorld:
 
     def _launch_viewer_if_requested(self, gui: bool) -> None:
         if gui:
-            from somi.hal.viewer_support import launch_passive_viewer
+            from somi.plugins.mujoco.viewer_support import launch_passive_viewer
 
             self._viewer = launch_passive_viewer(self.model, self.data)
             with self._viewer.lock():

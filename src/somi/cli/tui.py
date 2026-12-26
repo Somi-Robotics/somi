@@ -30,21 +30,22 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from somi import i18n
-from somi.arbiter import Arbiter, Priority
-from somi.brain import Brain
+from somi.contracts.brain import Brain
+from somi.contracts.control import Priority
+from somi.contracts.driver import RobotBackend
 from somi.core.errors import SomiError
 from somi.core.feedback import extract_reassessment_reason
 from somi.core.identity import RunIds
+from somi.core.memory import ExperienceEngine, MemoryStore
 from somi.core.models import aliases
-from somi.guard import Charter
-from somi.hal import RobotBackend
+from somi.core.reflect import reflect_and_save
+from somi.core.reflect.reflector import replayable
+from somi.core.registry import CapabilityRegistry
+from somi.core.runtime import handle_review_command
+from somi.core.session import Member, SomiSession
 from somi.i18n import t
-from somi.memory import ExperienceEngine, MemoryStore
-from somi.reflect import reflect_and_save
-from somi.reflect.reflector import replayable
-from somi.registry import CapabilityRegistry
-from somi.runtime import handle_review_command
-from somi.session import Member, SomiSession
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter
 
 # (command, description, auto_run_on_select)
 _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (

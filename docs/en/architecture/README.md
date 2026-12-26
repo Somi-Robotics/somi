@@ -43,11 +43,11 @@ Somi separates high-level task reasoning, verifiable closed-loop capabilities, d
 
 | Layer | Responsibility | Package |
 | :-- | :-- | :-- |
-| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.runtime` |
-| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.brain`, `somi.memory`, `somi.reflect` |
-| L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.registry` |
-| L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.guard`, `somi.arbiter`, `somi.audit` |
-| L1 Execution & Control | Drivers, `body.yaml`, proprioception, vision, Controller boundary, MuJoCo HAL, optional `SomiBus` | `somi.plugins`, `somi.hal`, `somi.bus` |
+| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.core.runtime` |
+| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.plugins.brains`, `somi.core.memory`, `somi.core.reflect` |
+| L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.contracts`, `somi.core.registry` |
+| L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.safety.guard`, `somi.safety.arbiter`, `somi.core.audit` |
+| L1 Execution & Control | Drivers, `body.yaml`, proprioception, vision, Controller boundary, MuJoCo HAL, optional `SomiBus` | `somi.plugins`, `somi.contracts.driver`, `somi.core.bus` |
 | Foundation | Errors, versioned schema base, SI units, config, logging, i18n | `somi.core`, `somi.i18n` |
 
 Each `SomiRuntime` works standalone as a single robot. When connected to an optional `SomiBus` (`InMemoryBus` today; cross-process transports later) via `SomiNode`, peers discover each other by `world_id`, aggregate namespaced tools (`<robot_id>__<tool_name>`), and propagate charter-configured task pauses while keeping local `Guard`, `Arbiter`, and `Audit` enforcement independent.
@@ -150,7 +150,7 @@ Somi unifies the **spatial expression protocol** without forcing every robot int
 
 ## Runtime assembly and ownership
 
-Single-robot `SomiRuntime.build` and coordinating `SomiSession.shared` share the [Brain contract](../../../src/somi/brain/contracts.py) and [factory](../../../src/somi/brain/factory.py). Supply `brain_factory(context)` to return a brain implementing `run`, `select_model` and `close`. A custom single-robot factory supplies its own configuration. Dispatch through `context.arbiter.dispatch` with the control token to retain arbitration and audit. The runtime closes its brain, the shared session closes the coordinator, and callers retain ownership of injected SDK clients.
+Single-robot `SomiRuntime.build` and coordinating `SomiSession.shared` share the [Brain contract](../../../src/somi/contracts/brain.py) and [factory](../../../src/somi/plugins/brains/factory.py). Supply `brain_factory(context)` to return a brain implementing `run`, `select_model` and `close`. A custom single-robot factory supplies its own configuration. Dispatch through `context.arbiter.dispatch` with the control token to retain arbitration and audit. The runtime closes its brain, the shared session closes the coordinator, and callers retain ownership of injected SDK clients.
 
 | Single-robot brain_mode | Default provider behavior |
 |---|---|
@@ -162,15 +162,15 @@ Explicit mode wins. Otherwise legacy `require_brain=True` maps to required and F
 
 ### Trusted capability plugins
 
-An optional `requires_modules` manifest list names top-level Python modules for status reporting. It does not install packages. Factories may still return a handler dictionary. For lifecycle hooks return `somi.plugins.ManagedCapability(handlers, close, start)`. The factory handles failures before return. The runtime registers cleanup before validating handlers and running the optional start hook. The close hook must handle incomplete startup.
+An optional `requires_modules` manifest list names top-level Python modules for status reporting. It does not install packages. Factories may still return a handler dictionary. For lifecycle hooks return `somi.sdk.ManagedCapability(handlers, close, start)`. The factory handles failures before return. The runtime registers cleanup before validating handlers and running the optional start hook. The close hook must handle incomplete startup.
 
 Use `rt.revoke_capability(cap_id)` for a local external capability. Active handlers should poll `backend.check_cancelled()`. The runtime waits for execution to drain, withdraws the registry and node declarations and runs cleanup. Requests from clients holding stale tool lists are rejected. Shutdown releases capabilities in reverse order before the backend. Uninstalling affects future loads and cannot terminate instances running elsewhere. Only load trusted Python code. In-process cancellation requires plugin cooperation.
 
 ## Simulation drivers and scenes
 
-The root `plugins/drivers/` and `plugins/scenes/` directories contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover.py) assembles station poses, scene XML, bus and runtimes. Existing `somi.hal` class and module imports remain available.
+The root `plugins/drivers/` and `plugins/scenes/` directories contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover.py) assembles station poses, scene XML, bus and runtimes.
 
-Minimal installations can use `somi.core.station.StationPose` for static translation and yaw and `somi.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
+Minimal installations can use `somi.core.station.StationPose` for static translation and yaw and `somi.safety.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
 
 ## Custom capability permissions
 
@@ -220,7 +220,7 @@ Install trusted code only. Omitting permissions enables legacy backend access by
 
 Pass `vision_detector=my_detector` to `SomiRuntime.build` with vision enabled on an RGB-D body. A `somi.contracts.RGBDDetector` consumes one camera frame and returns a dictionary with `camera` and `objects`. The `vision_tabletop` manifest loads the default adapter. The driver enforces camera access.
 
-Calling `rt.revoke_capability("vision_tabletop")` withdraws detection and keeps scene truth hidden. The direct backend entry point remains for compatibility. Use `rt.arbiter.dispatch` for the configured detector, control checks and auditing.
+Calling `rt.revoke_capability("vision_tabletop")` withdraws detection and keeps scene truth hidden. Vision is registered by the runtime. Use `rt.arbiter.dispatch` for the configured detector, control checks and auditing.
 
 ## Replacing experience storage and retrieval
 
@@ -266,3 +266,12 @@ sample:
 Set `plugin_policy.require_process: true` to reject all in-process custom capabilities. Each call creates a fresh factory returning a handler dictionary in a subprocess with a temporary working directory, reduced environment and limits on I/O, file size, descriptors, memory, CPU and elapsed time. Timeout or revocation stops the process group. Unsupported platforms and host permission requests are rejected. Workers run as the same OS user with filesystem and network access. Use trusted code only.
 
 To reproduce independently, install the minimal wheel in a fresh Linux environment, copy `scripts/check_extension.py` outside the repository and run `python -I check_extension.py` there. Record wheel version, Python version, OS and output. Expect `External SDK acceptance OK`.
+
+## Python import migration
+
+The old forwarding modules have been removed. Use the public imports below. Select a driver by passing its body name to SomiRuntime.build. Tests requiring direct simulator access can import the implementation from its specific module under somi.plugins.mujoco. CLI commands, workspace layout and note formats are unchanged.
+
+```python
+from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
+from somi.sdk import ManagedCapability, RobotBackend, SomiRuntime, SomiSession
+```

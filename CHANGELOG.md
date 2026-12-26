@@ -5,6 +5,10 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Changed
+- Breaking Python import change. Use somi.sdk for runtime, session and driver
+  entry points and somi.contracts for shared types. Removed the HAL shims
+  and moved safety, host services and provider implementations into their
+  own packages. Dispatch visual detection through the runtime arbiter.
 - Human takeover cancels pending motion and planning. Use `/takeover` before `/nudge`.
   Releasing control does not resume the interrupted task.
 - Task control now tracks separate `task_id`, `run_id`, and `action_id` lifecycles so human

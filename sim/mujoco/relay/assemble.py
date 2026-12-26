@@ -324,7 +324,10 @@ if __name__ == "__main__":
 
         import mujoco
 
-        from somi.hal.viewer_support import launch_passive_viewer, maybe_reexec_under_mjpython
+        from somi.plugins.mujoco.viewer_support import (
+            launch_passive_viewer,
+            maybe_reexec_under_mjpython,
+        )
 
         maybe_reexec_under_mjpython(gui=True, script_path=Path(__file__).resolve())
         model, data = load(travel=True, quality=args.quality)
