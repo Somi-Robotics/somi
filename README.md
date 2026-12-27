@@ -156,7 +156,9 @@ The first two commands are offline. **The last two send potentially billable mod
 
 MuJoCo checks ordered left, simultaneous and right bilateral contact above 130 mm. After 300 ms of settling, the released block must rest flat and still on the tray, fully within its edges, with center error below 25 mm and yaw error below 5° modulo 90°. Final model responses and physics results are recorded independently. Any failed trial gives a nonzero exit. Reports and per-arm audit files live under `$SOMI_HOME/benchmarks/dual_handover/` or `--output DIR`. Missing token usage is recorded as null. Keep reports private.
 
-Protocol `dual_handover/v2` samples speed throughout the final 100 ms. `goal_rate`, `process_rate` and `unknown_rate` include every run. The process also requires normal termination. `physical_rate` and `success_rate` use judged runs only. `false_success_rate` uses explicit positive JSON claims with a known verdict. A final sensor check may rule out success but cannot prove stable support from one image.
+Protocol `dual_handover/v3` samples speed throughout the final 100 ms. `goal_rate`, `process_rate` and `unknown_rate` include every run. The process also requires normal termination. `physical_rate` and `success_rate` use judged runs only. `false_success_rate` uses explicit positive JSON claims with a known verdict. A final sensor check may rule out success but cannot prove stable support from one image.
+
+The default dual-arm model demo can switch to a text-only response after release, retreat, fresh empty-gripper readings and a compatible top view. At the turn limit, release and retreat alone permit a final report with uncertainty. No extra turn is added. Custom tasks keep their normal tool loop. In paired trials both groups receive the same lookup request. Check `retrieved_before_close` for reviewed right-arm grasping revisions and `handover_confirmation` for observed hold confirmation before release. Only comparable pairs enter the difference counts. A behavioral change alone cannot establish that a lesson caused it.
 
 ## Dual-arm TUI
 

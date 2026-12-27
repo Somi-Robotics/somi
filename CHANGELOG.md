@@ -12,6 +12,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - Task journals, action receipts, leases, local evidence and supervised peer pauses.
 
 ### Changed
+- Dual handover v3 bounds final responses by the original turn budget and separates
+  lesson retrieval, grip confirmation and paired physical outcomes.
 - Breaking Python import change. Use somi.sdk for runtime, session and driver
   entry points and somi.contracts for shared types. Removed the HAL shims
   and moved safety, host services and provider implementations into their
