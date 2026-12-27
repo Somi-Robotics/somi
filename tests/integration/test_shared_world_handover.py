@@ -774,3 +774,86 @@ def test_wrist_survey_camera_grants(tmp_path):
         assert any(e.event_type == "camera_access" for e in left.audit.read_all())
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_concurrent_observation_during_dual_motion(tmp_path, interrupt):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover import handover_session
+
+    client = Mock()
+    pair = build_dual_vx300s_runtimes(tmp_path / "dual")
+    started = Event()
+    release = Event()
+    motion = Event()
+
+    def at_tick(tick):
+        if not motion.is_set():
+            motion.set()
+            assert started.wait(2)
+
+    pair.world.tick_observer = at_tick
+
+    def response(name=None, **args):
+        calls = []
+        if name:
+            calls.append(
+                SimpleNamespace(
+                    id=name, function=SimpleNamespace(name=name, arguments=json.dumps(args))
+                )
+            )
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="" if name else "ok", tool_calls=calls)
+                )
+            ]
+        )
+
+    def complete(**kwargs):
+        n = client.chat.completions.create.call_count
+        if n == 1:
+            return response("arm_left__move_to_pose", x=-0.24, y=0.16, z=0.1)
+        if n == 2:
+            assert motion.wait(2)
+            started.set()
+            if interrupt:
+                assert release.wait(6)
+            return response("arm_right__get_body_state")
+        return response()
+
+    client.chat.completions.create.side_effect = complete
+    session = handover_session(
+        pair, BrainConfig(api_key="mock", max_turns=3, overlap_observation=True), client=client
+    )
+    ids = session.identity.new_run()
+
+    def task():
+        with session.task(ids, session.token):
+            return session.brain.run("move")
+
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            work = pool.submit(task)
+            try:
+                assert started.wait(3)
+                if interrupt:
+                    session.takeover(ids, everyone=True)
+                    with pytest.raises((GuardRejectionError, PluginError)):
+                        work.result(timeout=2)
+                    assert client.chat.completions.create.call_count == 2
+                else:
+                    result = work.result(timeout=5)
+                    assert result.completed
+                    assert [c["tool"] for c in result.tool_calls] == [
+                        "arm_left__move_to_pose",
+                        "arm_right__get_body_state",
+                    ]
+                    assert result.tool_calls[-1]["payload"]["result"]["tick"] == pair.world.tick
+            finally:
+                release.set()
+    finally:
+        session.close()

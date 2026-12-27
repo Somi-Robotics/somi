@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
@@ -63,6 +63,7 @@ class OpenAIBrain:
         session_description: str | None = None,
     ) -> None:
         self._config = config
+        self._planner = ThreadPoolExecutor(max_workers=1) if config.overlap_observation else None
         self._session_description = session_description
         self._registry = registry
         self._arbiter = arbiter
@@ -85,6 +86,8 @@ class OpenAIBrain:
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
     def close(self) -> None:
+        if self._planner:
+            self._planner.shutdown(wait=False, cancel_futures=True)
         if self._owns_client:
             self._owns_client = False
             self._client.close()
@@ -388,22 +391,25 @@ class OpenAIBrain:
 
                         # Keep motion on the caller thread. Never publish speculative text.
                         def progress(kind: str, data: dict[str, Any]) -> None:
-                            if on_event and kind in {"turn", "usage"}:
+                            if on_event and not token.is_set() and kind in {"turn", "usage"}:
                                 on_event(kind, data)
 
-                        with ThreadPoolExecutor(max_workers=1) as worker:
-                            future = worker.submit(
-                                copy_context().run,
-                                self._complete_turn,
-                                pending,
-                                read_tools,
-                                reserved,
-                                token,
-                                progress,
-                            )
+                        assert self._planner is not None
+                        future = self._planner.submit(
+                            copy_context().run,
+                            self._complete_turn,
+                            pending,
+                            read_tools,
+                            reserved,
+                            token,
+                            progress,
+                        )
+                        try:
                             result = self._arbiter.dispatch(
                                 name, args, actor="brain", priority=Priority.BRAIN, token=token
                             )
+                            while not wait([future], timeout=0.05).done:
+                                self._arbiter.ensure_active(token)
                             try:
                                 _, _, requests = future.result()
                             except Exception:
@@ -418,6 +424,8 @@ class OpenAIBrain:
                                 and extract_reassessment_reason(result) is None
                             ):
                                 planned = ("", "", requests)
+                        finally:
+                            future.cancel()
                     else:
                         result = self._arbiter.dispatch(
                             name, args, actor="brain", priority=Priority.BRAIN, token=token
