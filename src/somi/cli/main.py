@@ -461,6 +461,9 @@ def run(
 
 @app.command(help="Local simulation workspace / 本地仿真工作台")
 def studio(
+    cameras: list[str] | None = typer.Option(  # noqa: B008
+        None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
+    ),
     scene: str = typer.Option("dual_handover", "--scene"),
     port: int = typer.Option(8765, "--port", min=0, max=65535),
     browser: bool = typer.Option(True, "--open/--no-open"),
@@ -473,7 +476,9 @@ def studio(
         cat = get_catalog()
         root = resolve_space(space)
         with cat.open_interface("studio", root) as ui:
-            ui.provider(cat, scene, root, port, browser, llm or model is not None, max_turns)
+            ui.provider(
+                cat, scene, root, port, browser, llm or model is not None, max_turns, cameras
+            )
 
 
 def _tui_language(value: str | None) -> str | None:
@@ -487,6 +492,9 @@ def _tui_language(value: str | None) -> str | None:
 
 @app.command(cls=WorkspaceCommand, help="Interactive robot workspace / 机器人交互工作台")
 def tui(
+    cameras: list[str] | None = typer.Option(  # noqa: B008
+        None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
+    ),
     lang: str | None = typer.Option(
         None, "--lang", help="en / zh-CN", callback=_tui_language, is_eager=True
     ),
@@ -568,6 +576,7 @@ def tui(
             config = rt.brain_config
 
         stack.callback(session.close)
+        session.configure_cameras(cameras or [])
         ui.provider(session, config.model if config else "unconfigured", vision)
 
 

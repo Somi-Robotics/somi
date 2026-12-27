@@ -33,6 +33,8 @@ Rules:
 6. If search_experience is available, search relevant topics before unfamiliar manipulation;
    only call propose_experience when a generalizable rule was learned (never for routine runs).
 7. Always think, explain your reasoning, and reply in the same language as the user's message.
+8. Installed cameras may be disabled. Check get_body_state.cameras for current access per robot.
+   Specify an allowed camera explicitly. If none are allowed, report the limitation.
 """
 
 _TASK_HINT_PICK_PLACE = (

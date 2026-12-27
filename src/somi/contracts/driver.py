@@ -5,9 +5,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from threading import Event
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from somi.core.identity import IdentityScope
+
+if TYPE_CHECKING:
+    from somi.core.sensor_access import CameraAccess
 
 
 class RobotBackend(ABC):
@@ -17,6 +20,7 @@ class RobotBackend(ABC):
     """
 
     identity: IdentityScope
+    camera_access: CameraAccess | None = None
 
     check_segment: Callable[[list[float], list[float]], None] | None = None
     check_point: Callable[[list[float]], None] | None = None

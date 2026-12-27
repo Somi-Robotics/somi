@@ -16,6 +16,7 @@ from somi.core.errors import SomiError
 from somi.core.extensions.catalog import PluginCatalog
 from somi.core.identity import RunIds
 from somi.core.session import SomiSession
+from somi.plugins.demos.survey import observe
 from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
 from somi.plugins.mujoco.world import SharedMuJoCoWorld
 from somi.plugins.studio.browser import open_browser
@@ -127,6 +128,7 @@ class Studio:
                     st = m.backend.get_body_state()
                     robots[name] = dict(
                         body=m.backend.embodiment_id,
+                        cameras=st["cameras"],
                         xyz=st["end_effector"]["position_m"],
                         joints=st["joints"]["position_rad"],
                         velocity=st["joints"]["velocity_rad_s"],
@@ -164,6 +166,18 @@ class Studio:
             ):
                 raise ValueError("控制权或状态已变化，请刷新核实")
             self.revision += 1
+            if action == "camera_access":
+                robot = data.get("robot")
+                cameras = data.get("cameras")
+                if (
+                    not isinstance(robot, str)
+                    or robot not in session.members
+                    or not isinstance(cameras, list)
+                    or not all(isinstance(c, str) for c in cameras)
+                ):
+                    raise ValueError
+                session.set_cameras(robot, cameras)
+                return
             if action == "takeover":
                 session.takeover(self.active or session.identity.new_run(), everyone=True)
                 return
@@ -228,7 +242,11 @@ class Studio:
                 if text.startswith("/"):
                     args = text.split()
                     names = list(s.members)
-                    if args[0] == "/state" and len(args) == 1:
+                    if s.scene == "wrist_survey" and text in ("/survey", "/look"):
+                        summary = observe(s, token, post, move=text == "/survey")
+                        s.ensure_active(token)
+                        post("reply", summary)
+                    elif args[0] == "/state" and len(args) == 1:
                         for name in names:
                             state = s.dispatch(name + "__get_body_state", {}, token=token)
                             post(

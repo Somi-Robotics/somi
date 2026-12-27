@@ -18,7 +18,23 @@ scenes:
     session_entrypoint: scene.py:build_session
     launch_entrypoint: scene.py:launch
     check_entrypoint: scene.py:check
+  - id: wrist_survey
+    robots: 2
+    engine: MuJoCo
+    stage: ready
+    tui_supported: true
+    vision_required: true
+    assets: [vx300s]
+    summary: Dual wide-angle wrist survey with per-robot camera grants
+    session_entrypoint: scene.py:wrist_session
+    launch_entrypoint: scene.py:survey_demo
 demos:
+  - id: wrist_survey
+    robots: 2
+    supports_llm: false
+    assets: [vx300s]
+    entrypoint: scene.py:survey_demo
+    summary: Inspect the table from two moving wrist cameras / 双腕广角巡看
   - id: dual_handover
     robots: 2
     supports_llm: true

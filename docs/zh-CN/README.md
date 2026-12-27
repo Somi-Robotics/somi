@@ -109,6 +109,18 @@ somi studio
 
 默认关闭在线模型。安装 `llm` 可选依赖并配置密钥后，用 `somi studio --model flash` 开启自然语言任务。任务与工具上下文会发送给模型服务，可能产生费用。
 
+## 相机权限与双腕巡看
+
+```bash
+somi demo run wrist_survey
+somi studio --scene wrist_survey
+somi tui --scene dual_handover --cameras arm_left=wrist_cam --cameras arm_right=none
+```
+
+巡看会依次移动仿真双臂，按各自的基座坐标系汇总颜色与深度估计。此场景默认只允许机器人读取垂直视场 100° 的腕部相机。全景仅供人查看。
+
+Studio 中打开「相机权限」，或在 TUI 输入 `/cameras arm_left=wrist_cam,side_cam`。使用 `none` 屏蔽该臂全部相机，`all` 恢复。启动时可重复使用 `--cameras` 分别配置多台机器人。变更只在本次会话生效并写入审计。已交付的观测无法撤回，共享协调模型仍可利用另一臂提供的信息。Studio 中 `/look` 原地观察，`/survey` 移动巡看。
+
 ## 工作空间
 
 ```bash

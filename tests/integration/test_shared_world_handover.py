@@ -734,3 +734,43 @@ def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, re
         assert restored.state == "interrupted" and pair.world.tick == tick
     finally:
         pair.close()
+
+
+def test_wrist_survey_camera_grants(tmp_path):
+    from somi.core.errors import ConfigError
+    from somi.plugins.scenes.dual_handover import HandoverLayout, handover_session
+
+    pair = build_dual_vx300s_runtimes(tmp_path, layout=HandoverLayout(wrist_only=True))
+    session = handover_session(pair, None)
+    try:
+        left = pair.arm_left
+        assert left.cameras.allowed == ("wrist_cam",)
+        with pytest.raises(ConfigError):
+            session.configure_cameras(["arm_left=overview"])
+        with pytest.raises(GuardRejectionError):
+            left.backend.render_rgbd("top_cam")
+        token = session.token
+        with session.task(session.identity.new_run(), token):
+
+            def read(camera):
+                return session.dispatch(
+                    "arm_left__detect_objects_vision", {"camera": camera}, token=token
+                )
+
+            with pytest.raises(GuardRejectionError):
+                read("top_cam")
+            assert read("wrist_cam")["camera"] == "wrist_cam"
+            session.configure_cameras(["arm_left=top_cam"])
+            assert read("top_cam")["camera"] == "top_cam"
+            version = left.cameras.require("top_cam")
+            session.configure_cameras(["arm_left=none"])
+            with pytest.raises(GuardRejectionError):
+                read("top_cam")
+            assert session.dispatch("arm_left__get_body_state", {}, token=token)["cameras"] == []
+            assert pair.arm_right.cameras.allowed == ("wrist_cam",)
+            session.configure_cameras(["arm_left=all"])
+            with pytest.raises(GuardRejectionError):
+                left.cameras.require("top_cam", version)
+        assert any(e.event_type == "camera_access" for e in left.audit.read_all())
+    finally:
+        session.close()

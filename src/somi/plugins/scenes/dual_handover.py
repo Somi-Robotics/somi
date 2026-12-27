@@ -112,6 +112,7 @@ class HandoverLayout:
     peer_markers: bool = False
     platform_yaw: float | None = None
     right_yaw: float = 0.0
+    wrist_only: bool = False
 
     @property
     def right_station(self) -> StationPose:
@@ -314,6 +315,12 @@ def build_dual_vx300s_xml(
                 dst = ET.SubElement(root, section)
             dst.extend(list(src))
 
+        if layout.wrist_only:
+            wrist = world.find(f".//camera[@name='{prefix}wrist_cam']")
+            if wrist is None:
+                raise ConfigError("Missing wrist camera")
+            wrist.set("fovy", "100")
+            wrist.set("pos", "0.035 0 0.085")
         # Per-station cameras scoped strictly to each robot's own local workspace.
         sx, sy, _ = station.origin_xyz
         ET.SubElement(
@@ -346,6 +353,7 @@ class DualVX300SSession:
     router: BusToolRouter
     arm_left: SomiRuntime
     arm_right: SomiRuntime
+    wrist_only: bool = False
 
     def close(self) -> None:
         with ExitStack() as cleanup:
@@ -415,6 +423,31 @@ def build_dual_vx300s_runtimes(
         if layout.platform_yaw is not None:
             world.zones.register("transfer_plate", (-0.14, 0.06, 0.0), (0.14, 0.34, 0.31))
         rollback.callback(arm_right.close)
+        if layout.wrist_only:
+            for rt in (arm_left, arm_right):
+                rt.cameras.select(["wrist_cam"], actor="scene")
+                for spec in rt.registry.list_specs():
+                    if spec.plugin.id != "vision_tabletop_capability":
+                        continue
+                    tool = rt.registry.get_tool("detect_objects_vision")
+                    camera = tool.params["camera"].model_copy(
+                        update={
+                            "default": "wrist_cam",
+                            "description": "Check get_body_state.cameras.",
+                        }
+                    )
+                    scoped = tool.model_copy(
+                        update={
+                            "params": {"camera": camera},
+                            "examples": [],
+                            "summary": (
+                                "Observe with a permitted camera in local base_link (m). "
+                                "Partial views can bias estimates. Recheck after moving."
+                            ),
+                        }
+                    )
+                    rt.registry.unregister(spec.plugin.id)
+                    rt.registry.register(spec.model_copy(update={"tools": [scoped]}))
         bus = InMemoryBus()
         arm_left.arbiter.leases = arm_right.arbiter.leases = bus.leases
         arm_left.connect_bus(bus)
@@ -426,6 +459,7 @@ def build_dual_vx300s_runtimes(
             router=router,
             arm_left=arm_left,
             arm_right=arm_right,
+            wrist_only=layout.wrist_only,
         )
 
 
@@ -439,14 +473,20 @@ def handover_session(
     """Expose scene facts without prescribing a grasp, sequence or assignment."""
     from somi.core.session import SomiSession
 
+    wrist_only = pair.wrist_only
     return SomiSession.shared(
-        "dual_handover",
+        "wrist_survey" if wrist_only else "dual_handover",
         [pair.arm_left, pair.arm_right],
         pair.router,
         pair.close,
         config,
         client=client,
         brain_factory=brain_factory,
-        facts="Shared worktable with a red rectangular block (160 x 52 x 52 mm) "
-        "and a green tray. The station mounts are calibrated in the same simulation frame.",
+        facts=(
+            "Wrist access by default. Inspect before describing the environment. "
+            "Report visible evidence by camera and unknowns. Local frames are distinct."
+            if wrist_only
+            else "Shared worktable with a red rectangular block (160 x 52 x 52 mm) "
+            "and a green tray. The station mounts are calibrated in the same simulation frame."
+        ),
     )

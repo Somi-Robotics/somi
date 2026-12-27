@@ -156,3 +156,15 @@ def test_workspace_scopes_and_pending_review(ui):
     )
     assert library_items(left, "guard")
     assert library_items(left, "caches") == []
+
+
+def test_display_cameras_independent_of_operator_grants(ui):
+    snap = ui.state("a")
+    cmd = dict(action="camera_access", robot="arm_left", cameras=[], revision=snap["revision"])
+    with pytest.raises(ValueError):
+        ui.command("b", cmd)
+    ui.command("a", cmd)
+    state = ui.state("a")
+    assert not state["robots"]["arm_left"]["cameras"]
+    assert "arm_left__top_cam" in ui.meta["cameras"]
+    assert state["robots"]["arm_right"]["cameras"]

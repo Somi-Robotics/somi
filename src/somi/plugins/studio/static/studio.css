@@ -1442,3 +1442,43 @@ summary {
     font-size: 12px;
     margin: 0;
 }
+#grants {
+    top: auto;
+    bottom: calc(100% + 8px);
+    max-height: min(54vh, 490px);
+    right: -52px;
+}
+#grants small {
+    display: block;
+    line-height: 1.55;
+    padding: 7px;
+    color: #acb8ba;
+}
+.accessGroup {
+    padding: 8px 3px;
+    border-top: 1px solid var(--line);
+}
+.accessGroup b {
+    display: block;
+    color: var(--mint);
+    padding: 4px 8px;
+}
+.accessGroup button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.accessGroup button:after {
+    content: "";
+    width: 30px;
+    height: 17px;
+    border-radius: 20px;
+    background:
+        radial-gradient(circle at 9px center, #c2cdce 5px, transparent 6px),
+        #445056;
+}
+.accessGroup button[aria-checked="true"]:after {
+    background:
+        radial-gradient(circle at 21px center, #173330 5px, transparent 6px),
+        var(--mint);
+}

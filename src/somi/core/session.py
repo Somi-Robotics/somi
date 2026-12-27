@@ -144,6 +144,32 @@ class SomiSession:
     def human_active(self) -> bool:
         return any(m.arbiter.human_active for m in self.members.values())
 
+    def set_cameras(self, robot: str, cameras: list[str]) -> None:
+        if robot not in self.members:
+            raise ConfigError("Unknown robot")
+        policy = self.members[robot].backend.camera_access
+        if policy is None:
+            raise ConfigError("No camera policy for this robot")
+        policy.select(cameras)
+
+    def configure_cameras(self, selections: list[str]) -> None:
+        """Accept robot=wrist_cam,side_cam or robot=none/all for trusted local operators."""
+        for selection in selections:
+            robot, sep, value = selection.partition("=")
+            if not sep or robot not in self.members or not value:
+                raise ConfigError("Expected ROBOT=camera,... or ROBOT=none/all")
+            access = self.members[robot].backend.camera_access
+            if access is None:
+                raise ConfigError("No camera policy for this robot")
+            self.set_cameras(
+                robot,
+                list(access.installed)
+                if value == "all"
+                else []
+                if value == "none"
+                else value.split(","),
+            )
+
     @property
     def token(self) -> Event:
         return self._token if self.router else self.current.arbiter.token

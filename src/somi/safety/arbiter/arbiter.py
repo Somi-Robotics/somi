@@ -399,6 +399,11 @@ class Arbiter:
                     if watchdog is not None:
                         watchdog()
                     sampled = monotonic_ns()
+                    access = self._backend.camera_access
+                    camera = args.get("camera", "top_cam")
+                    version = None
+                    if tool_name == "detect_objects_vision" and access is not None:
+                        version = access.require(camera)
                     handler = self._handlers.get(tool_name)
                     if handler is not None:
                         with self._activity:
@@ -420,9 +425,12 @@ class Arbiter:
                                 "reason": str(exc),
                                 "failure_kind": exc.rule,
                             }
+                    if version is not None and access is not None:
+                        access.require(camera, version)
                     if tool_name == "get_body_state":
                         result = {
                             **result,
+                            **({"cameras": list(access.allowed)} if access is not None else {}),
                             "body_seq": self.action_seq,
                             "sampled_ns": sampled,
                             "clock_domain": CLOCK_DOMAIN,

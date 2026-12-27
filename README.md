@@ -115,6 +115,18 @@ Try `/state` or `/move arm_left 0.18 0.15 0.24` (local base frame, metres). Only
 
 Model access is off by default. With the `llm` extra and credentials configured, `somi studio --model flash` enables natural-language tasks. The provider receives task and tool context and may charge for requests.
 
+## Camera access and wrist survey
+
+```bash
+somi demo run wrist_survey
+somi studio --scene wrist_survey
+somi tui --scene dual_handover --cameras arm_left=wrist_cam --cameras arm_right=none
+```
+
+The survey moves the simulated arms in sequence and reports visible color and depth estimates in each arm's local frame. The 100° vertical wrist cameras are the only robot camera inputs enabled by default in this scene. Studio's overview is viewer-only.
+
+Use Studio's camera permissions panel or the TUI command `/cameras arm_left=wrist_cam,side_cam`. Use `none` or `all` to block or restore that arm's cameras. Repeat `--cameras` for different robots. Changes apply to the current session and are audited. They cannot retract prior observations or prevent a shared coordinator from using another arm's observations. In Studio, `/look` observes without moving and `/survey` moves the arms.
+
 ## Workspaces
 
 ```bash

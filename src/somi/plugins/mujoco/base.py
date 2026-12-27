@@ -67,6 +67,8 @@ class MuJoCoBaseBackend(RobotBackend):
         self, camera: str = "top_cam", width: int = 320, height: int = 240
     ) -> dict[str, Any]:
         """Render an RGB image, depth map (m) and camera intrinsics/extrinsics."""
+        if self.camera_access is not None:
+            self.camera_access.require(camera)
         cam_id = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, camera)
         if cam_id < 0:
             raise PluginError(f"unknown camera: {camera!r}", camera=camera)

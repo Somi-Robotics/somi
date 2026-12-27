@@ -60,3 +60,29 @@ def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:
 
     asyncio.run(_run())
     tui._refresh_status()
+
+
+def test_camera_commands_change_runtime_permissions(tmp_path: Path) -> None:
+    from somi.core.runtime import SomiRuntime
+    from somi.core.session import SomiSession
+
+    rt = SomiRuntime.build(
+        space_dir=tmp_path / "vault", body="arm6dof", vision=True, brain_mode="disabled"
+    )
+    session = SomiSession.single(rt)
+    tui = SomiTUI(session=session, model_name="offline", vision_mode=True)
+
+    async def run() -> None:
+        async with tui.run_test():
+            tui._session_command(f"/cameras {session.focus}=side_cam")
+            assert rt.cameras.allowed == ("side_cam",)
+            tui._session_command("/sensors")
+            tui._session_command(f"/cameras {session.focus}=none")
+            assert not rt.cameras.allowed
+            tui._session_command(f"/cameras {session.focus}=all")
+            assert rt.cameras.allowed == rt.cameras.installed
+
+    try:
+        asyncio.run(run())
+    finally:
+        session.close()

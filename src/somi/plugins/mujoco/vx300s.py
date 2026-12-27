@@ -189,6 +189,8 @@ class MuJoCoVX300SBackend(TabletopBackend):
         mj_cam = self._authorized_cameras.get(camera)
         if mj_cam is None:
             raise PluginError(f"unknown or unauthorized camera: {camera!r}", camera=camera)
+        if self.camera_access is not None:
+            self.camera_access.require(camera)
         return self._world.render_rgbd(
             mj_cam,
             logical_name=camera,
@@ -661,7 +663,9 @@ class MuJoCoVX300SBackend(TabletopBackend):
                 "grasp_state": grasp,
                 "collision_bounds_pinch": bounds,
             },
-            "cameras": list(self._authorized_cameras),
+            "cameras": list(
+                self.camera_access.allowed if self.camera_access else self._authorized_cameras
+            ),
             "motion": {"estopped": self._estopped},
         }
 

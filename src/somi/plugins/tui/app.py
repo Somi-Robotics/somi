@@ -56,6 +56,7 @@ _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
     ("/scene", "cmd.scene", True),
     ("/focus ", "cmd.focus", False),
     ("/body", "cmd.body", True),
+    ("/cameras ", "cmd.cameras", False),
     ("/sensors", "cmd.sensors", True),
     ("/resume", "cmd.resume", True),
     ("/caches", "cmd.caches", True),
@@ -387,7 +388,7 @@ class SomiTUI(App[None]):
     def action_help(self) -> None:
         groups = {
             "control": "takeover release resume nudge",
-            "status": "robots scene focus body sensors",
+            "status": "robots scene focus body sensors cameras",
             "review": "pending caches approve reject",
             "ui": "model lang sidebar copy clear help quit",
         }
@@ -396,6 +397,7 @@ class SomiTUI(App[None]):
             "focus": "ID",
             "body": "[ID]",
             "sensors": "[ID]",
+            "cameras": "ID=wrist_cam,side_cam | ID=none/all",
             "nudge": "dx dy dz",
             "approve": "[topic/id|cache:ID|all]",
             "reject": "topic/id|cache:ID",
@@ -592,6 +594,16 @@ class SomiTUI(App[None]):
     def _session_command(self, text: str) -> None:
         parts = text.split()
         verb = parts[0]
+        if verb == "/cameras":
+            self.session.configure_cameras(parts[1:])
+            rows = [
+                f"{name}: {', '.join(m.backend.camera_access.allowed) or '—'}"
+                for name, m in self.session.members.items()
+                if m.backend.camera_access is not None
+            ]
+            msg = "\n".join(rows)
+            self._append_log(escape(msg), plain=msg)
+            return
         target = parts[1] if len(parts) > 1 else self.session.focus
         if len(parts) > 2 or (
             len(parts) > 1 and verb not in ("/focus", "/body", "/sensors", "/takeover")
@@ -643,7 +655,16 @@ class SomiTUI(App[None]):
                 target
                 + ": "
                 + (
-                    (", ".join(s.id for s in member.profile.sensors) or t("tui.none"))
+                    (
+                        ", ".join(
+                            s.id
+                            for s in member.profile.sensors
+                            if s.type != "rgbd"
+                            or member.backend.camera_access is None
+                            or s.id in member.backend.camera_access.allowed
+                        )
+                        or t("tui.none")
+                    )
                     if member.profile
                     else t("tui.no_profile")
                 )
@@ -884,6 +905,7 @@ class SomiTUI(App[None]):
             "/focus",
             "/body",
             "/sensors",
+            "/cameras",
             "/takeover",
             "/resume",
         ):

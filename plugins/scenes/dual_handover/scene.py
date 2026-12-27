@@ -9,7 +9,11 @@ from typing import Any
 from somi.core.errors import ConfigError
 from somi.core.workspace import env_file, scene_space
 from somi.plugins.brains.factory import resolve_brain_config
-from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
+from somi.plugins.scenes.dual_handover import (
+    HandoverLayout,
+    build_dual_vx300s_runtimes,
+    handover_session,
+)
 
 
 def build_session(
@@ -17,6 +21,7 @@ def build_session(
     space_dir: Path,
     gui: bool = False,
     vision: bool = True,
+    wrist_only: bool = False,
     max_turns: int = 40,
     dotenv_path: Path | None = None,
     **_: Any,
@@ -26,6 +31,8 @@ def build_session(
     config = resolve_brain_config("auto", dotenv_path or env_file(), max_turns)
     pair = build_dual_vx300s_runtimes(
         space_dir,
+        layout=HandoverLayout(wrist_only=wrist_only),
+        world_id="wrist_survey" if wrist_only else "dual_vx300s_lab",
         gui=gui,
         max_turns=max_turns,
         dotenv_path=dotenv_path or env_file(),
@@ -36,6 +43,38 @@ def build_session(
         pair.close()
         raise
     return session, config
+
+
+def wrist_session(**kwargs: Any) -> tuple[Any, Any]:
+    return build_session(**kwargs, wrist_only=True)
+
+
+def survey_demo(
+    *, space: Path | None = None, gui: bool = False, hold_seconds: float | None = None, **_: Any
+) -> int:
+    from somi.plugins.demos.survey import observe
+
+    pair = build_dual_vx300s_runtimes(
+        scene_space("wrist_survey", space),
+        layout=HandoverLayout(wrist_only=True),
+        world_id="wrist_survey",
+        gui=gui,
+        realtime=gui,
+    )
+    try:
+        session = handover_session(pair, None)
+    except BaseException:
+        pair.close()
+        raise
+    try:
+        token = session.token
+        with session.task(session.identity.new_run(), token):
+            print(observe(session, token, lambda _, line: print(line), move=True))
+        if gui:
+            pair.world.hold_viewer(hold_seconds)
+        return 0
+    finally:
+        session.close()
 
 
 def launch(

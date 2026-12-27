@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Per-robot RGB-D access controls in the runtime, TUI and Studio, plus a wide-angle wrist survey scene and offline demo.
 - Local Somi Studio for dual-arm simulation with an interactive MuJoCo view,
   sensor charts, streaming replies, task controls and read-only workspace inspection.
 - Discoverable interface plugins with lifecycle management for Studio and the TUI.

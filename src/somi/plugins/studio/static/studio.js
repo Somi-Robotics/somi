@@ -341,6 +341,7 @@ function initSources() {
     }
     sample();
     const defaults = meta.cameras.filter((c) => c.endsWith("wrist_cam"));
+    if (meta.scene === "wrist_survey") selected = defaults[0];
     panels = defaults.slice();
     try {
         const saved = JSON.parse(localStorage.getItem("views-" + meta.scene));
@@ -812,6 +813,25 @@ function messages() {
                     : "本地控制已就绪。可查询两臂状态，或输入目标位置。",
             ),
         );
+        if (meta.scene === "wrist_survey") {
+            box.append(
+                node(
+                    "p",
+                    "默认仅开放双腕广角 RGB-D · 垂直视场 100°。巡看会依次移动双臂，结束时停在观察位。",
+                ),
+            );
+            for (const [cmd, label] of [
+                ["/look", "原地观察"],
+                ["/survey", "移动双臂巡看"],
+            ]) {
+                box.append(
+                    button(label, () => {
+                        input.value = cmd;
+                        send();
+                    }),
+                );
+            }
+        }
         box.append(
             button("查看机器人状态", () => {
                 input.value = "/state";
@@ -1115,6 +1135,17 @@ function controls() {
     $("send").disabled = input.value.startsWith("/")
         ? !online || pending
         : !allowed || state.busy || state.manual || state.paused;
+    for (const btn of $("accessList").querySelectorAll("button")) {
+        btn.disabled = !allowed;
+        btn.setAttribute(
+            "aria-checked",
+            String(
+                state.robots[btn.dataset.robot].cameras.includes(
+                    btn.dataset.camera,
+                ),
+            ),
+        );
+    }
     $("takeover").disabled = !allowed || state.manual;
     $("release").hidden = !state?.manual;
     $("resume").hidden = !state?.paused || state?.manual;
@@ -1139,13 +1170,36 @@ function controls() {
               ? "任务执行中"
               : "仿真就绪";
 }
-async function command(action, text) {
+function initAccess() {
+    for (const robot of Object.keys(state.robots)) {
+        const group = node("div", "", "accessGroup");
+        group.append(node("b", robot));
+        for (const [key, source] of sources) {
+            if (!source.camera || source.id !== robot) continue;
+            const camera = key.split("__")[1];
+            const toggle = button(source.name.split(" · ").at(-1), async () => {
+                const current = state.robots[robot].cameras;
+                const cameras = current.includes(camera)
+                    ? current.filter((n) => n !== camera)
+                    : [...current, camera];
+                await command("camera_access", undefined, { robot, cameras });
+            });
+            toggle.dataset.robot = robot;
+            toggle.dataset.camera = camera;
+            toggle.setAttribute("role", "switch");
+            group.append(toggle);
+        }
+        $("accessList").append(group);
+    }
+}
+async function command(action, text, extra = {}) {
     if (!online || pending || !state.writer) return false;
     pending = true;
     controls();
     try {
         await api("command", {
             action,
+            ...extra,
             text,
             revision: state.revision,
             channel: active.id,
@@ -1187,7 +1241,13 @@ async function send() {
             if (await command(control)) input.value = "";
             return;
         }
-        if (!/^\/(state$|move\s)/.test(q)) {
+        if (
+            !(
+                meta.scene === "wrist_survey" &&
+                ["/look", "/survey"].includes(q)
+            ) &&
+            !/^\/(state$|move\s)/.test(q)
+        ) {
             $("note").textContent = "未知指令，输入 /help 查看用法";
             return;
         }
@@ -1240,7 +1300,15 @@ function local(q) {
     const [verb, arg, ...extra] = q.split(/\s+/);
     if (
         !commands.some(([, name]) => name.split(" ")[0] === verb) ||
-        ["/move", "/state", "/takeover", "/release", "/resume"].includes(verb)
+        [
+            "/survey",
+            "/look",
+            "/move",
+            "/state",
+            "/takeover",
+            "/release",
+            "/resume",
+        ].includes(verb)
     )
         return false;
     const id = arg || focusId,
@@ -1291,7 +1359,13 @@ function local(q) {
                     .filter(([, s]) => s.id === id)
                     .map(([k, s]) => [
                         s.name,
-                        s.camera ? k : s.unit + " · 数值 / 曲线",
+                        s.camera
+                            ? k +
+                              " · " +
+                              (r.cameras.includes(k.split("__")[1])
+                                  ? "允许"
+                                  : "屏蔽")
+                            : s.unit + " · 数值 / 曲线",
                     ]),
             );
         if (verb === "/help") {
@@ -1427,6 +1501,11 @@ document.onkeydown = (e) => {
     }
 };
 function init() {
+    if (meta.scene === "wrist_survey")
+        commands.unshift(
+            ["机载观察", "/look", "双腕原地观察"],
+            ["控制", "/survey", "移动双臂巡看并汇总"],
+        );
     $("path").textContent = " /　" + meta.workspace + "　 /　" + meta.scene;
     $("space").textContent = meta.workspace;
     $("sceneLabel").textContent = meta.scene + " · " + meta.tools + " 个工具";
@@ -1444,6 +1523,7 @@ function init() {
     if (!sessions.length) sessions = [session()];
     select(sessions[0]);
     initSources();
+    initAccess();
     focusId = Object.keys(state.robots)[0];
 }
 async function poll() {
