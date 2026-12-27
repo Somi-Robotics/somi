@@ -453,10 +453,16 @@ let liveState,
     requested,
     playing = false,
     speed = 1;
+let playbackId = 0;
 const slider = $("scrub");
 function showSnapshot() {
     state = replay ? { ...liveState, ...replay } : liveState;
     const { first, last, stride } = liveState.timeline;
+    if (replay && replay.tick < first && !seeking) {
+        stopPlayback();
+        $("note").textContent = "之前的回放已过期，已定位到最早可用帧";
+        seek(first);
+    }
     slider.min = first;
     slider.max = last;
     slider.step = stride;
@@ -480,6 +486,7 @@ function showSnapshot() {
     controls();
 }
 function stopPlayback() {
+    playbackId++;
     playing = false;
     $("play").textContent = "▶";
 }
@@ -537,25 +544,20 @@ $("play").onclick = () => {
     if (playing || !replay) return stopPlayback();
     playing = true;
     $("play").textContent = "Ⅱ";
-    let start = performance.now(),
-        base = replay.tick;
+    const playback = ++playbackId;
+    let previous = performance.now(),
+        position = replay.tick;
     function advance() {
-        if (!playing || !replay) return;
+        if (!playing || !replay || playback !== playbackId) return;
         const { first, last, stride, dt } = liveState.timeline;
         if (replay.tick >= last) return stopPlayback();
+        const now = performance.now();
+        position += ((now - previous) * speed) / (1000 * dt);
+        previous = now;
         if (!seeking && clips.get(selected)?.tick === replay.tick) {
             const tick = Math.min(
                 last,
-                Math.max(
-                    first,
-                    base +
-                        stride *
-                            Math.floor(
-                                ((performance.now() - start) * speed) /
-                                    1000 /
-                                    (dt * stride),
-                            ),
-                ),
+                Math.max(first, stride * Math.floor(position / stride)),
             );
             if (tick > replay.tick) seek(tick);
         }
@@ -591,7 +593,9 @@ async function video() {
                         return;
                     }
                     clip.waiting = null;
-                    const url = URL.createObjectURL(await r.blob());
+                    const blob = await r.blob();
+                    if (at !== (replay?.tick ?? null)) return;
+                    const url = URL.createObjectURL(blob);
                     const old = clip.url;
                     clip.tick = Number(r.headers.get("X-Somi-Tick"));
                     clip.view = angle;
