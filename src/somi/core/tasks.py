@@ -14,8 +14,8 @@ from somi.contracts.evaluation import Evaluation
 from somi.contracts.skill import PerformanceKey, PerformanceSample
 from somi.contracts.task import RecoverySnapshot, TaskPlan
 from somi.core.errors import PluginError
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.identity import RunIds
-from somi.core.timeline import CLOCK_DOMAIN
 
 
 class Task:

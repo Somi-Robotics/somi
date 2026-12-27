@@ -36,6 +36,8 @@ class BrainConfig:
     collect_usage: bool = False
     compact_history: bool = False
     report_policy: Callable[[list[dict[str, Any]], bool], str | None] | None = None
+    action_review: Callable[[list[dict[str, Any]]], str | None] | None = None
+    reply_review: Callable[[list[dict[str, Any]], str], str | None] | None = None
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:

@@ -603,6 +603,12 @@ def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
 
     assert run(output=tmp_path, fixed=True) == 0
     report = json.loads(next(tmp_path.glob("peer-*/report.json")).read_text())
+    from somi.plugins.body_history import history
+
+    profiles = history(tmp_path)["profiles"]
+    right = next(r for r in profiles if r["robot_id"] == "arm_right")
+    assert right["peers"][0]["samples"] == 3
+    assert right["peers"][0]["observer"] == "arm_left"
     assert report["summary"]["valid"] == 3
     assert not report["summary"]["false_accepts"]
     rows = report["rows"]
@@ -668,8 +674,8 @@ def test_independent_benchmark_rates():
 
 def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, require_offscreen_gl):
     from somi.contracts import RecoverySnapshot, Subgoal, TaskPlan
+    from somi.core.events.timeline import CLOCK_DOMAIN
     from somi.core.tasks import Task
-    from somi.core.timeline import CLOCK_DOMAIN
 
     pair = build_dual_vx300s_runtimes(tmp_path / "lab")
     try:

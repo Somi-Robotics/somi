@@ -43,7 +43,7 @@ Somi 将高层任务推理、可验证闭环能力、确定性安全裁决、实
 
 | 层 | 职责 | 包 |
 | :-- | :-- | :-- |
-| L5 交互 | 命令行、全屏 Textual TUI、人工抢占、细粒度经验审批 | `somi.cli`、`somi.core.runtime` |
+| L5 交互 | 命令行、全屏 Textual TUI、人工抢占、细粒度经验审批 | `somi.cli`、`somi.cli.review` |
 | L4 认知 | LLM 大脑、经验引擎（`somi.topic/v1`）、轨迹回放缓存 | `somi.plugins.brains`、`somi.core.memory`、`somi.core.reflect` |
 | L3 接口与契约 | 能力注册表、`interface.yaml`、运行时绑定契约、OpenAI / MCP Schema 导出 | `somi.contracts`, `somi.core.registry` |
 | L2 安全与仲裁 | 确定性 Guard、控制权仲裁、JSONL 审计黑匣子 | `somi.safety.guard`、`somi.safety.arbiter`、`somi.core.audit` |
@@ -296,3 +296,66 @@ calc: {plugin: calc, version: "1", permissions: [], execution: isolated}
 `runtime.skills.derive` 只接收本体适用、人工批准并有至少三次不同成功运行的经验版本。导入候选后须另人复核、用独立运行验证并显式激活。运行时重新检查来源。反例降级后停用，恢复需显式选择有效版本。会话重启不继承执行授权。见[控制测试](../../../tests/integration/test_runtime_control.py)。
 
 硬件配置仅开放只读调试。宿主通过 `backend_override` 注入 `TelemetryBackend` 和可信的非阻塞 `HardwareReader`。样本采用宿主单调时间，要求驱动未使能、联锁正常，并核对启动会话、关节数、序号和时效。故障锁定后须检查并重建会话。软件停止仅关闭本地读取通道。真机执行、物理急停与设备看门狗均未实机验证。见[故障测试](../../../tests/integration/test_telemetry.py)。
+
+## 本地服务、事件和身体历史
+
+工作空间初始化属于 `somi.core.workspace`，人工审核命令属于 `somi.cli.review`。空闲调度与资源租约位于 `somi.core.scheduler`，时钟域与事件分发位于 `somi.core.events`。旧内部路径不再提供转发。
+
+`plugins/services/` 的清单由 PluginCatalog 发现，Python 实现在 `src/somi/plugins/` 中。宿主进程仅加载内置服务。第三方无状态服务必须通过隔离进程执行。清单列出权限需求和资源上限，不能给外部代码授权。只有声明可切换的服务支持 enable 和 disable。睡眠复盘默认关闭，启用后仅本地运行；TUI 的空闲等待仍须通过 `somi sleep on --idle-after 300` 单独开启。
+
+```bash
+somi plugin info sleep
+somi plugin enable sleep
+somi plugin disable sleep
+somi robot history
+somi robot history --space /path/to/benchmark-output
+```
+
+每个运行时都有独立的内存事件流。先订阅，再在消费者自己的执行循环里读取。
+
+```python
+stream = rt.events.subscribe("action.rejected", "human.takeover", "sleep.interrupted")
+for event in stream.poll():
+    print(event.sequence, event.name, event.run_id)
+print(stream.dropped)
+```
+
+默认保留最近 512 条。订阅默认只读后续事件，加 `replay=True` 可读保留记录。dropped 统计过滤前被覆盖的事件。事件不携带工具参数或回复正文。它们用于观测，不能代替仲裁、审计或物理判分。`task.ended` 仅表示任务上下文正常退出。
+
+身体历史按世界、机器人和本体分组，按运行和动作去重。命令只读扫描所选目录下的审计，用 base_link 中目标与到位反馈的距离生成每日及 10 cm 网格统计。未测量的旧记录单列。抓取确认、指尖接触回执和同伴观测残差分别统计。同伴数据按观察者、传感器、目标和标定版本分组。普通动作没有负载和标定信息时，只能做描述性分析。正式技能标定与复验继续使用 PerformanceKey，不会自动写回控制参数。
+
+## 服务隔离、事件转发与历史调速
+
+应用通过 `with catalog.open_service(plugin_id, space) as session` 管理服务。内置服务可提供 start 和 close，启动异常会清理已获得的资源。外部服务每次调用单独启动 Linux bubblewrap 工作进程，仅接收 JSON 输入。工作空间、机器人、网络和模型密钥不传给服务。只支持单文件、零宿主权限和系统 Python 标准库。没有对应授权或隔离运行条件时拒绝执行。
+
+以下分别保存为插件的 plugin.yaml、worker.py 和工作空间的 plugin_grants.yaml 条目。已有授权文件只追加相应条目。
+
+```yaml
+schema: somi.plugin/v1
+id: count_local
+kind: service
+version: "1"
+name: Counter
+service:
+  entrypoint: worker.py:build
+  commands: [count]
+  permissions: []
+```
+
+```python
+def build(*, context):
+    return {"count": lambda args: {"n": len(args["values"])}}
+```
+
+```yaml
+count_local: {plugin: count_local, version: "1", execution: isolated, permissions: []}
+```
+
+```bash
+somi plugin install ./count_local
+somi plugin run count_local count --args '{"values":[1,2]}'
+```
+
+接入 SomiBus 后，节点通过独立线程把运行时通知送到 `worlds/<world_id>/robots/<robot_id>/events`。消息包含 event、节点 generation、累计 dropped 和 errors。按节点代次和事件序号区分重连与缺口。通知可能丢失，不能用于授权或联停。当前验证使用进程内总线。
+
+已复核的 MotionSkill 可声明 `history_speed=True`，默认关闭。首版仅限内置空爪仿真控制器。按 PerformanceKey 和目标所在的 10 cm 网格读取最近至多五个不同运行，每次取最大位置残差。至少三次且中位数达到容差的 75% 时，速度减半，最低 0.05。调整后的速度同时用于预检和执行。阈值属于仿真实验策略，未验证实际收益。任务日志 preflight 保留依据，普通工具调用不启用此策略。

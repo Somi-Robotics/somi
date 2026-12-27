@@ -41,6 +41,9 @@ class KnowledgeEntry:
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     lessons: list[str] = field(default_factory=list)
 
+    task_kind: str = ""
+    object_shape: str = ""
+
     def changed(self) -> None:
         self.revision += 1
         self.human_approved = False
@@ -54,6 +57,8 @@ class KnowledgeEntry:
             f"## [{self.entry_id}] {self.title}",
             f"- **status**: {self.status}",
             f"- **scope**: {self.scope}",
+            *([f"- **task_kind**: {self.task_kind}"] if self.task_kind else []),
+            *([f"- **object_shape**: {self.object_shape}"] if self.object_shape else []),
             f"- **human_approved**: {approved}",
             *([f"- **origin**: {self.origin.model_dump_json()}"] if self.origin else []),
             f"- **revision**: {self.revision}",
@@ -81,6 +86,8 @@ class KnowledgeEntry:
             "title": self.title,
             "status": self.status,
             "scope": self.scope,
+            "task_kind": self.task_kind,
+            "object_shape": self.object_shape,
             "applicability": applicability,
             "human_approved": self.human_approved,
             "evidence": {"successes": self.successes, "failures": self.failures},
@@ -147,6 +154,10 @@ class TopicDocument:
                         current.status = st  # type: ignore[assignment]
                 elif line.startswith("- **scope**:"):
                     current.scope = line.partition(":")[2].strip()
+                elif line.startswith("- **task_kind**:"):
+                    current.task_kind = line.partition(":")[2].strip()
+                elif line.startswith("- **object_shape**:"):
+                    current.object_shape = line.partition(":")[2].strip()
                 elif line.startswith("- **human_approved**:"):
                     current.human_approved = line.partition(":")[2].strip().lower() == "true"
                 elif line.startswith("- **origin**:"):

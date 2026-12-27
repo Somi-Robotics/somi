@@ -32,6 +32,7 @@ def main() -> None:
         assert not SharedZoneCoordinator().has_zones()
         assert StationPose().world_to_local_pos([1, 2, 3]).tolist() == [1, 2, 3]
         assert "mujoco" in PluginCatalog.discover().get_robot("cartesian").status
+        assert "handover" in PluginCatalog.discover().benchmarks
         install_plugin(scaffold_plugin(root / "source", "minimal_arm"))
         rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", brain_mode="disabled")
         try:

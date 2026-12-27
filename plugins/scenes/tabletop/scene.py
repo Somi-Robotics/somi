@@ -198,57 +198,80 @@ def run_pick_place_demo(
         brain_mode="disabled",
     )
 
-    def call(tool: str, **args: Any) -> dict[str, Any]:
-        return rt.arbiter.dispatch(tool, args, actor="demo")
-
     try:
-        scene = call("get_scene_objects")["objects"]
-        cube = scene["red_cube"]["pos_m"]
-        tray = scene["tray"]["pos_m"]
-        print(f"Body: {rt.backend.embodiment_id}")
-        print(f"Initial red_cube={cube}, tray={tray}")
-
-        try:
-            call("move_to_pose", x=cube[0], y=cube[1], z=-0.05, speed_scale=0.3)
-        except GuardRejectionError as exc:
-            print(f"[Guard blocked as expected] {exc.rule}: {exc.message}")
-        else:
-            raise RuntimeError("Guard unexpectedly accepted out-of-range Z target")
-
-        hover_z = 0.16 if target_body == "vx300s" else 0.15
-        lift_z = 0.18
-        place_z = 0.04
-        yaw_pick: dict[str, Any] = {"yaw_rad": 0.0} if target_body == "vx300s" else {}
-        yaw_place: dict[str, Any] = (
-            {"yaw_rad": round(math.pi / 2, 4)} if target_body == "vx300s" else {}
-        )
-
-        call("set_gripper", state="open", force_limit=20.0)
-        call("move_to_pose", x=cube[0], y=cube[1], z=hover_z, speed_scale=0.4, **yaw_pick)
-        call("move_to_pose", x=cube[0], y=cube[1], z=0.03, speed_scale=0.2, **yaw_pick)
-        call("set_gripper", state="close", force_limit=25.0)
-        if target_body == "vx300s":
-            body_state = call("get_body_state")
-            held = body_state["gripper"]["holding_object"]
-            if held != "red_cube":
-                raise RuntimeError(f"VX300S did not grasp the red cube (holding={held!r})")
-            print(f"After grasp: holding={held}")
-        call("move_to_pose", x=cube[0], y=cube[1], z=lift_z, speed_scale=0.3, **yaw_pick)
-        call("move_to_pose", x=tray[0], y=tray[1], z=lift_z, speed_scale=0.4, **yaw_place)
-        call("move_to_pose", x=tray[0], y=tray[1], z=place_z, speed_scale=0.2, **yaw_place)
-        call("set_gripper", state="open", force_limit=20.0)
-        call("move_to_pose", x=tray[0], y=tray[1], z=lift_z, speed_scale=0.4, **yaw_place)
-
-        final_scene = call("get_scene_objects")["objects"]
-        final_cube = final_scene["red_cube"]["pos_m"]
-        xy_err = math.hypot(final_cube[0] - tray[0], final_cube[1] - tray[1])
-        print(f"Final red_cube={final_cube}, tray={tray}, xy_err={xy_err * 1000:.2f} mm")
+        rc = scripted(rt, target_body)
         if gui:
             world = getattr(rt.backend, "_world", None)
             if world is not None and hasattr(world, "hold_viewer"):
                 world.hold_viewer(hold_seconds)
             else:
                 time.sleep(hold_seconds if hold_seconds is not None else 3.0)
-        return 0 if xy_err < 0.05 else 1
+        return rc
     finally:
         rt.close()
+
+
+def benchmark(**kwargs: Any) -> int:
+    from somi.plugins.demos.manipulation import run
+
+    return run(script=scripted, **kwargs)
+
+
+def scripted(rt: SomiRuntime, target_body: str) -> int:
+    def call(tool: str, **args: Any) -> dict[str, Any]:
+        return rt.arbiter.dispatch(tool, args, actor="demo")
+
+    scene = call("get_scene_objects")["objects"]
+    cube = scene["red_cube"]["pos_m"]
+    tray = scene["tray"]["pos_m"]
+    print(f"Body: {rt.backend.embodiment_id}")
+    print(f"Initial red_cube={cube}, tray={tray}")
+
+    try:
+        call("move_to_pose", x=cube[0], y=cube[1], z=-0.05, speed_scale=0.3)
+    except GuardRejectionError as exc:
+        print(f"[Guard blocked as expected] {exc.rule}: {exc.message}")
+    else:
+        raise RuntimeError("Guard unexpectedly accepted out-of-range Z target")
+
+    hover_z = 0.16 if target_body == "vx300s" else 0.15
+    lift_z = 0.18
+    place_z = 0.04
+    yaw_pick: dict[str, Any] = {"yaw_rad": 0.0} if target_body == "vx300s" else {}
+    yaw_place: dict[str, Any] = (
+        {"yaw_rad": round(math.pi / 2, 4)} if target_body == "vx300s" else {}
+    )
+
+    call("set_gripper", state="open", force_limit=20.0)
+    call("move_to_pose", x=cube[0], y=cube[1], z=hover_z, speed_scale=0.4, **yaw_pick)
+    call("move_to_pose", x=cube[0], y=cube[1], z=0.03, speed_scale=0.2, **yaw_pick)
+    call("set_gripper", state="close", force_limit=25.0)
+    if target_body == "vx300s":
+        body_state = call("get_body_state")
+        held = body_state["gripper"]["holding_object"]
+        if held != "red_cube":
+            raise RuntimeError(f"VX300S did not grasp the red cube (holding={held!r})")
+        print(f"After grasp: holding={held}")
+    call("move_to_pose", x=cube[0], y=cube[1], z=lift_z, speed_scale=0.3, **yaw_pick)
+    call("move_to_pose", x=tray[0], y=tray[1], z=lift_z, speed_scale=0.4, **yaw_place)
+    call("move_to_pose", x=tray[0], y=tray[1], z=place_z, speed_scale=0.2, **yaw_place)
+    call("set_gripper", state="open", force_limit=20.0)
+    call("move_to_pose", x=tray[0], y=tray[1], z=lift_z, speed_scale=0.4, **yaw_place)
+
+    final_scene = call("get_scene_objects")["objects"]
+    final_cube = final_scene["red_cube"]["pos_m"]
+    xy_err = math.hypot(final_cube[0] - tray[0], final_cube[1] - tray[1])
+    print(f"Final red_cube={final_cube}, tray={tray}, xy_err={xy_err * 1000:.2f} mm")
+    return 0 if xy_err < 0.05 else 1
+
+
+def generalization(**kwargs: Any) -> int:
+    from somi.plugins.demos.generalization import run
+
+    return run(**kwargs)
+
+
+def history_speed(**kwargs: Any) -> int:
+    from somi.plugins.demos.history_speed import run
+
+    return run(**kwargs)

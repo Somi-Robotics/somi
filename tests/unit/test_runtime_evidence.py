@@ -5,12 +5,12 @@ import pytest
 from somi.contracts.evaluation import Evaluation
 from somi.contracts.observation import Observation
 from somi.core.errors import GuardRejectionError
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.evidence import Anchor, EvidenceStore
 from somi.core.identity import RunIds
-from somi.core.leases import Leases
+from somi.core.scheduler.leases import Leases
 from somi.core.station import StationPose
 from somi.core.tasks import Task
-from somi.core.timeline import CLOCK_DOMAIN
 
 
 def test_peer_snapshot_alignment_and_revocation():

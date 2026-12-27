@@ -11,8 +11,8 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import PluginError
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.station import FloatArray, StationPose
-from somi.core.timeline import CLOCK_DOMAIN
 from somi.safety.guard.shared_zone import SharedZoneCoordinator
 
 

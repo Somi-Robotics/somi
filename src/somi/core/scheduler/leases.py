@@ -25,6 +25,11 @@ class Leases:
                 self._blocked.update(items)
                 del self._held[owner]
 
+    def idle(self) -> bool:
+        with self._lock:
+            self._expire()
+            return not (self._held or self._blocked or self._inspecting)
+
     def acquire(self, owner: str, items: Mapping[str, Mode], ttl_ns: int) -> None:
         needs = dict(sorted(items.items()))
         if (

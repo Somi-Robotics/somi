@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from threading import RLock
+from dataclasses import asdict
+from threading import RLock, Thread
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -66,7 +67,39 @@ class SomiNode:
             cleanup.callback(runtime.arbiter.remove_takeover_listener, self._on_local_takeover)
             runtime.arbiter.add_release_listener(self._on_local_release)
             cleanup.callback(runtime.arbiter.remove_release_listener, self._on_local_release)
+            self._events = runtime.events.subscribe()
+            self.event_errors = 0
+            cleanup.callback(self._events.close)
+            self._publisher = Thread(
+                target=self._forward_events, daemon=True, name=f"somi-events-{robot_id}"
+            )
+            self._publisher.start()
             self._cleanup = cleanup
+
+    def _forward_events(self) -> None:
+        # Never forward into the retained control topics or call observers under an arbiter lock.
+        while self._events.wait():
+            for event in self._events.poll():
+                if self._closed:
+                    return
+                if event.robot_id != self._robot_id or event.world_id != self._world_id:
+                    continue
+                try:
+                    self._bus.publish(
+                        f"worlds/{self._world_id}/robots/{self._robot_id}/events",
+                        dict(
+                            event=asdict(event),
+                            generation=self._generation,
+                            dropped=self._events.dropped,
+                            errors=self.event_errors,
+                        ),
+                        sender_id=self._robot_id,
+                        world_id=self._world_id,
+                        task_id=event.task_id,
+                        run_id=event.run_id,
+                    )
+                except Exception:
+                    self.event_errors += 1
 
     @property
     def robot_id(self) -> str:

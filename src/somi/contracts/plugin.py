@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from somi.core.permissions import Permission
 
@@ -73,6 +73,25 @@ class DemoContribution(BaseModel):
     summary: str = ""
     entrypoint: str
     benchmark_entrypoint: str | None = None
+    benchmark_aliases: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")]] = Field(
+        default_factory=list
+    )
+    benchmark_summary: str = ""
+    benchmark_llm: bool = False
+    benchmark_compare: bool = False
+
+    @model_validator(mode="after")
+    def check_benchmark(self) -> DemoContribution:
+        if not self.benchmark_entrypoint and (
+            self.benchmark_aliases
+            or self.benchmark_summary
+            or self.benchmark_llm
+            or self.benchmark_compare
+        ):
+            raise ValueError("Benchmark options require benchmark_entrypoint")
+        if self.benchmark_compare and not self.benchmark_llm:
+            raise ValueError("Experience comparison requires benchmark_llm")
+        return self
 
 
 class ExtensionCommand(BaseModel):
@@ -86,6 +105,16 @@ class ExtensionCommand(BaseModel):
     zh: str
 
 
+class ServiceContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    entrypoint: str
+    commands: list[str]
+    permissions: frozenset[Literal["audit.read", "review.write"]]
+    switchable: bool = False
+    max_input_bytes: int | None = Field(default=None, gt=0)
+    idle_timeout_s: int | None = Field(default=None, gt=0)
+
+
 class PluginManifest(BaseModel):
     """Top-level ``plugin.yaml`` contract for built-in and external Somi plugins."""
 
@@ -94,7 +123,7 @@ class PluginManifest(BaseModel):
     sdk_api: Literal["somi.sdk/v1"] = "somi.sdk/v1"
     schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    kind: Literal["driver", "capability", "scene", "bundle"]
+    kind: Literal["driver", "capability", "scene", "bundle", "service"]
     version: str
     name: str
     summary: str = ""
@@ -106,3 +135,14 @@ class PluginManifest(BaseModel):
     scenes: list[SceneContribution] = Field(default_factory=list)
     commands: list[ExtensionCommand] = Field(default_factory=list)
     demos: list[DemoContribution] = Field(default_factory=list)
+    service: ServiceContribution | None = None
+
+    @model_validator(mode="after")
+    def check_service(self) -> PluginManifest:
+        if (self.kind == "service") != (self.service is not None):
+            raise ValueError("Service kind requires a service contribution")
+        if self.service and (
+            self.robots or self.scenes or self.capabilities or self.commands or self.demos
+        ):
+            raise ValueError("Service plugins cannot add robot tools")
+        return self

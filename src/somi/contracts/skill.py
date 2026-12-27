@@ -28,6 +28,7 @@ class MotionSkill(BaseModel):
     timeout_s: float = Field(gt=0)
     uncertainty_m: float = Field(ge=0)
     speed_scale: float = Field(default=0.3, ge=0.05, le=1.0)
+    history_speed: bool = Field(default=False, strict=True)
     requires_interlock: bool = False
     requires_grasp: bool
     capabilities: tuple[str, ...] = ("get_body_state", "check_reachability", "move_to_pose")

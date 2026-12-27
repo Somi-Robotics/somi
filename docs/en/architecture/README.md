@@ -43,7 +43,7 @@ Somi separates high-level task reasoning, verifiable closed-loop capabilities, d
 
 | Layer | Responsibility | Package |
 | :-- | :-- | :-- |
-| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.core.runtime` |
+| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.cli.review` |
 | L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.plugins.brains`, `somi.core.memory`, `somi.core.reflect` |
 | L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.contracts`, `somi.core.registry` |
 | L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.safety.guard`, `somi.safety.arbiter`, `somi.core.audit` |
@@ -296,3 +296,66 @@ Try `somi ext calc double --args '{"n":3}'` or `/ext calc double {"n":3}` in the
 `runtime.skills.derive` requires a reviewed, applicable experience revision with at least three distinct successful runs. Imported proposals require a separate reviewer, holdout run and explicit activation. The controller rechecks the source on reuse. A counterexample invalidates the source. Select a valid revision explicitly to roll back. Execution grants expire with the session. See [control tests](../../../tests/integration/test_runtime_control.py).
 
 Hardware profiles allow read-only commissioning via a host-injected `TelemetryBackend` and trusted nonblocking `HardwareReader`. Samples use host monotonic time and require disabled drives, healthy interlocks, matching boot session, joint count, sequence and freshness. Faults latch until inspection and session reconstruction. Stop only disables local reads. Hardware motion, physical emergency stops and device watchdogs remain untested on equipment. See [fault tests](../../../tests/integration/test_telemetry.py).
+
+## Local services, notifications and body history
+
+Vault initialization lives in `somi.core.workspace`, human review commands in `somi.cli.review`, idle work and leases in `somi.core.scheduler`, and clock domains and event delivery in `somi.core.events`. Internal imports have moved without forwarding modules.
+
+PluginCatalog discovers manifests in `plugins/services/` and loads trusted built-in providers from `src/somi/plugins/`. Only built-in services run in the host. External stateless services require isolated execution and a separate grant. Only switchable services support enable and disable. Sleep starts off. Enabling it runs offline review only. TUI idle review requires a separate `somi sleep on --idle-after 300`.
+
+```bash
+somi plugin info sleep
+somi plugin enable sleep
+somi plugin disable sleep
+somi robot history
+somi robot history --space /path/to/benchmark-output
+```
+
+Subscribe before the activity of interest and poll from the consumer's own loop.
+
+```python
+stream = rt.events.subscribe("action.rejected", "human.takeover", "sleep.interrupted")
+for event in stream.poll():
+    print(event.sequence, event.name, event.run_id)
+print(stream.dropped)
+```
+
+Each runtime retains 512 notifications in memory by default. Pass `replay=True` for retained events. The dropped count covers evictions before filtering. Events omit tool parameters and replies. Never use them for control authorization, durable audit or physical scoring. A normal task context exit emits `task.ended` regardless of physical success.
+
+Body history scans existing audit logs under the selected directory. It separates worlds, robots and embodiments and deduplicates action receipts within runs. Daily and 10 cm grid summaries use target and reached positions in base_link. Missing measurements remain unknown. Grip confirmation and fingertip contact are separate counts. Peer residuals are grouped by observer, sensor, subject and calibrations. Ordinary motion records may lack payload and calibration context. These summaries are descriptive only. Calibration and validation still use PerformanceKey and never automatically change control settings.
+
+## Isolated services, event forwarding and historical speed control
+
+Use `with catalog.open_service(plugin_id, space) as session` for lifecycle management. Built-ins may implement start and close. Startup failure triggers cleanup. Each external invocation runs a single file with system Python inside Linux bubblewrap, with JSON input and no host permissions. The service receives no workspace, robot, network or model credentials. Missing isolation or grants fail closed.
+
+Save these as plugin.yaml and worker.py, and add the grant to the workspace plugin_grants.yaml.
+
+```yaml
+schema: somi.plugin/v1
+id: count_local
+kind: service
+version: "1"
+name: Counter
+service:
+  entrypoint: worker.py:build
+  commands: [count]
+  permissions: []
+```
+
+```python
+def build(*, context):
+    return {"count": lambda args: {"n": len(args["values"])}}
+```
+
+```yaml
+count_local: {plugin: count_local, version: "1", execution: isolated, permissions: []}
+```
+
+```bash
+somi plugin install ./count_local
+somi plugin run count_local count --args '{"values":[1,2]}'
+```
+
+Connected nodes forward notifications on an independent thread to `worlds/<world_id>/robots/<robot_id>/events`. Payloads contain event, generation, dropped and errors. Use node generation and event sequence to identify reconnects and gaps. Delivery is best effort. Authorization and coordinated stops use separate paths. Tests use the in-memory bus.
+
+Reviewed MotionSkill recipes may opt into `history_speed=True` for built-in unloaded simulation only. Within each PerformanceKey and 10 cm target cell, take the worst residual from each of the latest five distinct runs. With at least three runs and a median at or above 75% of tolerance, halve the speed with a floor of 0.05. Preflight and execution use the same speed. Preflight checkpoints retain the evidence. This experimental heuristic has no demonstrated benefit yet. Direct tool calls remain unchanged.

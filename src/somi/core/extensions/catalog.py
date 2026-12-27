@@ -10,7 +10,10 @@ import tempfile
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from somi.core.extensions.services import ServiceSession
 
 import yaml
 from pydantic import ValidationError
@@ -259,6 +262,7 @@ class PluginCatalog:
         self.scenes: dict[str, RegisteredScene] = {}
         self._scene_aliases: dict[str, str] = {}
         self.demos: dict[str, RegisteredDemo] = {}
+        self.benchmarks: dict[str, RegisteredDemo] = {}
 
         for reg in plugins:
             if reg.id in self.plugins:
@@ -303,7 +307,16 @@ class PluginCatalog:
             for d in reg.manifest.demos:
                 if d.id in self.demos:
                     raise ConfigError(f"Duplicate demo id {d.id!r}", demo_id=d.id)
-                self.demos[d.id] = RegisteredDemo(plugin=reg, spec=d)
+                demo = RegisteredDemo(plugin=reg, spec=d)
+                self.demos[d.id] = demo
+                if d.benchmark_entrypoint:
+                    for name in (d.id, *d.benchmark_aliases):
+                        if name in self.benchmarks:
+                            raise ConfigError(f"Duplicate benchmark name {name!r}")
+                        self.benchmarks[name] = demo
+        for name, entry in self.benchmarks.items():
+            if name != entry.id and name in self.demos:
+                raise ConfigError(f"Benchmark alias shadows demo {name!r}")
 
     @classmethod
     def discover(
@@ -341,6 +354,23 @@ class PluginCatalog:
                     RegisteredPlugin(manifest=manifest, plugin_dir=plugin_dir, source=source)
                 )
         return cls(found)
+
+    def open_service(self, plugin_id: str, space: Path) -> ServiceSession:
+        from somi.core.extensions.services import ServiceSession
+
+        return ServiceSession(self, plugin_id, space)
+
+    def service(self, plugin_id: str) -> Any:
+        reg = self.get_plugin(plugin_id)
+        spec = reg.manifest.service
+        if (
+            not spec
+            or reg.source != "builtin"
+            or not reg.plugin_dir.resolve().is_relative_to(BUILTIN_PLUGINS_DIR.resolve())
+        ):
+            raise ConfigError("Only built-in services can run / 仅支持内置服务")
+        reg.require_dependencies()
+        return load_entrypoint(reg.plugin_dir, plugin_id, spec.entrypoint)()
 
     def get_plugin(self, plugin_id: str) -> RegisteredPlugin:
         reg = self.plugins.get(plugin_id)
@@ -445,6 +475,8 @@ def _validate_files(plugin_dir: Path) -> PluginManifest:
     manifest = _parse_manifest(resolved)
     PluginCatalog([RegisteredPlugin(manifest, resolved, "user")])
 
+    if manifest.service:
+        _inspect_entrypoint(resolved, manifest.id, manifest.service.entrypoint)
     for robot in manifest.robots:
         body_path = _safe_rel_path(resolved, robot.body, manifest.id)
         if_path = _safe_rel_path(resolved, robot.interface, manifest.id)
@@ -520,6 +552,10 @@ def install_plugin(
 ) -> RegisteredPlugin:
     """Check a staged copy and retain the previous installation until replacement."""
     manifest = validate_plugin_dir(src_dir)
+    if manifest.service:
+        from somi.core.extensions.services import validate_external
+
+        validate_external(manifest)
     src = src_dir.resolve()
     dest = _destination(manifest.id, dest_root)
     root = dest.parent

@@ -5,10 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
+from somi.cli.review import handle_review_command
 from somi.contracts import TopicDocument
 from somi.core.errors import PluginError
 from somi.core.memory import ExperienceEngine
-from somi.core.runtime import SomiRuntime, handle_review_command
+from somi.core.runtime import SomiRuntime
 
 
 class InMemoryTopics:

@@ -3,8 +3,7 @@
 import argparse
 from pathlib import Path
 
-from somi.core.runtime import scene_space
-from somi.core.workspace import env_file
+from somi.core.workspace import env_file, scene_space
 from somi.plugins.demos.handover import run_llm_handover, run_scripted_handover
 from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes
 

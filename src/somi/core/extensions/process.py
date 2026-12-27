@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from somi.core.errors import ConfigError, PluginError
-from somi.core.extensions.catalog import RegisteredCapability
+from somi.core.extensions.catalog import RegisteredCapability, RegisteredPlugin
 from somi.core.extensions.lifecycle import Handlers
 
 MAX_BYTES = 1024**2
@@ -30,11 +30,27 @@ def process_handlers(
     if sys.platform != "linux" or cap.spec.permissions != frozenset():
         raise ConfigError("Process execution requires Linux and permissions: []")
     cap.plugin.require_dependencies()
-    root = str(cap.plugin.plugin_dir.resolve())
+    return worker_handlers(
+        cap.plugin, cap.spec.entrypoint, tools, check_cancelled, isolated=isolated
+    )
+
+
+def worker_handlers(
+    plugin: RegisteredPlugin,
+    entrypoint: str | None,
+    tools: set[str],
+    check_cancelled: Callable[[], None],
+    *,
+    isolated: bool,
+    max_bytes: int = MAX_BYTES,
+    timeout: float = TIMEOUT,
+) -> Handlers:
+    if sys.platform != "linux":
+        raise ConfigError("Worker requires Linux")
+    root = str(plugin.plugin_dir.resolve())
 
     worker = Path(__file__).resolve().with_name("worker.py")
     command = [sys.executable, "-I", "-B", str(worker)]
-    entrypoint = cap.spec.entrypoint
     if isolated:
         if not Path("/usr/bin/bwrap").is_file() or not Path("/usr/bin/python3").is_file():
             raise ConfigError("Isolated execution requires bubblewrap and system Python")
@@ -88,7 +104,7 @@ def process_handlers(
         request = json.dumps(
             dict(
                 root=root,
-                plugin=cap.plugin.id,
+                plugin=plugin.id,
                 entrypoint=entrypoint,
                 tools=sorted(tools),
                 name=name,
@@ -96,7 +112,7 @@ def process_handlers(
             ),
             allow_nan=False,
         ).encode()
-        if len(request) > MAX_BYTES:
+        if len(request) > min(MAX_BYTES, max_bytes):
             raise PluginError("Worker input too large")
         check_cancelled()
         with (
@@ -115,7 +131,7 @@ def process_handlers(
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             ) as child:
-                deadline = time.monotonic() + TIMEOUT
+                deadline = time.monotonic() + min(TIMEOUT, timeout)
                 try:
                     while child.poll() is None:
                         check_cancelled()

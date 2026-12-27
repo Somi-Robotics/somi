@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Event, RLock
 from time import monotonic, monotonic_ns
 from typing import Any
@@ -12,10 +13,11 @@ from somi.contracts.control import Priority
 from somi.contracts.driver import RobotBackend
 from somi.core.audit.logger import AuditEvent, AuditLogger
 from somi.core.errors import GuardRejectionError
+from somi.core.events import EventStream
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.identity import IdentityScope
-from somi.core.leases import Leases
 from somi.core.registry.registry import CapabilityRegistry
-from somi.core.timeline import CLOCK_DOMAIN
+from somi.core.scheduler.leases import Leases
 from somi.safety.guard.guard import Guard
 
 
@@ -41,6 +43,7 @@ class Arbiter:
         self._guard = guard
         self._registry = registry
         self._audit = audit
+        self.events = audit.events if audit else EventStream()
         self._execution = RLock()
         self.action_seq = 0
         self.leases = Leases()
@@ -59,6 +62,22 @@ class Arbiter:
         self._active_handler: str | None = None
         self._revoked: set[str] = set()
         self._handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+
+    @property
+    def audit_path(self) -> Path | None:
+        return self._audit.path if self._audit else None
+
+    def idle(self) -> bool:
+        return (
+            not (
+                self._closed
+                or self.human_active
+                or self.active_action_id
+                or self.active_task_id
+                or self._active_handler
+            )
+            and self.leases.idle()
+        )
 
     @property
     def active_action_id(self) -> str | None:
@@ -88,9 +107,26 @@ class Arbiter:
     @contextmanager
     def task_context(self, task_id: str, run_id: str | None = None) -> Iterator[None]:
         """Bind ``task_id`` for the duration of a multi-step task, including LLM wait gaps."""
+
+        def notify(name: str) -> None:
+            ids = self.identity.current
+            self.events.emit(
+                name,
+                robot_id=ids.robot_id,
+                world_id=ids.world_id,
+                task_id=task_id,
+                run_id=run_id or ids.run_id,
+            )
+
         self.bind_task(task_id, run_id)
         try:
+            notify("task.started")
             yield
+        except BaseException:
+            notify("task.failed")
+            raise
+        else:
+            notify("task.ended")
         finally:
             self.unbind_task(task_id)
 
@@ -272,6 +308,10 @@ class Arbiter:
         current_ids = self.identity.current
         action_id = action_id or self.identity.new_action_id()
         error = ""
+        rejected = False
+        reached: tuple[float, float, float] | None = None
+        confirmed: bool | None = None
+        tip_only: bool | None = None
         try:
             self.ensure_active(token, manual=manual)
             if tool_name in self._revoked:
@@ -431,6 +471,29 @@ class Arbiter:
                             "reason": result.get("reason", "") if allowed else c_reason,
                         }
                     self.ensure_active(token, manual=manual)
+                    if handler is None and isinstance(result, dict):
+                        grasp = result.get("grasp_state")
+                        if (
+                            tool_name in ("move_to_pose", "set_gripper")
+                            and isinstance(grasp, dict)
+                            and grasp.get("contact") == "bilateral"
+                        ):
+                            tip_only = grasp.get("stability") == "tip_only"
+                        pos = result.get("reached_pos_m")
+                        if (
+                            tool_name == "move_to_pose"
+                            and result.get("frame") == "base_link"
+                            and isinstance(pos, (list, tuple))
+                            and len(pos) == 3
+                            and all(type(v) in (int, float) and abs(v) < 1e6 for v in pos)
+                        ):
+                            reached = (pos[0], pos[1], pos[2])
+                        if (
+                            tool_name == "set_gripper"
+                            and args.get("state") == "close"
+                            and type(result.get("sustained_contact")) is bool
+                        ):
+                            confirmed = result["sustained_contact"]
                     return result
                 except BaseException:
                     self._backend.estop()
@@ -446,6 +509,7 @@ class Arbiter:
                     self._backend.check_segment = None
                     self._backend.check_point = None
         except BaseException as exc:
+            rejected = isinstance(exc, GuardRejectionError)
             error = str(exc) or type(exc).__name__
             raise
         finally:
@@ -456,7 +520,10 @@ class Arbiter:
                         tool=tool_name,
                         actor=actor,
                         args=args,
-                        outcome="error" if error else "ok",
+                        outcome="rejected" if rejected else ("error" if error else "ok"),
+                        reached_pos_m=reached,
+                        grasp_confirmed=confirmed,
+                        tip_only=tip_only,
                         reason=error,
                         embodiment_id=self._backend.embodiment_id,
                         task_id=current_ids.task_id,

@@ -10,7 +10,7 @@ import numpy as np
 
 from somi.contracts.observation import XYZ, Observation
 from somi.contracts.spatial import Displacement, Point
-from somi.core.timeline import CLOCK_DOMAIN
+from somi.core.events.timeline import CLOCK_DOMAIN
 
 Matrix = tuple[XYZ, XYZ, XYZ]
 Array = np.ndarray[Any, Any]

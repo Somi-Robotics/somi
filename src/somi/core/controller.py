@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from hashlib import sha256
-from math import ceil, cos, dist, hypot, isfinite, sin
+from math import ceil, cos, dist, floor, hypot, isfinite, sin
+from statistics import median
 from threading import Event
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -22,6 +23,27 @@ if TYPE_CHECKING:
     from somi.core.runtime import SomiRuntime
 
 
+def region(point: XYZ) -> tuple[int, ...]:
+    return tuple(floor(v * 10) for v in point)
+
+
+def recent_errors(
+    samples: Iterable[PerformanceSample], profile: PerformanceKey, run: str
+) -> dict[tuple[int, ...], dict[str, float]]:
+    """One worst residual per run and 10 cm target cell. Preserve journal order."""
+    cells: dict[tuple[int, ...], dict[str, float]] = {}
+    for sample in samples:
+        if sample.profile != profile or sample.run_id == run:
+            continue
+        runs = cells.setdefault(region(sample.target), {})
+        runs[sample.run_id] = max(
+            runs.get(sample.run_id, 0.0), dist(sample.measured, sample.target)
+        )
+        if len(runs) > 5:
+            del runs[next(iter(runs))]
+    return cells
+
+
 class MotionController:
     def __init__(self, runtime: SomiRuntime):
         self.rt = runtime
@@ -34,7 +56,11 @@ class MotionController:
             world_id=robot.world_id,
             controller="waypoint/v1",
             recipe=name,
-            recipe_digest=sha256(skill.model_dump_json().encode()).hexdigest(),
+            recipe_digest=sha256(
+                skill.model_dump_json(
+                    exclude=set() if skill.history_speed else {"history_speed"}
+                ).encode()
+            ).hexdigest(),
             revision=skill.revision,
             embodiment=skill.embodiment,
             payload=skill.payload,
@@ -117,6 +143,24 @@ class MotionController:
             raise PluginError("Missing required interlock")
         arb = rt.arbiter
         token = arb.token
+        history: dict[tuple[int, ...], dict[str, float]] = {}
+        if skill.history_speed:
+            if (
+                not rt.builtin_simulation
+                or holding
+                or skill.embodiment
+                not in {
+                    "sim_tabletop_cartesian_v1",
+                    "sim_arm6dof_v1",
+                    "sim_vx300s_v1",
+                }
+            ):
+                raise PluginError("Historical speed adjustment requires unloaded simulation")
+            if skill.speed_scale > rt.charter.limits.max_speed_scale:
+                raise PluginError("Nominal skill speed exceeds charter")
+            history = recent_errors(
+                Task.feedback(rt.space_dir / "audit", profile), profile, ids.run_id
+            )
         deadline = monotonic() + skill.timeout_s
 
         def check() -> None:
@@ -210,13 +254,22 @@ class MotionController:
                         args = dict(zip("xyz", target, strict=True))
                         if skill.axes in ("gripper_yaw", "tool_link") and yaw is not None:
                             args["yaw_rad"] = yaw
+                        errors = history.get(region(target), {})
+                        typical = median(errors.values()) if errors else None
+                        speed = skill.speed_scale
+                        if (
+                            len(errors) >= 3
+                            and typical is not None
+                            and typical >= 0.75 * skill.tolerance_m
+                        ):
+                            speed = max(0.05, speed * 0.5)
                         remaining = dist(actual, target)
                         attempts = 1 if holding else 1 + skill.free_space_corrections
                         for attempt in range(attempts):
                             rt.guard.check_path(
                                 list(actual), args, "controller", margin=skill.uncertainty_m
                             )
-                            args["speed_scale"] = skill.speed_scale
+                            args["speed_scale"] = speed
                             preview = call("check_reachability", args)
                             if (
                                 preview.get("feasible") is not True
@@ -231,6 +284,10 @@ class MotionController:
                                 attempt=attempt,
                                 action_id=preview["action_id"],
                                 prediction=preview["prediction"],
+                                speed_scale=speed,
+                                nominal_speed_scale=skill.speed_scale,
+                                history_runs=list(errors),
+                                history_median_m=typical,
                             )
                             call("move_to_pose", args)
                             actual, feedback = observe()
