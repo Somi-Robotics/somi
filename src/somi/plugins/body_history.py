@@ -4,15 +4,62 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Callable, Iterable
+from math import dist, floor
 from pathlib import Path
+from statistics import median
 from typing import Any
 
+from somi.contracts.observation import XYZ
+from somi.contracts.skill import MotionSkill, PerformanceKey, PerformanceSample, SpeedAdvice
 from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError
 
 
-def service() -> object:
-    return history
+def region(point: XYZ) -> tuple[int, ...]:
+    return tuple(floor(v * 10) for v in point)
+
+
+def recent_errors(
+    samples: Iterable[PerformanceSample], profile: PerformanceKey, run: str
+) -> dict[tuple[int, ...], dict[str, float]]:
+    """One worst residual per run and 10 cm target cell. Preserve journal order."""
+    cells: dict[tuple[int, ...], dict[str, float]] = {}
+    for sample in samples:
+        if sample.profile != profile or sample.run_id == run:
+            continue
+        runs = cells.setdefault(region(sample.target), {})
+        runs[sample.run_id] = max(
+            runs.get(sample.run_id, 0.0), dist(sample.measured, sample.target)
+        )
+        if len(runs) > 5:
+            del runs[next(iter(runs))]
+    return cells
+
+
+class BodyHistory:
+    def __call__(self, space: Path) -> dict[str, Any]:
+        return history(space)
+
+    @staticmethod
+    def speed_policy(
+        samples: Iterable[PerformanceSample], profile: PerformanceKey, run: str, skill: MotionSkill
+    ) -> Callable[[XYZ], SpeedAdvice]:
+        cells = recent_errors(samples, profile, run)
+
+        def recommend(target: XYZ) -> SpeedAdvice:
+            errors = cells.get(region(target), {})
+            typical = median(errors.values()) if errors else None
+            speed = skill.speed_scale
+            if len(errors) >= 3 and typical is not None and typical >= 0.75 * skill.tolerance_m:
+                speed = max(0.05, speed * 0.5)
+            return SpeedAdvice(speed=speed, runs=tuple(errors), median_m=typical)
+
+        return recommend
+
+
+def service() -> BodyHistory:
+    return BodyHistory()
 
 
 def history(space: Path) -> dict[str, Any]:

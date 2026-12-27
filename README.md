@@ -87,6 +87,34 @@ somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$
 somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$env:TEMP\somi_clean"
 ```
 
+### Interface and service plugins
+
+The CLI owns the session. The bundled `tui` interface loads Textual only at launch. Install the `tui` extra for the UI and the `mujoco` extra for built-in simulations. Only built-in interfaces can receive live sessions.
+
+```bash
+somi plugin info tui
+somi plugin doctor tui
+somi plugin disable tui
+somi plugin enable tui
+somi tui --body cartesian
+```
+
+The switch applies to new launches in this Somi home. It does not stop running robots or grant external service permissions. Disabling `body_history` blocks recipes requesting historical speed advice before motion. Ordinary recipes still work. Sleep retains its own opt-in switch. Use `somi plugin uninstall ID` for user-installed plugins only. Static diagnostics check declarations, files and declared dependencies without running the plugin.
+
+## Local Studio
+
+```bash
+python -m pip install -e ".[studio]"
+somi asset fetch vx300s
+somi studio
+```
+
+Studio opens a private loopback link for one live MuJoCo dual-arm session. Keep the link private. Use `--no-open` to open the printed link manually. Stop the server with Ctrl+C.
+
+Try `/state` or `/move arm_left 0.18 0.15 0.24` (local base frame, metres). Only one tab can control the session. Losing its heartbeat for six seconds interrupts an active task and requests manual takeover. Chat groups share the simulation and are held in memory. Each task starts independently.
+
+Model access is off by default. With the `llm` extra and credentials configured, `somi studio --model flash` enables natural-language tasks. The provider receives task and tool context and may charge for requests.
+
 ## Workspaces
 
 ```bash

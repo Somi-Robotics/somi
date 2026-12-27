@@ -1,0 +1,11 @@
+schema: somi.plugin/v1
+kind: interface
+id: studio
+version: 0.1.0
+name: Somi Studio
+summary: Local browser workspace for the shared MuJoCo simulation
+requires_modules: [mujoco]
+service:
+  entrypoint: somi.plugins.studio:interface
+  commands: [studio]
+  permissions: []

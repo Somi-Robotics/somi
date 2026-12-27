@@ -9,12 +9,14 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_plugin_id, console, get_catalog
+from somi.core.errors import ConfigError
 from somi.core.extensions.catalog import (
     install_plugin,
     remove_plugin,
     validate_plugin_dir,
 )
 from somi.core.extensions.scaffold import scaffold_plugin
+from somi.core.extensions.services import disabled_marker, set_enabled
 
 app = typer.Typer(no_args_is_help=True, help="Plugin management / 插件管理")
 
@@ -55,6 +57,7 @@ def plugin_info(
         table.add_row("version", m.version)
         table.add_row("source", reg.source)
         table.add_row("path", str(reg.plugin_dir))
+        table.add_row("missing modules", ", ".join(reg.missing_modules) or "-")
         table.add_row("robots", ", ".join(r.id for r in m.robots) or "-")
         table.add_row("capabilities", ", ".join(c.id for c in m.capabilities) or "-")
         for cap in m.capabilities:
@@ -70,7 +73,9 @@ def plugin_info(
         if m.service:
             table.add_row("commands", ", ".join(m.service.commands))
             table.add_row("requests", ", ".join(sorted(m.service.permissions)))
-            table.add_row("switchable", str(m.service.switchable))
+            table.add_row("switch", "provider" if m.service.switchable else "host")
+            if not m.service.switchable:
+                table.add_row("enabled", str(not disabled_marker(reg).exists()))
             if m.service.max_input_bytes:
                 table.add_row("input bytes", str(m.service.max_input_bytes))
             if m.service.idle_timeout_s:
@@ -86,6 +91,23 @@ def plugin_check(path: Path = typer.Argument(..., help="Plugin directory")) -> N
         console.print(
             f"[green]Checked:[/green] {manifest.id} v{manifest.version} ({manifest.kind})"
         )
+
+
+@app.command("doctor", help="Inspect files and dependencies without starting / 静态诊断插件")
+def plugin_doctor(plugin_id: str = typer.Argument(..., autocompletion=complete_plugin_id)) -> None:
+    with cli_errors():
+        reg = get_catalog().get_plugin(plugin_id)
+        manifest = validate_plugin_dir(reg.plugin_dir)
+        if manifest != reg.manifest:
+            raise ConfigError("Plugin changed during discovery")
+        if reg.source != "builtin" and manifest.service:
+            from somi.core.extensions.services import validate_external
+
+            validate_external(manifest)
+        reg.require_dependencies()
+        typer.echo(f"{plugin_id} OK · manifest, files, dependencies / 声明、文件、依赖")
+        if manifest.service and not manifest.service.switchable and disabled_marker(reg).exists():
+            typer.echo("Disabled / 已停用")
 
 
 @app.command("create", help="Scaffold a new external robot plugin / 生成插件模板")
@@ -112,6 +134,7 @@ def plugin_install(
         )
 
 
+@app.command("uninstall", help="Uninstall a user plugin / 卸载用户插件")
 @app.command("remove", help="Remove a user-installed plugin / 卸载插件")
 def plugin_remove(
     plugin_id: str = typer.Argument(..., autocompletion=complete_plugin_id),
@@ -123,15 +146,8 @@ def plugin_remove(
 
 def toggle(plugin_id: str, enabled: bool) -> None:
     with cli_errors():
-        cat = get_catalog()
-        spec = cat.get_plugin(plugin_id).manifest.service
-        if not spec or not spec.switchable:
-            raise typer.BadParameter("Not a switchable service / 此插件不支持启停")
-        with cat.open_service(plugin_id, Path.cwd()) as host:
-            service = host.provider
-            if not enabled or not service.enabled():
-                service.switch(enabled)
-            typer.echo(f"{plugin_id} {'ON' if service.enabled() else 'OFF'}")
+        active = set_enabled(get_catalog(), plugin_id, enabled)
+        typer.echo(f"{plugin_id} {'ON' if active else 'OFF'}")
 
 
 @app.command("enable")

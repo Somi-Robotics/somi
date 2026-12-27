@@ -111,7 +111,7 @@ def test_gl_backend_status_per_platform(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_tui_copy_text_darwin_pbcopy_and_windows_clip(monkeypatch: pytest.MonkeyPatch) -> None:
-    from somi.cli import tui as tui_mod
+    from somi.plugins.tui import app as tui_mod
 
     copied: list[str] = []
     runs: list[tuple[list[str], bytes]] = []

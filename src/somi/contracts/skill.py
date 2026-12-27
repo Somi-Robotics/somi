@@ -87,3 +87,12 @@ class DerivedRecipe(BaseModel):
     source: ExperienceRef
     source_runs: frozenset[str] = Field(min_length=3)
     author: str
+
+
+class SpeedAdvice(BaseModel):
+    """Snapshot recommendation. Only the host may authorize motion."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    speed: float
+    runs: tuple[str, ...] = ()
+    median_m: float | None = Field(default=None, ge=0)

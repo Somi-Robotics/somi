@@ -5,6 +5,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Local Somi Studio for dual-arm simulation with an interactive MuJoCo view,
+  sensor charts, streaming replies, task controls and read-only workspace inspection.
+- Discoverable interface plugins with lifecycle management for Studio and the TUI.
 - Plugin service lifecycle, isolated service execution and runtime events forwarded through SomiBus.
 - Optional idle review and body performance history with simulation-only speed adjustment.
 - Offline `somi benchmark run history_speed` trials comparing nominal, adaptive and fixed slow motion.
@@ -17,6 +20,8 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - Task journals, action receipts, leases, local evidence and supervised peer pauses.
 
 ### Changed
+- Moved the TUI into an optional interface plugin and the simulation speed policy
+  into the body history provider.
 - Dual handover v3 bounds final responses by the original turn budget and separates
   lesson retrieval, grip confirmation and paired physical outcomes.
 - Breaking Python import change. Use somi.sdk for runtime, session and driver

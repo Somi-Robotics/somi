@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Somi Studio</title>
+        <link rel="stylesheet" href="/studio.css" />
+    </head>
+    <body>
+        <header>
+            <button id="fold" title="切换导航" aria-label="切换导航">◧</button
+            ><button id="brand"><b class="logo">S</b> Somi Studio</button
+            ><button id="path" class="wide"></button><span class="fill"></span
+            ><span id="connection">正在连接</span>
+            <details class="pop">
+                <summary>布局</summary>
+                <div>
+                    <button id="hideChat">切换对话栏</button
+                    ><button id="reset">恢复默认比例</button
+                    ><button id="resetViews">重置视图</button
+                    ><small>拖动分隔线，双击复位</small>
+                </div>
+            </details>
+        </header>
+        <main>
+            <nav>
+                <div id="library">
+                    <div id="libraryTabs" role="tablist" aria-label="导航">
+                        <button
+                            role="tab"
+                            id="chatsTab"
+                            class="on"
+                            aria-selected="true"
+                            aria-controls="chats"
+                        >
+                            会话
+                        </button>
+                        <button
+                            role="tab"
+                            id="workTab"
+                            aria-selected="false"
+                            aria-controls="work"
+                            tabindex="-1"
+                        >
+                            工作空间
+                        </button>
+                    </div>
+                    <div
+                        id="work"
+                        role="tabpanel"
+                        aria-labelledby="workTab"
+                        hidden
+                    >
+                        <div id="inspector" hidden></div>
+                        <div id="memoryNav">
+                            <button id="workspace">
+                                <span
+                                    ><b id="space">当前空间</b
+                                    ><small id="sceneLabel"></small
+                                ></span>
+                            </button>
+                            <small>经验与记忆</small>
+                            <button data-page="experience">经验库</button>
+                            <button data-page="pending">待审核</button>
+                            <button data-page="caches">轨迹缓存</button>
+                            <small>运行管理</small>
+                            <button id="plugins">
+                                插件目录<span id="pluginCount"></span>
+                            </button>
+                            <button data-page="guard">安全约束</button>
+                            <button id="system">系统状态</button>
+                        </div>
+                    </div>
+                    <div id="chats" role="tabpanel" aria-labelledby="chatsTab">
+                        <button id="new">＋　新建会话</button
+                        ><input
+                            id="query"
+                            placeholder="搜索会话"
+                            aria-label="搜索会话"
+                        />
+                        <div id="history"></div>
+                    </div>
+                </div>
+                <div class="split horizontal" id="lower"></div>
+                <article id="info">
+                    <div class="bar">
+                        <button id="bots">机器人</button
+                        ><button id="logs">事件</button
+                        ><span class="fill"></span><small id="count"></small
+                        ><input
+                            id="search"
+                            placeholder="查找机器人…"
+                            aria-label="查找机器人"
+                        />
+                    </div>
+                    <div id="rows"></div>
+                </article>
+            </nav>
+            <div class="split" id="left"></div>
+            <aside>
+                <div class="bar">
+                    <b id="name">新会话</b><span class="fill"></span>
+                    <details class="pop">
+                        <summary>会话</summary>
+                        <div>
+                            <button id="rename">重命名</button
+                            ><button id="copy">复制会话</button
+                            ><small>会话共享当前物理世界，任务独立执行。</small>
+                        </div>
+                    </details>
+                </div>
+                <form id="edit" hidden>
+                    <input
+                        maxlength="36"
+                        aria-label="会话名称"
+                        required
+                    /><button>保存</button>
+                </form>
+                <div id="messages" aria-live="polite"></div>
+                <form id="form">
+                    <div id="menu" hidden></div>
+                    <textarea
+                        rows="3"
+                        maxlength="4000"
+                        placeholder="输入任务，或用 / 查看本地指令"
+                        aria-label="输入任务"
+                    ></textarea>
+                    <div class="bar">
+                        <button type="button" id="help">/　指令</button
+                        ><small id="model"></small><span class="fill"></span
+                        ><button
+                            id="send"
+                            class="primary"
+                            aria-label="发送"
+                            disabled
+                        >
+                            ↑
+                        </button>
+                    </div>
+                </form>
+                <small id="note" role="status"></small>
+            </aside>
+            <div class="split" id="right"></div>
+            <section>
+                <article id="view">
+                    <div class="bar">
+                        <b>仿真视图</b><small id="clock"></small
+                        ><span class="fill"></span>
+                        <details class="pop">
+                            <summary id="current">全景</summary>
+                            <div id="sources"></div>
+                        </details>
+                        <button id="homeView" title="恢复默认全景">复位</button
+                        ><button id="zoom" aria-label="放大或还原"></button>
+                    </div>
+                    <figure id="hero"></figure>
+                </article>
+                <div class="split horizontal" id="upper"></div>
+                <article id="video">
+                    <div class="bar">
+                        <b>传感器与状态</b><small id="total"></small
+                        ><span class="fill"></span>
+                        <details class="pop">
+                            <summary>＋ 自定义</summary>
+                            <div id="custom"></div>
+                        </details>
+                    </div>
+                    <div id="panels"></div>
+                </article>
+            </section>
+        </main>
+        <footer>
+            <small id="mode">未连接</small><span class="fill"></span
+            ><small class="wide" id="status"></small
+            ><button id="release" hidden>释放接管</button
+            ><button id="resume" hidden>恢复</button
+            ><button id="takeover" disabled>接管全部</button>
+        </footer>
+        <section id="access" hidden>
+            <form id="pair" autocomplete="off">
+                <b class="logo">S</b> Somi Studio
+                <h1>连接本地工作台</h1>
+                <p id="reason" role="alert"></p>
+                <p>
+                    从运行 <code>somi studio</code> 的终端复制完整链接，包含 #
+                    后的访问凭据。请勿分享此链接。
+                </p>
+                <label for="privateLink">本次启动的私密链接</label>
+                <input
+                    id="privateLink"
+                    type="password"
+                    autocomplete="off"
+                    required
+                    placeholder="http://127.0.0.1:8765/#…"
+                />
+                <button type="submit">连接工作台</button>
+            </form>
+        </section>
+        <script src="/studio.js"></script>
+    </body>
+</html>

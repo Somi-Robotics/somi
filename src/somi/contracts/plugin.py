@@ -123,7 +123,7 @@ class PluginManifest(BaseModel):
     sdk_api: Literal["somi.sdk/v1"] = "somi.sdk/v1"
     schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    kind: Literal["driver", "capability", "scene", "bundle", "service"]
+    kind: Literal["driver", "capability", "scene", "bundle", "service", "interface"]
     version: str
     name: str
     summary: str = ""
@@ -139,7 +139,7 @@ class PluginManifest(BaseModel):
 
     @model_validator(mode="after")
     def check_service(self) -> PluginManifest:
-        if (self.kind == "service") != (self.service is not None):
+        if (self.kind in {"interface", "service"}) != (self.service is not None):
             raise ValueError("Service kind requires a service contribution")
         if self.service and (
             self.robots or self.scenes or self.capabilities or self.commands or self.demos

@@ -10,12 +10,12 @@ from typer.testing import CliRunner
 
 from somi import i18n
 from somi.cli.main import app
-from somi.cli.tui import SomiTUI
 from somi.contracts.brain import BrainConfig
 from somi.core.extensions.catalog import RegisteredDemo
 from somi.core.models import effective_model
 from somi.core.runtime import SomiRuntime
 from somi.core.session import SomiSession
+from somi.plugins.tui.app import SomiTUI
 
 runner = CliRunner()
 

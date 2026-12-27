@@ -28,7 +28,11 @@ def test_services_are_discovered_but_not_granted_to_external_code(tmp_path, monk
     for command, enabled in [("enable", True), ("disable", False)]:
         assert runner.invoke(app, ["plugin", command, "sleep"]).exit_code == 0
         assert cat.service("sleep").enabled() == enabled
-    assert runner.invoke(app, ["plugin", "enable", "body_history"]).exit_code == 2
+    for name in ("body_history", "tui"):
+        assert runner.invoke(app, ["plugin", "disable", name]).exit_code == 0
+        with pytest.raises(ConfigError, match="disabled"), cat.open_service(name, tmp_path):
+            pass
+        assert runner.invoke(app, ["plugin", "enable", name]).exit_code == 0
 
 
 def test_bounded_subscription_filters_independently():
@@ -227,3 +231,31 @@ def test_external_real_isolation(external_service):
     )
     with cat.open_service("count_local", space) as session:
         assert session.call("count", {"values": [1, 2]}) == dict(n=2, visible=False, host=False)
+
+
+def test_interface_gate_before_robot_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOMI_HOME", str(tmp_path))
+    runner = CliRunner()
+    cat = PluginCatalog.discover()
+    reg = cat.get_plugin("tui")
+    assert reg.manifest.kind == "interface"
+    assert runner.invoke(app, ["plugin", "doctor", "tui"]).exit_code == 0
+    assert runner.invoke(app, ["plugin", "disable", "tui"]).exit_code == 0
+    monkeypatch.setattr(SomiRuntime, "build", lambda **kw: pytest.fail("unexpected startup"))
+    result = runner.invoke(app, ["tui", "--body", "cartesian"])
+    assert result.exit_code == 2 and "plugin enable tui" in result.output
+    external = PluginCatalog([RegisteredPlugin(reg.manifest, tmp_path, "user")])
+    with pytest.raises(ConfigError, match="built-in"):
+        external.open_interface("tui", tmp_path)
+
+
+def test_service_disabled_does_not_grant_on_enable(external_service):
+    from somi.core.extensions.services import set_enabled
+
+    cat, space = external_service
+    assert not set_enabled(cat, "count_local", False)
+    with pytest.raises(ConfigError, match="disabled"), cat.open_service("count_local", space):
+        pass
+    assert set_enabled(cat, "count_local", True)
+    with pytest.raises(ConfigError, match="grant"), cat.open_service("count_local", space):
+        pass

@@ -527,3 +527,24 @@ def test_history_speed_policy_uses_matched_runs(rt):
         for e in rt.audit.read_all()
         if e.event_type == "tool_call" and e.tool in ("check_reachability", "move_to_pose")
     )
+
+
+def test_speed_provider_cannot_raise_approved_speed(rt, monkeypatch):
+    from somi.contracts.skill import SpeedAdvice
+    from somi.plugins.body_history import BodyHistory
+
+    install(rt)
+    skill = rt.skills.current("shift").model_copy(update={"revision": 3, "history_speed": True})
+    rt.skills.propose(skill, "fixture")
+    rt.skills.verify(
+        "shift", 3, reviewer="check", validate=lambda s: ("validation", Evaluation("passed"))
+    )
+    rt.skills.activate("shift", 3)
+    monkeypatch.setattr(
+        BodyHistory, "speed_policy", lambda *args: lambda target: SpeedAdvice(speed=0.4)
+    )
+    with pytest.raises(PluginError, match="approved limits"):
+        rt.controller.move(
+            "shift", (0.01, 0.0, 0.0), ids=rt.identity.new_run(), payload="empty", calibration="sim"
+        )
+    assert not any(e.tool == "move_to_pose" for e in rt.audit.read_all())

@@ -1,0 +1,158 @@
+"""Exercise the browser transport without a display, network or model key."""
+
+from io import BytesIO
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+
+from somi.core.extensions.catalog import PluginCatalog
+from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
+from somi.plugins.studio.server import Handler, Studio
+
+pytestmark = pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets missing")
+
+
+@pytest.fixture
+def ui(tmp_path):
+    pair = build_dual_vx300s_runtimes(tmp_path / "vault")
+    session = handover_session(pair, None)
+    app = Studio(session, pair.world, PluginCatalog.discover(), "default", None)
+    try:
+        yield app
+    finally:
+        app.close()
+        session.close()
+
+
+def test_writer_and_replay(ui):
+    state = ui.state("a")
+    assert state["writer"] and not ui.state("b")["writer"]
+    cmd = dict(action="task", channel="chat", text="/state", revision=state["revision"])
+    with pytest.raises(ValueError):
+        ui.command("b", cmd)
+    ui.command("a", cmd)
+    ui.job.join(3)
+    assert [m["role"] for m in ui.messages] == ["user", "reply", "reply"]
+    with pytest.raises(ValueError):
+        ui.command("a", cmd)
+    with pytest.raises(ValueError, match="未启用"):
+        ui.command("a", dict(cmd, revision=ui.revision, text="hello"))
+
+
+def test_disconnect_interrupts_both(ui):
+    started = Event()
+
+    def run(text, token, **kwargs):
+        started.set()
+        token.wait(3)
+        return SimpleNamespace(reply="late", completed=True)
+
+    ui.session.brain = SimpleNamespace(run=run, close=lambda: None)
+    ui.model = "test"
+    ui.command(
+        "a", dict(action="task", channel="chat", text="wait", revision=ui.state("a")["revision"])
+    )
+    assert started.wait(2)
+    ui.expires = 0
+    ui.expire()
+    ui.job.join(1)
+    assert not ui.job.is_alive()
+    assert ui.state("b")["manual"]
+    assert all(m.arbiter.human_active for m in ui.session.members.values())
+    assert not any(m["text"] == "late" for m in ui.messages)
+
+
+def test_local_auth(ui):
+    address = "127.0.0.1:8765"
+
+    def request(host=address, origin="http://" + address, key=ui.secret):
+        content = (
+            f"POST /state HTTP/1.0\r\nHost: {host}\r\nOrigin: {origin}\r\n"
+            f"Authorization: Bearer {key}\r\nX-Studio-Tab: tab\r\n"
+            "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+        )
+        out = BytesIO()
+        sock = SimpleNamespace(
+            makefile=lambda *args: BytesIO(content.encode()),
+            sendall=out.write,
+            settimeout=lambda _: None,
+        )
+        Handler(sock, ("127.0.0.1", 1), SimpleNamespace(address=address, studio=ui))
+        return out.getvalue().split()[1]
+
+    assert request(host="invalid") == request(origin="null") == request(key="wrong") == b"403"
+    assert not ui.writer
+    assert request() == b"200"
+
+
+def test_orbit_cache_is_view_specific_and_bounded(ui):
+    frames = ui.frames
+    view = [90, -35, 1.6, 0, 0, 0]
+    assert frames.get("overview", view) is None
+    frames.images[("overview", tuple(view))] = (2, b"first")
+    assert frames.get("overview", view) == (2, b"first")
+    for i in range(30):
+        assert frames.get("overview", [i, *view[1:]]) is None
+    assert len(frames.requested) <= 24
+    assert not frames.images
+    for bad in [[1], [0, 0, 0, 0, 0, 0], [float("nan"), *view[1:]], ["0", *view[1:]]]:
+        with pytest.raises(ValueError):
+            frames.get("overview", bad)
+
+
+def test_signal_metadata_matches_live_values(ui):
+    snapshot = ui.state("tab")
+    for robot in snapshot["robots"].values():
+        for signal in ui.meta["signals"]:
+            assert signal["field"] in robot and signal["unit"]
+    assert len(ui.meta["capabilities"]) == ui.meta["tools"]
+
+
+def test_partial_content_before_completion(ui):
+    started, finish = Event(), Event()
+
+    def run(text, on_event, **kwargs):
+        for kind, part in [("reasoning", "hidden"), ("content", "first"), ("content", " chunk")]:
+            on_event("stream_delta", dict(kind=kind, text=part, turn=1))
+        started.set()
+        finish.wait(3)
+        return SimpleNamespace(reply="first chunk done", completed=True)
+
+    ui.session.brain = SimpleNamespace(run=run, close=lambda: None)
+    ui.model = "test"
+    ui.command(
+        "a", dict(action="task", channel="chat", text="hello", revision=ui.state("a")["revision"])
+    )
+    try:
+        assert started.wait(2)
+        state = ui.state("a")
+        assert state["busy"] and state["partial"] == "first chunk"
+        assert [m["role"] for m in state["messages"]] == ["user"]
+    finally:
+        finish.set()
+        ui.job.join(2)
+    state = ui.state("a")
+    assert not state["busy"] and not state["partial"]
+    assert [m["text"] for m in state["messages"]] == ["hello", "first chunk done"]
+
+
+def test_workspace_scopes_and_pending_review(ui):
+    from somi.plugins.studio.library import library_items
+
+    left, right = ui.session.members.values()
+    engine = right.exp_engine
+    engine.propose(topic="grasping", title="Right grip", lesson="Check the grip first.")
+    pending = library_items(right, "pending")
+    assert any(row["title"] == "Right grip" for row in pending)
+    assert not any(row["title"] == "Right grip" for row in library_items(left, "experience"))
+    topic, entry = next((t, e) for t, e in engine.list_pending() if e.title == "Right grip")
+    engine.approve_entry(topic, entry.entry_id)
+    assert not any(row["title"] == "Right grip" for row in library_items(right, "pending"))
+    assert any(
+        row["title"] == "Right grip" and row["approved"]
+        for row in library_items(right, "experience")
+    )
+    assert library_items(left, "guard")
+    assert library_items(left, "caches") == []

@@ -355,6 +355,12 @@ class PluginCatalog:
                 )
         return cls(found)
 
+    def open_interface(self, plugin_id: str, space: Path) -> ServiceSession:
+        reg = self.get_plugin(plugin_id)
+        if reg.source != "builtin" or reg.manifest.kind != "interface":
+            raise ConfigError("Only built-in interfaces can receive a live session")
+        return self.open_service(plugin_id, space)
+
     def open_service(self, plugin_id: str, space: Path) -> ServiceSession:
         from somi.core.extensions.services import ServiceSession
 
@@ -369,6 +375,9 @@ class PluginCatalog:
             or not reg.plugin_dir.resolve().is_relative_to(BUILTIN_PLUGINS_DIR.resolve())
         ):
             raise ConfigError("Only built-in services can run / 仅支持内置服务")
+        from somi.core.extensions.services import require_enabled
+
+        require_enabled(reg)
         reg.require_dependencies()
         return load_entrypoint(reg.plugin_dir, plugin_id, spec.entrypoint)()
 

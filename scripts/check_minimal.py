@@ -33,6 +33,8 @@ def main() -> None:
         assert StationPose().world_to_local_pos([1, 2, 3]).tolist() == [1, 2, 3]
         assert "mujoco" in PluginCatalog.discover().get_robot("cartesian").status
         assert "handover" in PluginCatalog.discover().benchmarks
+        assert PluginCatalog.discover().get_plugin("tui").missing_modules == ["textual"]
+        assert "somi.plugins.tui.app" not in sys.modules
         install_plugin(scaffold_plugin(root / "source", "minimal_arm"))
         rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", brain_mode="disabled")
         try:
