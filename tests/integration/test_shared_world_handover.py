@@ -548,6 +548,7 @@ def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("operation", ["close", "release"])
+@pytest.mark.usefixtures("require_offscreen_gl")
 def test_lost_receipt_never_replays_gripper(tmp_path: Path, operation: str) -> None:
     from somi.core.tasks import Task
     from somi.plugins.demos.handover import run_scripted_handover
@@ -595,6 +596,7 @@ def test_lost_receipt_never_replays_gripper(tmp_path: Path, operation: str) -> N
         pair.close()
 
 
+@pytest.mark.usefixtures("require_offscreen_gl")
 def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
     from somi.plugins.demos.peer_observation import run
     from somi.plugins.demos.peer_score import REQUIRED_CONTROLS, summarize
