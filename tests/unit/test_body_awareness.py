@@ -3,13 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from somi.arbiter import Arbiter
-from somi.audit import AuditLogger
-from somi.brain import BrainConfig, OpenAIBrain
-from somi.guard import Charter, Guard
-from somi.hal import BodyProfile, MuJoCoArm6DOFBackend, MuJoCoTabletopBackend
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.contracts.body import BodyProfile
+from somi.contracts.brain import BrainConfig
+from somi.core.audit import AuditLogger
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.brains.openai_brain import OpenAIBrain
+from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CART_BODY = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"

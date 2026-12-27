@@ -1,7 +1,4 @@
-"""Stable foundations shared by every Somi module.
-
-``somi.core`` must not import any other ``somi`` subpackage.
-"""
+"""Runtime foundations and host services."""
 
 from somi.core.errors import (
     ConfigError,

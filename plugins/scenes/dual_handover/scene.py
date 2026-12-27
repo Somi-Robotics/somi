@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from somi.core.errors import ConfigError
+from somi.core.runtime import scene_space
 from somi.core.workspace import env_file
-from somi.hal.dual_vx300s_scene import build_dual_vx300s_runtimes, handover_session
-from somi.runtime import scene_space
+from somi.plugins.brains.factory import resolve_brain_config
+from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
 
 
 def build_session(
@@ -23,13 +24,13 @@ def build_session(
 ) -> tuple[Any, Any]:
     if not vision:
         raise ConfigError("Scene 'dual_handover' requires vision mode enabled")
+    config = resolve_brain_config("auto", dotenv_path or env_file(), max_turns)
     pair = build_dual_vx300s_runtimes(
         space_dir,
         gui=gui,
         max_turns=max_turns,
         dotenv_path=dotenv_path or env_file(),
     )
-    config = pair.arm_left.brain_config
     try:
         session = handover_session(pair, config)
     except BaseException:
@@ -91,7 +92,7 @@ def run_demo(
     space: Path | None = None,
     **_: Any,
 ) -> int:
-    from somi.demos import handover as mod
+    from somi.plugins.demos import handover as mod
 
     space_dir = scene_space("dual_handover", space)
     pair = build_dual_vx300s_runtimes(
@@ -130,6 +131,23 @@ def run_demo(
 
 
 def benchmark(**kwargs: Any) -> int:
-    from somi.demos.benchmark import run_benchmark
+    from somi.plugins.demos.benchmark import run_benchmark
 
     return run_benchmark(**kwargs)
+
+
+def peer_observation(**kwargs: Any) -> int:
+    from somi.core.workspace import home
+    from somi.plugins.demos.peer_observation import run
+
+    kwargs.setdefault("output", home() / "benchmarks" / "peer_observation")
+    return run(**kwargs)
+
+
+def local_handover(**kwargs: Any) -> int:
+    from somi.core.workspace import home
+    from somi.plugins.demos.platform_benchmark import run
+
+    kwargs.setdefault("fixed", True)
+    kwargs.setdefault("output", home() / "benchmarks" / "local_handover")
+    return run(**kwargs)

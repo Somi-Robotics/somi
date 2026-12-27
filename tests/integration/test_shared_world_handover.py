@@ -14,7 +14,8 @@ import mujoco
 import pytest
 
 from somi.core.errors import GuardRejectionError, PluginError
-from somi.hal.dual_vx300s_scene import (
+from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
     RED_CUBE_INIT_WORLD,
@@ -22,7 +23,6 @@ from somi.hal.dual_vx300s_scene import (
     TRAY_CENTER_WORLD,
     build_dual_vx300s_runtimes,
 )
-from somi.hal.vx300s_backend import VX300S_VENDOR_XML
 
 pytestmark = pytest.mark.skipif(
     not VX300S_VENDOR_XML.exists(),
@@ -173,7 +173,7 @@ def test_dual_vx300s_midair_physical_handover_end_to_end(
         sys.path.insert(0, examples_dir)
     from dual_vx300s_handover import run_scripted_handover
 
-    from somi.demos.handover_score import HandoverJudge
+    from somi.plugins.demos.handover_score import HandoverJudge
 
     session = build_dual_vx300s_runtimes(tmp_path / "vault")
     try:
@@ -258,8 +258,8 @@ def test_shared_session_prompt_tools_and_run_binding(tmp_path: Path, monkeypatch
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from somi.brain import BrainConfig
-    from somi.hal.dual_vx300s_scene import handover_session
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -309,9 +309,9 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from somi.brain import BrainConfig
     from somi.cli.tui import SomiTUI
-    from somi.hal.dual_vx300s_scene import handover_session
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -472,7 +472,7 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
     from somi.cli.main import app
-    from somi.memory.experience_engine import KnowledgeEntry, TopicDocument
+    from somi.contracts.knowledge import KnowledgeEntry, TopicDocument
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("SOMI_LLM_API_KEY", "fake-key")
@@ -483,11 +483,24 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     create.side_effect = lambda **kwargs: iter(
         [
             SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="完成"))]),
-            SimpleNamespace(choices=[], usage=SimpleNamespace(total_tokens=27)),
+            SimpleNamespace(
+                choices=[],
+                usage=SimpleNamespace(total_tokens=27, prompt_tokens=20, completion_tokens=7),
+            ),
         ]
     )
     space = tmp_path / "source"
-    args = ["demo", "test", "dual_handover", "--compare", "--space", str(space), "--model", "flash"]
+    args = [
+        "demo",
+        "test",
+        "dual_handover",
+        "--compact-history",
+        "--compare",
+        "--space",
+        str(space),
+        "--model",
+        "flash",
+    ]
     runner = CliRunner()
     assert runner.invoke(app, args).exit_code == 2
     assert not create.called
@@ -512,7 +525,206 @@ def test_paired_benchmark_rejects_false_completion(tmp_path, monkeypatch):
     for row in (a, b):
         assert row["model_completed"] and not row["passed"]
         assert "midair" in row["failed"] and row["tokens"] == 27
+        metrics = row["context_by_turn"]["1"]
+        assert metrics["prompt_tokens"] == 20 and metrics["tools_bytes"] > 0
+        assert metrics["tool_results_bytes"] == 0 and "prompt_cache_hit_tokens" not in metrics
     assert not (path.parent / a["case"] / rel).exists()
     notes = (path.parent / b["case"] / rel).read_text(encoding="utf-8")
     assert "approved-tip" in notes and "pending-tip" not in notes
     assert source.read_text(encoding="utf-8") == content
+
+
+def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatch):
+    from somi.plugins.demos import benchmark
+
+    monkeypatch.setattr(benchmark, "run_scripted_handover", lambda pair: None)
+    row = benchmark.trial(tmp_path / "case", benchmark.HandoverLayout(), None, {}, evaluator=None)
+    assert row["status"] == "unverified" and row["physical_pass"] is None and not row["passed"]
+    stats = benchmark.summary(
+        [dict(row, seed=1, group="blank"), dict(row, seed=1, group="reviewed")]
+    )
+    assert stats["blank"]["physical_rate"] is None
+    assert stats["blank"]["unverified"] == 1 and stats["paired"]["count"] == 0
+
+
+@pytest.mark.parametrize("operation", ["close", "release"])
+@pytest.mark.usefixtures("require_offscreen_gl")
+def test_lost_receipt_never_replays_gripper(tmp_path: Path, operation: str) -> None:
+    from somi.core.tasks import Task
+    from somi.plugins.demos.handover import run_scripted_handover
+
+    pair = build_dual_vx300s_runtimes(tmp_path)
+    ids = pair.arm_left.identity.new_run()
+    task = Task(tmp_path / "audit", ids)
+    key = ids.run_id + "-" + operation
+    arrived, deliver = Event(), Event()
+
+    def delay(message):
+        if message.payload.get("action_id") == key:
+            arrived.set()
+            deliver.wait(5)
+
+    pair.bus.subscribe("*tool_call", delay)
+    try:
+        with pytest.raises(PluginError, match="outcome unknown"):
+            run_scripted_handover(pair, task_id=ids.task_id, journal=task, receipt_timeout_s=0.5)
+        assert arrived.wait(2)
+        assert pair.bus.action_status(key)["status"] == "pending"
+        assert task.state == "interrupted"
+        restarted = Task(tmp_path / "audit", ids, recover=True)
+        assert restarted.pending()["action_id"] == key
+        assert restarted.completed_steps() == ({"dual"} if operation == "release" else set())
+        before = pair.world.tick
+        with pytest.raises(ValueError, match="fresh"):
+            run_scripted_handover(pair, task_id=ids.task_id, journal=restarted)
+        assert before == pair.world.tick
+        for arm in (pair.arm_left, pair.arm_right):
+            state = arm.arbiter.dispatch("get_body_state", {})
+            expected = None if operation == "release" and arm is pair.arm_left else "red_cube"
+            assert state["gripper"]["holding_object"] == expected
+        with pytest.raises(GuardRejectionError):
+            pair.bus.leases.acquire("next", {"zone/handover": "exclusive"}, 10000)
+        deliver.set()
+        for _ in range(100):
+            if pair.bus.action_status(key)["status"] == "received":
+                break
+            time.sleep(0.01)
+        assert pair.bus.action_status(key)["response"]["ok"]
+        assert task.state == "interrupted"
+    finally:
+        deliver.set()
+        pair.close()
+
+
+@pytest.mark.usefixtures("require_offscreen_gl")
+def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
+    from somi.plugins.demos.peer_observation import run
+    from somi.plugins.demos.peer_score import REQUIRED_CONTROLS, summarize
+
+    assert run(output=tmp_path, fixed=True) == 0
+    report = json.loads(next(tmp_path.glob("peer-*/report.json")).read_text())
+    assert report["summary"]["valid"] == 3
+    assert not report["summary"]["false_accepts"]
+    rows = report["rows"]
+    for row in rows:
+        assert set(row["controls"]) == REQUIRED_CONTROLS
+        assert row["measurement"]["sensor"] == "wrist_cam"
+        assert row["measurement"]["tick"] == row["body"]["tick"]
+        assert row["measurement"]["run_id"] == row["ids"]["run_id"]
+        assert row["errors"]["biased_fused"]["mm"] < row["errors"]["biased"]["mm"]
+        assert row["errors"]["peer"]["mm"] < 10
+        assert row["errors"]["peer"]["deg"] < 5
+    assert not summarize(rows, 15)["passed"]
+    rows[0]["controls"]["expired"] = "accepted"
+    assert not summarize(rows, 3)["passed"]
+    del rows[0]["controls"]["expired"]
+    assert not summarize(rows, 3)["passed"]
+    for arm in ("arm_left", "arm_right"):
+        audit = next(tmp_path.glob(f"peer-*/0/{arm}/audit/*.jsonl"))
+        log = _read_audit_events(audit)
+        assert not any(e.get("tool") == "get_scene_objects" for e in log)
+        if arm == "arm_right":
+            assert not any(e.get("tool") == "detect_objects_vision" for e in log)
+
+
+def test_independent_benchmark_rates():
+    from somi.plugins.demos.benchmark import read_claim, summary
+
+    assert read_claim('{"goal": true}') is True
+    assert read_claim('{"goal": false}') is False
+    for raw in ('{"goal":false,"goal":true}', '{"goal":1}', "done", "[]", "{}"):
+        assert read_claim(raw) is None
+
+    def row(goal, passed, claim):
+        return dict(
+            group="test",
+            physical_pass=goal,
+            passed=passed,
+            model_claim=claim,
+            false_success=not goal if claim and goal is not None else None,
+            failed=[],
+            checks={"on_tray": False},
+            elapsed_s=0,
+            turns=1,
+            tokens=None,
+            xy_mm=None,
+            yaw_deg=None,
+            experience_queries=0,
+        )
+
+    stats = summary(
+        [
+            row(True, True, True),
+            row(True, False, None),
+            row(False, False, True),
+            row(None, False, True),
+        ]
+    )["test"]
+    assert stats["goal_rate"] == 0.5 and stats["process_rate"] == 0.25
+    assert stats["unknown_rate"] == 0.25 and stats["verified_runs"] == 3
+    assert stats["false_success_rate"] == 0.5 and stats["judged_success_claims"] == 2
+    assert stats["unjudged_success_claims"] == 1
+
+
+def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, require_offscreen_gl):
+    from somi.contracts import RecoverySnapshot, Subgoal, TaskPlan
+    from somi.core.tasks import Task
+    from somi.core.timeline import CLOCK_DOMAIN
+
+    pair = build_dual_vx300s_runtimes(tmp_path / "lab")
+    try:
+        arm = pair.arm_left
+        ids = arm.identity.new_run()
+        journal = Task(tmp_path, ids)
+        journal.propose(
+            TaskPlan(
+                version="pick1",
+                objective="pick",
+                steps=(Subgoal(key="pick", owner="arm_left", target="hold block"),),
+            )
+        )
+
+        def scan():
+            return arm.arbiter.dispatch("detect_objects_vision", {"camera": "top_cam"})["objects"][
+                "red_cube"
+            ]["pos_m"]
+
+        initial = scan()
+        journal.checkpoint("target", xyz=initial)
+        journal.interrupt("operator")
+        arm.arbiter.takeover("relocate")
+        # Test fixture alone writes the simulation state. Recovery sees RGB-D only.
+        pair.world.data.joint("red_cube_joint").qpos[0] += 0.08
+        mujoco.mj_forward(pair.world.model, pair.world.data)
+        arm.arbiter.release()
+        restored = Task(tmp_path, ids, recover=True)
+        positions = {}
+
+        def observe():
+            pos = scan()
+            state = arm.arbiter.dispatch("get_body_state", {})
+            assert not state["gripper"]["holding_object"]
+            positions[state["action_id"]] = pos
+            return RecoverySnapshot(
+                task_id=ids.task_id,
+                run_id=ids.run_id,
+                world_id=ids.world_id,
+                version="pick1",
+                domain=CLOCK_DOMAIN,
+                sampled_ns=state["sampled_ns"],
+                held_by=(),
+                reserved_by=(),
+                observation_ids=(state["action_id"],),
+            )
+
+        tick = pair.world.tick
+        with pytest.raises(ValueError, match="rejected"):
+            restored.inspect_restart(
+                observe,
+                lambda s: math.dist(positions[s.observation_ids[0]], initial) < 0.01,
+                max_age_ns=10**9,
+            )
+        assert math.dist(next(iter(positions.values())), initial) > 0.06
+        assert restored.state == "interrupted" and pair.world.tick == tick
+    finally:
+        pair.close()

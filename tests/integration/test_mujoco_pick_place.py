@@ -6,12 +6,12 @@ from typing import Any
 
 import pytest
 
-from somi.audit import AuditLogger
 from somi.core import GuardRejectionError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoTabletopBackend
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.audit import AuditLogger
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"

@@ -6,7 +6,7 @@ import sys
 import time
 from typing import Any
 
-from somi.resources import RELAY_DIR, VENDOR_DIR
+from somi.core.resources import RELAY_DIR, VENDOR_DIR
 
 
 def _import_assemble() -> Any:
@@ -53,7 +53,7 @@ def launch(
         return 0
     model, data = assemble.load(parked=parked, travel=drive, quality=quality)
     if gui:
-        from somi.hal.viewer_support import launch_passive_viewer
+        from somi.plugins.mujoco.viewer_support import launch_passive_viewer
 
         with launch_passive_viewer(model, data) as viewer:
             with viewer.lock():

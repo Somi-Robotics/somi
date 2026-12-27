@@ -8,8 +8,8 @@ import typer
 from rich.table import Table
 
 from somi import i18n
-from somi.brain import BrainConfig
 from somi.cli.context import cli_errors, console
+from somi.contracts.brain import BrainConfig
 from somi.core.models import (
     aliases,
     complete_model,

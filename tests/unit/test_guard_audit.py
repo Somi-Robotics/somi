@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from somi.audit import AuditLogger
 from somi.core import GuardRejectionError
-from somi.guard import AxisLimit, Charter, ForbiddenZone, Guard, WorkspaceBounds
-from somi.resources import TEMPLATE_DIR
+from somi.core.audit import AuditLogger
+from somi.core.resources import TEMPLATE_DIR
+from somi.safety.guard import AxisLimit, Charter, ForbiddenZone, Guard, WorkspaceBounds
 
 TEMPLATE_CHARTER = TEMPLATE_DIR / "charter.yaml"
 
@@ -84,7 +84,7 @@ def test_concurrent_audit_appends_and_snapshots(tmp_path: Path) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from somi.audit import AuditEvent
+    from somi.core.audit import AuditEvent
 
     path = tmp_path / "shared.jsonl"
     readers = AuditLogger(path)

@@ -10,9 +10,9 @@ import typer
 from rich.console import Console
 
 from somi import i18n
-from somi.assets.menagerie import list_asset_ids
+from somi.core.assets.menagerie import list_asset_ids
 from somi.core.errors import SomiError
-from somi.plugins.catalog import PluginCatalog
+from somi.core.extensions.catalog import PluginCatalog
 
 console = Console()
 
@@ -26,6 +26,13 @@ def cli_errors() -> Iterator[None]:
     """Render ``SomiError`` consistently across every ``somi`` subcommand."""
     try:
         yield
+    except ModuleNotFoundError as exc:
+        extras = {"mujoco": "mujoco", "textual": "tui", "openai": "llm"}
+        extra = extras.get(exc.name or "")
+        if extra is None:
+            raise
+        console.print(f'Missing / 缺少 {exc.name}: pip install "somi[{extra}]"', markup=False)
+        raise typer.Exit(code=2) from exc
     except OSError as exc:
         console.print(str(exc), style="red", markup=False)
         raise typer.Exit(code=2) from exc

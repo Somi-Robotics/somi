@@ -8,4 +8,5 @@ capabilities:
   - id: vision_tabletop
     interface: interface.yaml
     builtin_kind: vision
+    entrypoint: somi.plugins.perception:build
     summary: Detect tabletop and mid-air objects purely from RGB-D camera pixels

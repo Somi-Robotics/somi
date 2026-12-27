@@ -1,4 +1,5 @@
 schema: somi.plugin/v1
+requires_modules: [mujoco]
 id: scene_dual_handover
 kind: scene
 version: 0.1.0
@@ -25,3 +26,17 @@ demos:
     entrypoint: scene.py:run_demo
     benchmark_entrypoint: scene.py:benchmark
     summary: Scripted or LLM dual-arm pure-vision mid-air block handover
+  - id: peer_observation
+    robots: 2
+    supports_llm: false
+    assets: [vx300s]
+    entrypoint: scene.py:peer_observation
+    benchmark_entrypoint: scene.py:peer_observation
+    summary: Compare right gripper feedback with a left wrist RGB-D observation / 左腕观测右夹爪
+  - id: local_handover
+    robots: 2
+    supports_llm: false
+    assets: [vx300s]
+    entrypoint: scene.py:local_handover
+    benchmark_entrypoint: scene.py:local_handover
+    summary: Sequential transfer via a locally observed platform / 局部平台顺序交接

@@ -9,9 +9,9 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, console
+from somi.core.memory import ExperienceEngine
+from somi.core.runtime import handle_review_command
 from somi.core.workspace import resolve_space
-from somi.memory import ExperienceEngine
-from somi.runtime import handle_review_command
 
 app = typer.Typer(no_args_is_help=True, help="Experience knowledge / 经验管理")
 

@@ -40,7 +40,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", choices=("vx300s", "g1", "all"), default="all")
     model = parser.parse_args().model
     try:
-        from somi.assets.menagerie import fetch_assets
+        from somi.core.assets.menagerie import fetch_assets
 
         files = fetch_assets(model)
     except ImportError:

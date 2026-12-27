@@ -4,7 +4,18 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- Reviewed motion recipes linked to live experience revisions, holdout validation and revocation.
+- Read-only hardware telemetry bindings and fault injection tests.
+- Discoverable CLI and TUI extension commands with explicit grants and optional Linux namespace isolation.
+- Dual-arm RGB-D grasp planning from measured block and jaw geometry with sustained contact checks.
+- Task journals, action receipts, leases, local evidence and supervised peer pauses.
+
 ### Changed
+- Breaking Python import change. Use somi.sdk for runtime, session and driver
+  entry points and somi.contracts for shared types. Removed the HAL shims
+  and moved safety, host services and provider implementations into their
+  own packages. Dispatch visual detection through the runtime arbiter.
 - Human takeover cancels pending motion and planning. Use `/takeover` before `/nudge`.
   Releasing control does not resume the interrupted task.
 - Task control now tracks separate `task_id`, `run_id`, and `action_id` lifecycles so human
