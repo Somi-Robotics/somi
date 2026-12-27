@@ -275,3 +275,24 @@ sample:
 from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
 from somi.sdk import ManagedCapability, RobotBackend, SomiRuntime, SomiSession
 ```
+
+## 运行时接入与验收边界
+
+第三方接入使用 `somi.sdk` 和 `somi.contracts`。运行 `somi plugin create calc --dir plugins-local` 可查看驱动骨架。无状态命令在插件清单的顶层声明，例如
+
+```yaml
+commands:
+  - {id: double, capability: calc, tool: twice, zh: 数值翻倍, en: Double value}
+```
+
+插件需要另行提供同包的自定义能力 `calc`，声明 `permissions: []` 并在接口中注册只读工具 `twice`。通过 `somi ext list`、`somi ext calc double --help` 查看帮助。工作区的 `plugin_grants.yaml` 按能力 ID 显式授权，例如
+
+```yaml
+calc: {plugin: calc, version: "1", permissions: [], execution: isolated}
+```
+
+版本与清单一致后可用 `somi ext calc double --args '{"n":3}'` 或 TUI 的 `/ext calc double {"n":3}`。完整样例见 [命令测试](../../../tests/integration/test_ext.py)。Linux 的 isolated 模式依赖 bubblewrap、用户命名空间和系统 Python，仅挂入只读系统目录、工作进程代码和单文件插件，使用独立网络命名空间。不可用时拒绝执行。process 模式仅隔离进程并限制资源，仍有宿主文件与网络访问能力。驱动和任意原生扩展仍要求信任。
+
+`runtime.skills.derive` 只接收本体适用、人工批准并有至少三次不同成功运行的经验版本。导入候选后须另人复核、用独立运行验证并显式激活。运行时重新检查来源。反例降级后停用，恢复需显式选择有效版本。会话重启不继承执行授权。见[控制测试](../../../tests/integration/test_runtime_control.py)。
+
+硬件配置仅开放只读调试。宿主通过 `backend_override` 注入 `TelemetryBackend` 和可信的非阻塞 `HardwareReader`。样本采用宿主单调时间，要求驱动未使能、联锁正常，并核对启动会话、关节数、序号和时效。故障锁定后须检查并重建会话。软件停止仅关闭本地读取通道。真机执行、物理急停与设备看门狗均未实机验证。见[故障测试](../../../tests/integration/test_telemetry.py)。

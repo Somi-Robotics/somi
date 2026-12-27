@@ -65,3 +65,24 @@ class CalibrationCandidate(BaseModel):
     profile: PerformanceKey
     source_runs: frozenset[str] = Field(min_length=1)
     measured_minus_target_m: XYZ
+
+
+class ExperienceRef(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", str_strip_whitespace=True, str_min_length=1
+    )
+    topic: str
+    entry_id: str
+    revision: int = Field(gt=0)
+
+
+class DerivedRecipe(BaseModel):
+    """Portable proposal only. No execution authority survives import."""
+
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", str_strip_whitespace=True, str_min_length=1
+    )
+    skill: MotionSkill
+    source: ExperienceRef
+    source_runs: frozenset[str] = Field(min_length=3)
+    author: str

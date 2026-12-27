@@ -23,6 +23,7 @@ from somi.core.extensions.lifecycle import ManagedCapability
 from somi.core.extensions.permissions import CapabilityHost, authorize, load_grants
 from somi.core.extensions.process import process_handlers
 from somi.core.files import atomic_write
+from somi.core.hardware import TelemetryBackend
 from somi.core.identity import IdentityScope, MountPose, RobotIdentity
 from somi.core.leases import Leases
 from somi.core.lifecycle import startup
@@ -66,7 +67,9 @@ class SomiRuntime:
     _closed: bool = field(default=False, init=False)
     _plugins: dict[str, tuple[str, set[str], ExitStack]] = field(default_factory=dict, init=False)
 
-    skills: Skills = field(default_factory=Skills, init=False)
+    @cached_property
+    def skills(self) -> Skills:
+        return Skills(self.exp_engine)
 
     @property
     def leases(self) -> Leases:
@@ -133,10 +136,27 @@ class SomiRuntime:
         registry.load_yaml(
             driver_if, exclude_tools={"get_scene_objects"} if vision and has_rgbd else None
         )
+        telemetry = body_profile.identity.environment == "hardware"
+        if telemetry:
+            if (
+                type(backend_override) is not TelemetryBackend
+                or robot.spec.capabilities
+                or vision_detector is not None
+            ):
+                raise ConfigError("Hardware requires an explicit read-only telemetry adapter")
+            tools = registry.list_tools()
+            if (
+                len(tools) != 1
+                or tools[0].name != "get_body_state"
+                or not tools[0].safety.read_only
+            ):
+                raise ConfigError("Hardware may only expose read-only get_body_state")
+        elif isinstance(backend_override, TelemetryBackend):
+            raise ConfigError("Telemetry requires a hardware profile")
         selected = []
         experience_tools: set[str] = set()
         for cap in cat.capabilities.values():
-            if cap.plugin.source != "builtin":
+            if telemetry or cap.plugin.source != "builtin":
                 continue
             if cap.spec.builtin_kind == "experience":
                 spec = registry.load_yaml(cap.interface_path)
@@ -170,6 +190,13 @@ class SomiRuntime:
         base_identity = RobotIdentity.load(
             space_dir, body_profile.identity.embodiment_id, robot_id=robot_id, world_id=world_id
         )
+        if isinstance(backend_override, TelemetryBackend) and (
+            backend_override.robot_id != base_identity.robot_id
+            or backend_override.embodiment_id != body_profile.identity.embodiment_id
+            or backend_override.joint_count != body_profile.structure.degrees_of_freedom
+            or body_profile.structure.base_frame != "base_link"
+        ):
+            raise ConfigError("Telemetry identity mismatch")
         if mount_pose is not None:
             base_identity = base_identity.model_copy(update={"mount_pose": mount_pose})
         identity = IdentityScope(base_identity)
@@ -221,8 +248,13 @@ class SomiRuntime:
                     )
                 elif cap.spec.permissions is not None:
                     host = CapabilityHost(cap, backend, audit, exp_engine)
-                    if grants[cap.id].execution == "process":
-                        instance = process_handlers(cap, expected, backend.check_cancelled)
+                    if grants[cap.id].execution in ("process", "isolated"):
+                        instance = process_handlers(
+                            cap,
+                            expected,
+                            backend.check_cancelled,
+                            isolated=grants[cap.id].execution == "isolated",
+                        )
                     else:
                         instance = cap.load_handlers(context=host.context)
                 else:

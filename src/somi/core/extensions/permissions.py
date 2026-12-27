@@ -67,7 +67,7 @@ def authorize(
             and requested <= grant.permissions
             and requested <= policy.allowed
         )
-    process = grant is not None and grant.execution == "process"
+    process = grant is not None and grant.execution in ("process", "isolated")
     if (policy.require_process and not process) or (
         process and (requested != frozenset() or sys.platform != "linux")
     ):
@@ -75,7 +75,7 @@ def authorize(
     record(
         audit,
         cap,
-        "process" if process else ("legacy" if requested is None else "authorize"),
+        grant.execution if process and grant else ("legacy" if requested is None else "authorize"),
         not allowed,
     )
     if not allowed:

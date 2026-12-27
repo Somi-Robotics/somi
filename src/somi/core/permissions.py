@@ -17,7 +17,7 @@ class PluginPolicy(BaseModel):
 
 class CapabilityGrant(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    execution: Literal["in_process", "process"] = "in_process"
+    execution: Literal["in_process", "process", "isolated"] = "in_process"
     plugin: str
     version: str
     permissions: frozenset[Permission]

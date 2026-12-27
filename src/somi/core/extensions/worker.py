@@ -4,7 +4,7 @@ import json
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 
 def unavailable(*args: object, **kwargs: object) -> NoReturn:
@@ -24,14 +24,27 @@ def main() -> None:
         _, hard = resource.getrlimit(key)
         ceiling = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
         resource.setrlimit(key, (ceiling, ceiling))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     with redirect_stdout(sys.stderr):
-        from somi.core.extensions.loader import load_entrypoint
-        from somi.core.extensions.permissions import CapabilityContext
-
         request = json.load(sys.stdin)
-        factory = load_entrypoint(Path(request["root"]), request["plugin"], request["entrypoint"])
-        handlers = factory(context=CapabilityContext(unavailable, unavailable, unavailable))
+        if sys.argv[1:] == ["isolated"]:
+            import runpy
+            from types import SimpleNamespace
+
+            resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+            factory = runpy.run_path("/plugin.py")[request["entrypoint"].split(":")[1]]
+            context: Any = SimpleNamespace(
+                observe=unavailable, read_audit=unavailable, propose=unavailable
+            )
+        else:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+            from somi.core.extensions.loader import load_entrypoint
+            from somi.core.extensions.permissions import CapabilityContext
+
+            factory = load_entrypoint(
+                Path(request["root"]), request["plugin"], request["entrypoint"]
+            )
+            context = CapabilityContext(unavailable, unavailable, unavailable)
+        handlers = factory(context=context)
         if (
             not isinstance(handlers, dict)
             or sorted(handlers) != request["tools"]

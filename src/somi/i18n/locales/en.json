@@ -98,6 +98,7 @@
   "cmd.clear": "Clear chat log",
   "cmd.quit": "Exit Somi TUI",
   "cmd.help": "Command guide",
+  "cmd.ext": "Plugin commands · /ext list",
   "cmd.model": "Show or select model",
   "cmd.lang": "Language: zh-CN or en",
   "cmd.sidebar": "Toggle sidebar",

@@ -223,9 +223,13 @@ def test_release_does_not_resume_old_plan(robot):
     assert "objects" in a.dispatch("get_scene_objects", {})
 
 
-def test_interrupt_gripper(robot):
+@pytest.mark.parametrize(
+    "tool,args", [("set_gripper", {"state": "close"}), ("move_to_pose", dict(x=0.3, y=0, z=0.2))]
+)
+def test_interrupt_in_step(robot, tool, args):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
+    from time import monotonic
 
     a = setup_robot(robot)
     token = a.token
@@ -241,13 +245,31 @@ def test_interrupt_gripper(robot):
         patch.object(mujoco, "mj_step", side_effect=step) as stepping,
         ThreadPoolExecutor() as pool,
     ):
-        pending = pool.submit(a.dispatch, "set_gripper", {"state": "close"})
+        pending = pool.submit(a.dispatch, tool, args)
         assert started.wait(2)
+        requested = monotonic()
         a.takeover()
+        latency = monotonic() - requested
+        assert latency < 2
         with pytest.raises(SomiError):
             pending.result(timeout=2)
         assert stepping.call_count == 1
     assert robot.state()["estopped"]
+    # Advance the plant with frozen controls to distinguish cancellation from settling.
+    ctrl = robot._data.ctrl.copy()
+    stable = 0
+    dofs = [
+        int(robot._model.joint(name).dofadr[0])
+        for name in ("joint_x", "joint_y", "joint_z", "left_finger_joint", "right_finger_joint")
+    ]
+    for _tick in range(1, 501):
+        real_step(robot._model, robot._data)
+        assert (ctrl == robot._data.ctrl).all()
+        stable = stable + 1 if max(abs(robot._data.qvel[dofs])) < 0.005 else 0
+        if stable == 10:
+            break
+    assert stable == 10
+    print(tool, "wall_s", latency, "settled_sim_s", _tick * robot._model.opt.timestep)
 
 
 def test_restore_only_missing_files(tmp_path):
@@ -327,3 +349,50 @@ def test_six_axis_preflight_with_clear_path():
         assert math.dist(res["reached_pos_m"], [0.2, 0.2, 0.18]) < 0.03
     finally:
         b.close()
+
+
+@pytest.mark.parametrize(
+    "case", ["range", "zone", "speed", "force", "missing", "nan", "legal_speed", "legal_force"]
+)
+def test_audited_boundary_matrix(robot, tmp_path, case):
+    from somi.core.audit import AuditLogger
+    from somi.safety.guard import AxisLimit, ForbiddenZone
+
+    charter = Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")
+    charter.forbidden_zones.append(
+        ForbiddenZone(
+            name="fixture",
+            x=AxisLimit(min=0.2, max=0.4),
+            y=AxisLimit(min=0.2, max=0.4),
+            z=AxisLimit(min=0.02, max=0.3),
+        )
+    )
+    audit = AuditLogger(tmp_path / "checks.jsonl")
+    registry = CapabilityRegistry()
+    registry.load_yaml(ROOT / "plugins/drivers/mujoco_tabletop/interface.yaml")
+    a = Arbiter(robot, Guard(charter, audit=audit), registry, audit=audit)
+    tool = "move_to_pose"
+    args = dict(x=0.1, y=0.1, z=0.25, speed_scale=0.5)
+    if case == "range":
+        args["x"] = 1.0
+    if case == "zone":
+        args.update(x=0.3, y=0.3)
+    if case == "speed":
+        args["speed_scale"] = 0.51
+    if case == "missing":
+        del args["z"]
+    if case == "nan":
+        args["x"] = float("nan")
+    if case.endswith("force"):
+        tool = "set_gripper"
+        args = dict(state="open", force_limit=35 if case == "legal_force" else 41)
+    with patch.object(robot, "execute", wraps=robot.execute) as execute:
+        if case.startswith("legal"):
+            a.dispatch(tool, args)
+            execute.assert_called_once()
+            assert any(e.event_type == "guard_allow" for e in audit.read_all())
+        else:
+            with pytest.raises(SomiError):
+                a.dispatch(tool, args)
+            execute.assert_not_called()
+            assert any(e.event_type == "guard_reject" and e.rule for e in audit.read_all())

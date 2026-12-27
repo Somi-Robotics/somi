@@ -275,3 +275,24 @@ The old forwarding modules have been removed. Use the public imports below. Sele
 from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
 from somi.sdk import ManagedCapability, RobotBackend, SomiRuntime, SomiSession
 ```
+
+## Runtime integration and validation
+
+Use `somi.sdk` and `somi.contracts` for external integrations. Run `somi plugin create calc --dir plugins-local` for a driver skeleton. To expose a stateless command, add a custom capability called `calc` with `permissions: []`, a read-only tool named `twice` and a top-level manifest entry like this one.
+
+```yaml
+commands:
+  - {id: double, capability: calc, tool: twice, zh: 数值翻倍, en: Double value}
+```
+
+Inspect metadata with `somi ext list` and `somi ext calc double --help`. Grant the matching plugin version by capability ID in the workspace's `plugin_grants.yaml`.
+
+```yaml
+calc: {plugin: calc, version: "1", permissions: [], execution: isolated}
+```
+
+Try `somi ext calc double --args '{"n":3}'` or `/ext calc double {"n":3}` in the TUI. See the [complete fixture](../../../tests/integration/test_ext.py). Linux isolated mode requires bubblewrap, user namespaces and system Python. It uses a separate network namespace and mounts read-only system files, the worker and a single plugin file. It fails closed when unavailable. Process mode limits resources but retains host filesystem and network access. Drivers and native extensions still require trust.
+
+`runtime.skills.derive` requires a reviewed, applicable experience revision with at least three distinct successful runs. Imported proposals require a separate reviewer, holdout run and explicit activation. The controller rechecks the source on reuse. A counterexample invalidates the source. Select a valid revision explicitly to roll back. Execution grants expire with the session. See [control tests](../../../tests/integration/test_runtime_control.py).
+
+Hardware profiles allow read-only commissioning via a host-injected `TelemetryBackend` and trusted nonblocking `HardwareReader`. Samples use host monotonic time and require disabled drives, healthy interlocks, matching boot session, joint count, sequence and freshness. Faults latch until inspection and session reconstruction. Stop only disables local reads. Hardware motion, physical emergency stops and device watchdogs remain untested on equipment. See [fault tests](../../../tests/integration/test_telemetry.py).

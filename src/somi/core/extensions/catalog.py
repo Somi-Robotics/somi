@@ -267,6 +267,22 @@ class PluginCatalog:
                     f"and {self.plugins[reg.id].plugin_dir}",
                     plugin_id=reg.id,
                 )
+            commands = reg.manifest.commands
+            if commands and (
+                reg.id in {"list", "help"} or len({c.id for c in commands}) != len(commands)
+            ):
+                raise ConfigError("Reserved plugin id or duplicate command")
+            for command in commands:
+                cap = next(
+                    (c for c in reg.manifest.capabilities if c.id == command.capability), None
+                )
+                if (
+                    cap is None
+                    or cap.permissions != frozenset()
+                    or cap.builtin_kind != "custom"
+                    or not cap.entrypoint
+                ):
+                    raise ConfigError("Commands require a local stateless capability")
             self.plugins[reg.id] = reg
             for r in reg.manifest.robots:
                 if r.id in self.robots:
@@ -450,6 +466,13 @@ def _validate_files(plugin_dir: Path) -> PluginManifest:
             raise ConfigError(f"Missing capability entrypoint: {cap.id}")
         if cap.entrypoint:
             _inspect_entrypoint(resolved, manifest.id, cap.entrypoint)
+
+    for command in manifest.commands:
+        cap = next(c for c in manifest.capabilities if c.id == command.capability)
+        registry = CapabilityRegistry()
+        registry.load_yaml(_safe_rel_path(resolved, cap.interface, manifest.id))
+        if not any(t.name == command.tool and t.safety.read_only for t in registry.list_tools()):
+            raise ConfigError("Command must bind a read-only tool")
 
     for scene in manifest.scenes:
         for spec in (scene.session_entrypoint, scene.launch_entrypoint, scene.check_entrypoint):

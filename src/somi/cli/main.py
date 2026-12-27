@@ -44,6 +44,7 @@ from somi.cli.commands import (
     scene as scene_cmd,
 )
 from somi.cli.commands import space as space_cmd
+from somi.cli.commands.ext import ext
 from somi.cli.context import (
     WorkspaceCommand,
     cli_errors,
@@ -64,6 +65,7 @@ from somi.core.runtime import SomiRuntime, handle_review_command, scene_space
 from somi.core.workspace import env_file, resolve_space
 
 app = typer.Typer(no_args_is_help=True, add_completion=True)
+app.command("ext", add_help_option=False)(ext)
 app.add_typer(space_cmd.app, name="space")
 app.add_typer(model_cmd.app, name="model")
 app.add_typer(robot_cmd.app, name="robot")

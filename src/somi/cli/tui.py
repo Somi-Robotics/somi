@@ -66,6 +66,7 @@ _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
     ("/clear", "cmd.clear", True),
     ("/quit", "cmd.quit", True),
     ("/help", "cmd.help", True),
+    ("/ext ", "cmd.ext", False),
     ("/model ", "cmd.model", False),
     ("/lang ", "cmd.lang", False),
     ("/sidebar", "cmd.sidebar", True),
@@ -675,6 +676,22 @@ class SomiTUI(App[None]):
     def _update_slash_menu(self, value: str) -> None:
         menu = self.query_one("#slash-menu", OptionList)
         verb, space, prefix = value.partition(" ")
+        if space and verb == "/ext":
+            from somi.cli.commands.ext import dispatch
+
+            self._hide_slash_menu()
+            try:
+                lines = dispatch(self.session.current.space_dir).splitlines()
+            except (SomiError, OSError):
+                return
+            for line in lines:
+                name, sep, label = line.partition("  ")
+                if sep and name.startswith(prefix) and name != prefix:
+                    menu.add_option(Option(escape(line), id="/ext " + name + " "))
+            if menu.option_count:
+                menu.highlighted = 0
+                menu.display = True
+            return
         if space and verb in ("/model", "/lang", "/focus", "/sensors", "/body"):
             if verb == "/model":
                 try:
@@ -721,7 +738,7 @@ class SomiTUI(App[None]):
         self._hide_slash_menu()
         inp = self.query_one("#prompt-input", Input)
         auto_run = next((run for c, _, run in _SLASH_COMMANDS if c == cmd), False)
-        if (auto_run or " " in cmd.strip()) and not complete_only:
+        if (auto_run or " " in cmd.strip()) and not complete_only and not cmd.startswith("/ext "):
             inp.value = ""
             self._execute_command(cmd.strip())
         else:
@@ -771,9 +788,26 @@ class SomiTUI(App[None]):
             return
         self._execute_command(text)
 
+    @work(thread=True)
+    def _extension(self, text: str, space: Path, token: Event) -> None:
+        from somi.cli.commands.ext import dispatch
+
+        tokens = text.split(maxsplit=3)
+        try:
+            plugin = tokens[1] if len(tokens) > 1 else "list"
+            op = tokens[2] if len(tokens) > 2 else None
+            raw = tokens[3] if len(tokens) > 3 else "{}"
+            result = dispatch(space, plugin, op, raw, help_only=raw == "--help", token=token)
+        except (SomiError, OSError, ValueError) as exc:
+            result = str(exc)
+        self.call_from_thread(self._append_log, escape(result), plain=result)
+
     def _execute_command(self, text: str) -> None:
         parts = text.split()
         if not parts:
+            return
+        if parts[0] == "/ext":
+            self._extension(text, self.session.current.space_dir, self.session.token)
             return
         if text == "/help":
             self.action_help()

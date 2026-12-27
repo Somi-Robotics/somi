@@ -416,3 +416,41 @@ def test_rebind_profile_and_knowledge_after_body_change(tmp_path):
         assert restored.controller.performance("shift") == summary
         assert restored.controller.performance("shift") == summary
         assert restored.arbiter.action_seq == 0
+
+
+def test_derived_recipe_rechecked_at_motion(rt):
+    from somi.contracts.skill import DerivedRecipe, ExperienceRef
+    from somi.core.skills import Skills
+
+    install(rt)
+    skill = rt.skills.current("shift").model_copy(update={"name": "derived"})
+    engine = rt.exp_engine
+    entry = engine.propose(topic="motion", title="Short moves", lesson="Use bounded steps")["entry"]
+    ref = ExperienceRef(topic="motion", entry_id=entry["entry_id"], revision=1)
+    engine.approve_entry(ref.topic, ref.entry_id)
+    with pytest.raises(PluginError):
+        rt.skills.derive(skill, ref, "planner")
+    for run in ("a", "b", "c"):
+        engine.record_evidence(**ref.model_dump(), run_id=run, outcome="success")
+    proposal = Skills(engine).derive(skill, ref, "planner")
+    rt.skills.import_proposal(DerivedRecipe.model_validate_json(proposal.model_dump_json()))
+    with pytest.raises(ValueError):
+        rt.skills.activate("derived", 1)
+    with pytest.raises(ValueError, match="overlapping"):
+        rt.skills.verify(
+            "derived", 1, reviewer="human", validate=lambda _: ("a", Evaluation("passed"))
+        )
+    rt.skills.verify(
+        "derived", 1, reviewer="human", validate=lambda _: ("holdout", Evaluation("passed"))
+    )
+    rt.skills.activate("derived", 1)
+
+    def move():
+        return rt.controller.move(
+            "derived", (0.05, 0, 0), ids=rt.identity.new_run(), payload="empty", calibration="sim"
+        )
+
+    move()
+    engine.record_evidence(**ref.model_dump(), run_id="counterexample", outcome="failure")
+    with pytest.raises(PluginError, match="verified"):
+        move()

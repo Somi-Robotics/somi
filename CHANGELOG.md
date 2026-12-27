@@ -4,6 +4,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- Reviewed motion recipes linked to live experience revisions, holdout validation and revocation.
+- Read-only hardware telemetry bindings and fault injection tests.
+- Discoverable CLI and TUI extension commands with explicit grants and optional Linux namespace isolation.
+- Dual-arm RGB-D grasp planning from measured block and jaw geometry with sustained contact checks.
+- Task journals, action receipts, leases, local evidence and supervised peer pauses.
+
 ### Changed
 - Breaking Python import change. Use somi.sdk for runtime, session and driver
   entry points and somi.contracts for shared types. Removed the HAL shims

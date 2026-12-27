@@ -8,20 +8,54 @@ from threading import RLock
 from somi.contracts.evaluation import Evaluation
 from somi.contracts.skill import (
     CalibrationCandidate,
+    DerivedRecipe,
+    ExperienceRef,
     MotionSkill,
     PerformanceKey,
     PerformanceSample,
 )
+from somi.core.memory import ExperienceEngine
 
 
 class Skills:
-    def __init__(self) -> None:
+    def __init__(self, engine: ExperienceEngine | None = None) -> None:
+        self._engine = engine
+        self._derived: dict[tuple[str, int], DerivedRecipe] = {}
         self._lock = RLock()
         self._versions: dict[tuple[str, int], tuple[MotionSkill, str]] = {}
         self._active: dict[str, int] = {}
         self._verified: dict[tuple[str, int], str] = {}
         self._revoked: set[tuple[str, int]] = set()
         self._samples: dict[tuple[str, str], PerformanceSample] = {}
+
+    def _runs(self, source: ExperienceRef, skill: MotionSkill) -> frozenset[str]:
+        if self._engine is None:
+            raise ValueError("No experience store")
+        return self._engine.verified_runs(
+            source.topic, source.entry_id, source.revision, skill.embodiment
+        )
+
+    def derive(self, skill: MotionSkill, source: ExperienceRef, author: str) -> DerivedRecipe:
+        proposal = DerivedRecipe(
+            skill=skill, source=source, author=author, source_runs=self._runs(source, skill)
+        )
+        self.import_proposal(proposal)
+        return proposal
+
+    def import_proposal(self, proposal: DerivedRecipe) -> None:
+        with self._lock:
+            skill = proposal.skill
+            if not proposal.source_runs <= self._runs(proposal.source, skill):
+                raise ValueError("Source evidence unavailable")
+            self.propose(skill, proposal.author)
+            self._derived[skill.name, skill.revision] = proposal
+
+    def _check_source(self, key: tuple[str, int], holdout: str | None = None) -> None:
+        proposal = self._derived.get(key)
+        if proposal:
+            runs = self._runs(proposal.source, proposal.skill)
+            if not proposal.source_runs <= runs or holdout in runs:
+                raise ValueError("Stale source or overlapping validation run")
 
     def propose(self, skill: MotionSkill, author: str) -> None:
         key = skill.name, skill.revision
@@ -42,17 +76,20 @@ class Skills:
         skill, author = self._versions[key]
         if not reviewer.strip() or reviewer.strip() == author.strip():
             raise ValueError("Independent review required")
+        self._check_source(key)
         run, verdict = validate(skill)
         if not run.strip() or verdict.status != "passed":
             raise ValueError("Verification failed")
         with self._lock:
-            self._verified[key] = run
+            self._check_source(key, run.strip())
+            self._verified[key] = run.strip()
 
     def activate(self, name: str, revision: int) -> None:
         key = name, revision
         with self._lock:
             if key not in self._verified or key in self._revoked:
                 raise ValueError("Revision unavailable")
+            self._check_source(key, self._verified[key])
             self._active[name] = revision
 
     def revoke(self, name: str, revision: int) -> None:
@@ -65,7 +102,9 @@ class Skills:
         with self._lock:
             if name not in self._active:
                 raise ValueError("No active revision")
-            return self._versions[name, self._active[name]][0]
+            key = name, self._active[name]
+            self._check_source(key, self._verified[key])
+            return self._versions[key][0]
 
     def record(self, sample: PerformanceSample) -> None:
         with self._lock:

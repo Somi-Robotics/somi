@@ -21,19 +21,75 @@ TIMEOUT = 5.0
 
 
 def process_handlers(
-    cap: RegisteredCapability, tools: set[str], check_cancelled: Callable[[], None]
+    cap: RegisteredCapability,
+    tools: set[str],
+    check_cancelled: Callable[[], None],
+    *,
+    isolated: bool = False,
 ) -> Handlers:
     if sys.platform != "linux" or cap.spec.permissions != frozenset():
         raise ConfigError("Process execution requires Linux and permissions: []")
     cap.plugin.require_dependencies()
     root = str(cap.plugin.plugin_dir.resolve())
 
+    worker = Path(__file__).resolve().with_name("worker.py")
+    command = [sys.executable, "-I", "-B", str(worker)]
+    entrypoint = cap.spec.entrypoint
+    if isolated:
+        if not Path("/usr/bin/bwrap").is_file() or not Path("/usr/bin/python3").is_file():
+            raise ConfigError("Isolated execution requires bubblewrap and system Python")
+        source_name, _, factory = (entrypoint or "").partition(":")
+        source_path = (Path(root) / source_name).resolve()
+        if (
+            not source_path.is_relative_to(root)
+            or source_path.suffix != ".py"
+            or not source_path.is_file()
+            or not factory.isidentifier()
+        ):
+            raise ConfigError("Expected a single Python file entrypoint")
+        command = [
+            "/usr/bin/bwrap",
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--ro-bind",
+            str(worker),
+            "/worker.py",
+            "--ro-bind",
+            str(source_path),
+            "/plugin.py",
+            "--chdir",
+            "/tmp",
+            "--",
+            "/usr/bin/python3",
+            "-I",
+            "-S",
+            "-B",
+            "/worker.py",
+            "isolated",
+        ]
+        entrypoint = "plugin.py:" + factory
+        root = "/"
+
     def run(name: str, args: dict[str, Any]) -> dict[str, Any]:
         request = json.dumps(
             dict(
                 root=root,
                 plugin=cap.plugin.id,
-                entrypoint=cap.spec.entrypoint,
+                entrypoint=entrypoint,
                 tools=sorted(tools),
                 name=name,
                 args=args,
@@ -51,7 +107,7 @@ def process_handlers(
             source.write(request)
             source.seek(0)
             with subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("worker.py"))],
+                command,
                 cwd=cwd,
                 env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "LANG": "C.UTF-8"},
                 stdin=source,

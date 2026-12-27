@@ -204,7 +204,13 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
             max(0.005, (top_z - 0.025) if stacked else (top_z / 2.0)),
             4,
         )
+        c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+        basis = np.array([[c, -s], [s, c]])
+        projected = pts[:, :2] @ basis
+        midpoint = basis @ ((projected.max(axis=0) + projected.min(axis=0)) / 2)
         objects[name] = {
+            "axis_size_m": np.ptp(projected, axis=0).round(5).tolist(),
+            "axis_center_m": midpoint.round(5).tolist(),
             "pos_m": [round(float(top_pos[0]), 4), round(float(top_pos[1]), 4), center_z],
             "bbox_min_m": [round(float(v), 4) for v in p_min],
             "bbox_max_m": [round(float(v), 4) for v in p_max],

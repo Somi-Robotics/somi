@@ -287,6 +287,25 @@ class ExperienceEngine:
                 return key, doc, entry
         raise PluginError(f"Unknown entry: {topic}/{entry_id}")
 
+    def verified_runs(
+        self, topic: str, entry_id: str, revision: int, embodiment: str
+    ) -> frozenset[str]:
+        """Check the live source at proposal, review and point of use."""
+        with self._lock:
+            _, _, e = self._entry(topic, entry_id)
+            if (
+                not self._is_trusted(e)
+                or e.status != "verified"
+                or e.revision != revision
+                or e.failures
+                or e.successes != len(set(e.run_ids))
+                or e.successes < 3
+                or embodiment != self._embodiment_id
+                or e.scope not in ("universal", embodiment)
+            ):
+                raise PluginError("Missing verified experience for this body and revision")
+            return frozenset(e.run_ids)
+
     def record_evidence(
         self,
         *,

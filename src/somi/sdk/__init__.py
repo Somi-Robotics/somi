@@ -1,10 +1,12 @@
 """Supported entry points for trusted Somi extensions."""
 
 from somi.contracts.driver import RobotBackend
+from somi.contracts.hardware import HardwareReader, HardwareSample
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
 from somi.core.extensions import PluginCatalog, install_plugin, scaffold_plugin, validate_plugin_dir
 from somi.core.extensions.lifecycle import ManagedCapability
 from somi.core.extensions.permissions import CapabilityContext
+from somi.core.hardware import TelemetryBackend
 from somi.core.identity import IdentityScope
 from somi.core.runtime import SomiRuntime
 from somi.core.session import SomiSession
@@ -16,6 +18,8 @@ __all__ = [
     "CapabilityContext",
     "ConfigError",
     "GuardRejectionError",
+    "HardwareReader",
+    "HardwareSample",
     "IdentityScope",
     "ManagedCapability",
     "PluginCatalog",
@@ -23,6 +27,7 @@ __all__ = [
     "RobotBackend",
     "SomiRuntime",
     "SomiSession",
+    "TelemetryBackend",
     "install_plugin",
     "scaffold_plugin",
     "validate_plugin_dir",

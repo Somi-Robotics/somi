@@ -572,7 +572,13 @@ class MuJoCoVX300SBackend(TabletopBackend):
             [self._gripper_act_id],
             [_GRIPPER_OPEN if state == "open" else _GRIPPER_CLOSE],
         )
-        self._step(150)
+        contacts = []
+        self._step(147 if state == "close" else 150)
+        if state == "close":
+            for _ in range(3):
+                self._step()
+                with self._world.lock:
+                    contacts.append(self._detect_held_object())
         with self._world.lock:
             grasp = self._grasp_state()
             if state == "close":
@@ -583,6 +589,10 @@ class MuJoCoVX300SBackend(TabletopBackend):
                 grasp = self._grasp_state()
                 self._miss_since = None
         out: dict[str, Any] = {"state": state, "force_limit_n": f, "grasp_state": grasp}
+        if state == "close":
+            out["sustained_contact"] = bool(
+                grasp["object_id"] and contacts == [grasp["object_id"]] * 3
+            )
         if grasp.get("stability") == "tip_only":
             out["execution_feedback"] = make_feedback(
                 code="grasp.tip_only",

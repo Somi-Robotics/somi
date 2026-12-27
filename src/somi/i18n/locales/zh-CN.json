@@ -98,6 +98,7 @@
   "cmd.clear": "清空对话记录",
   "cmd.quit": "退出界面",
   "cmd.help": "命令指南",
+  "cmd.ext": "插件命令 · /ext list",
   "cmd.model": "查看或切换模型",
   "cmd.lang": "切换中英文",
   "cmd.sidebar": "显示或隐藏侧栏",

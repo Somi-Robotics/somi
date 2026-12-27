@@ -63,6 +63,7 @@ class MuJoCoTabletopBackend(TabletopBackend):
     def move_to_pose(
         self, x: float, y: float, z: float, speed_scale: float = 0.3
     ) -> dict[str, Any]:
+        self.check_cancelled()
         self._estopped = False
         start = self._ee_pos()
         target = np.array([x, y, z], dtype=np.float64)
@@ -71,6 +72,7 @@ class MuJoCoTabletopBackend(TabletopBackend):
         for i in range(1, steps + 1):
             if self._estopped:
                 break
+            self.check_cancelled()
             alpha = i / steps
             wp = start + alpha * (target - start)
             self._data.ctrl[0] = float(wp[0])

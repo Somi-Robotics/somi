@@ -6,7 +6,7 @@ import math
 import sys
 import time
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -20,6 +20,7 @@ from somi.contracts.task import Subgoal, TaskPlan
 from somi.core.evidence import EvidenceStore, ObjectRelations
 from somi.core.leases import Mode
 from somi.core.tasks import Task
+from somi.plugins.demos.opposed_grasp import Jaw, OpposedGrasp
 from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
@@ -164,10 +165,13 @@ def _transfer(
     t0 = time.monotonic()
 
     # 1. Verify neither arm can solve the full cross-station task alone.
-    tray_world = session.world.body_world_pos("tray")
-    tray_in_left = LEFT_STATION.world_to_local_pos(tuple(tray_world))
+    cube_left = _detect_object_local(session, "arm_left", "red_cube", run, task_id)
+    initial_tray = _detect_object_local(session, "arm_right", "tray", run, task_id)
+    tray_in_left = LEFT_STATION.world_to_local_pos(
+        RIGHT_STATION.local_to_world_pos(initial_tray["pos_m"])
+    )
     cube_in_right = RIGHT_STATION.world_to_local_pos(
-        tuple(session.world.body_world_pos("red_cube"))
+        LEFT_STATION.local_to_world_pos(cube_left["pos_m"])
     )
     left_far = router.dispatch(
         "arm_left__check_reachability",
@@ -189,13 +193,37 @@ def _transfer(
         raise RuntimeError("Expected cross-station targets to be unreachable by a single arm")
 
     # 2. arm_left detects red block + PCA grasp yaw, grips left end straight.
-    cube_left = _detect_object_local(session, "arm_left", "red_cube", run, task_id)
+    pick_z = float(cube_left["top_z_m"]) / 2 + 0.002
+    if not 0.015 <= pick_z <= 0.05:
+        raise RuntimeError("Unsupported block height")
     left_grasp_yaw = float(cube_left["grasp_yaw_rad"])
     # Parallel jaws are equivalent modulo pi, but rotating a held block by pi swaps ends.
     left_grasp_yaw %= math.pi
-    heading = float(cube_left["yaw_rad"])
-    pick_x = float(cube_left["bbox_min_m"][0]) + 0.034
-    pick_y = float(cube_left["pos_m"][1]) - 0.045 * math.sin(heading)
+    plan = OpposedGrasp.plan(
+        cube_left["axis_size_m"][0],
+        cube_left["axis_size_m"][1],
+        Jaw.measure(
+            grip("arm_left"), session.arm_left.body_profile.structure.gripper_max_opening_m
+        ),
+        Jaw.measure(
+            grip("arm_right"), session.arm_right.body_profile.structure.gripper_max_opening_m
+        ),
+    )
+    if journal:
+        journal.checkpoint("grasp_plan", **asdict(plan))
+    pick_x, pick_y = plan.target(cube_left, receiver=False)
+
+    def precheck(arm: str, x: float, y: float, z: float, yaw: float) -> None:
+        result = router.dispatch(
+            arm + "__check_reachability",
+            dict(x=x, y=y, z=z, yaw_rad=yaw, speed_scale=0.25),
+            task_id=task_id,
+            bound_run_id=run,
+        )
+        if not result["feasible"]:
+            raise RuntimeError(f"{arm} grasp infeasible: {result['reason']}")
+
+    precheck("arm_left", pick_x, pick_y, pick_z, left_grasp_yaw)
     print(
         f"[arm_left] detected red_cube pos={cube_left['pos_m']} "
         f"yaw={cube_left['yaw_rad']} grasp_yaw={left_grasp_yaw} "
@@ -215,7 +243,7 @@ def _transfer(
     )
     router.dispatch(
         "arm_left__move_to_pose",
-        {"x": pick_x, "y": pick_y, "z": 0.028, "speed_scale": 0.25, "yaw_rad": left_grasp_yaw},
+        {"x": pick_x, "y": pick_y, "z": pick_z, "speed_scale": 0.25, "yaw_rad": left_grasp_yaw},
         task_id=task_id,
         bound_run_id=run,
     )
@@ -233,7 +261,11 @@ def _transfer(
 
     # 3. arm_left lifts and presents the block horizontally in mid-air.
     mid_local_l = LEFT_STATION.world_to_local_pos(
-        (MIDAIR_HANDOVER_WORLD[0] - 0.048, MIDAIR_HANDOVER_WORLD[1], MIDAIR_HANDOVER_WORLD[2])
+        (
+            MIDAIR_HANDOVER_WORLD[0] - plan.left_offset,
+            MIDAIR_HANDOVER_WORLD[1],
+            MIDAIR_HANDOVER_WORLD[2],
+        )
     )
     router.dispatch(
         "arm_left__move_to_pose",
@@ -255,8 +287,6 @@ def _transfer(
     )
     mid_cube_w = session.world.body_world_pos("red_cube")
     print(f"[handover] arm_left holding mid-air red_cube_world={mid_cube_w}")
-    if mid_cube_w[2] <= 0.13:
-        raise RuntimeError(f"Expected mid-air hold z > 0.13 m, got {mid_cube_w}")
 
     # 4. arm_right detects exposed right half via its own RGB-D camera and aligns yaw.
     cube_right = _detect_object_local(
@@ -273,9 +303,11 @@ def _transfer(
     if side_px == "unknown" and "red_cube" not in side.get("ambiguous", []):
         raise RuntimeError("Missing side evidence at handover")
     right_grasp_yaw = float(cube_right["grasp_yaw_rad"]) % math.pi
-    rx = float(cube_right["bbox_max_m"][0]) - 0.036
-    ry = float(cube_right["pos_m"][1])
-    rz = max(0.14, float(cube_right["top_z_m"]) - 0.016)
+    rx, ry = plan.target(cube_right, receiver=True)
+    rz = float(cube_right["top_z_m"]) - 0.016
+    if not 0.14 <= rz <= 0.3:
+        raise RuntimeError("Expected an elevated receiver target")
+    precheck("arm_right", rx, ry, rz, right_grasp_yaw)
     print(
         f"[arm_right] mid-air top_cam={cube_right['pos_m']} yaw={cube_right['yaw_rad']} "
         f"grasp_yaw={right_grasp_yaw} (side_cam px={side_px}) "
@@ -304,7 +336,7 @@ def _transfer(
     if journal:
         journal.begin_step("dual", "arm_right", close_id)
     session.bus.leases.check(run)
-    router.dispatch(
+    closure = router.dispatch(
         "arm_right__set_gripper",
         {"state": "close", "force_limit": 30.0},
         task_id=task_id,
@@ -314,6 +346,11 @@ def _transfer(
     )
     st_left_dual = grip("arm_left")
     st_right_dual = grip("arm_right")
+    if not closure.get("sustained_contact") or any(
+        state["gripper"]["grasp_state"]["stability"] == "tip_only"
+        for state in (st_left_dual, st_right_dual)
+    ):
+        raise RuntimeError("Unconfirmed sustained grip; keep both grippers closed")
     dual_w = session.world.body_world_pos("red_cube")
     print(
         f"[handover] dual-hold: left={st_left_dual['gripper']['holding_object']!r} "
@@ -322,7 +359,7 @@ def _transfer(
     if (
         st_left_dual["gripper"]["holding_object"] != "red_cube"
         or st_right_dual["gripper"]["holding_object"] != "red_cube"
-        or dual_w[2] <= 0.13
+        or st_right_dual["end_effector"]["position_m"][2] <= 0.13
     ):
         raise RuntimeError(
             f"Mid-air dual hold failed: left={st_left_dual['gripper']['holding_object']!r}, "
@@ -366,7 +403,10 @@ def _transfer(
         f"[handover] after left release: right={st_after['gripper']['holding_object']!r} "
         f"cube_world={after_w}"
     )
-    if st_after["gripper"]["holding_object"] != "red_cube" or after_w[2] <= 0.13:
+    if (
+        st_after["gripper"]["holding_object"] != "red_cube"
+        or st_after["end_effector"]["position_m"][2] <= 0.13
+    ):
         raise RuntimeError(
             f"arm_right lost block after mid-air release: "
             f"holding={st_after['gripper']['holding_object']!r}, pos={after_w}"
@@ -396,8 +436,8 @@ def _transfer(
     tray_det = _detect_object_local(session, "arm_right", "tray", run, task_id, camera="top_cam")
     angle = float(tray_det["yaw_rad"])
     place_yaw = math.pi / 2 + angle
-    place_x = float(tray_det["pos_m"][0]) + 0.048 * math.cos(angle)
-    place_y = float(tray_det["pos_m"][1]) + 0.048 * math.sin(angle)
+    place_x = float(tray_det["pos_m"][0]) + plan.right_offset * math.cos(angle)
+    place_y = float(tray_det["pos_m"][1]) + plan.right_offset * math.sin(angle)
     router.dispatch(
         "arm_right__move_to_pose",
         {"x": place_x, "y": place_y, "z": 0.20, "speed_scale": 0.35, "yaw_rad": place_yaw},
@@ -406,7 +446,13 @@ def _transfer(
     )
     router.dispatch(
         "arm_right__move_to_pose",
-        {"x": place_x, "y": place_y, "z": 0.042, "speed_scale": 0.2, "yaw_rad": place_yaw},
+        {
+            "x": place_x,
+            "y": place_y,
+            "z": float(tray_det["top_z_m"]) + pick_z + 0.004,
+            "speed_scale": 0.2,
+            "yaw_rad": place_yaw,
+        },
         task_id=task_id,
         bound_run_id=run,
     )
@@ -427,6 +473,7 @@ def _transfer(
         raise RuntimeError("Final release not confirmed")
     router.finish_task(task_id)
 
+    tray_world = session.world.body_world_pos("tray")
     final_w = session.world.body_world_pos("red_cube")
     xy_err_m = math.hypot(final_w[0] - tray_world[0], final_w[1] - tray_world[1])
     tray_axis = session.world.data.body("tray").xmat.reshape(3, 3)[:, 0]

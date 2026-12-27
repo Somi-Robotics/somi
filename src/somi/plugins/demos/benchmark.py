@@ -262,6 +262,9 @@ def trial(
                 },
             )
         row["task_state"] = task.state
+        for checkpoint in task.history():
+            if checkpoint.get("event") == "grasp_plan":
+                row["grasp_plan"] = checkpoint["evidence"]
         if "error" in row:
             row["failed"].append(row["error"])
         if outcome.termination in ("empty_reply", "turn_limit"):

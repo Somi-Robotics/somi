@@ -75,6 +75,17 @@ class DemoContribution(BaseModel):
     benchmark_entrypoint: str | None = None
 
 
+class ExtensionCommand(BaseModel):
+    """An alias for one explicitly read-only, stateless capability tool."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_min_length=1)
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    capability: str
+    tool: str
+    en: str
+    zh: str
+
+
 class PluginManifest(BaseModel):
     """Top-level ``plugin.yaml`` contract for built-in and external Somi plugins."""
 
@@ -93,4 +104,5 @@ class PluginManifest(BaseModel):
     robots: list[RobotContribution] = Field(default_factory=list)
     capabilities: list[CapabilityContribution] = Field(default_factory=list)
     scenes: list[SceneContribution] = Field(default_factory=list)
+    commands: list[ExtensionCommand] = Field(default_factory=list)
     demos: list[DemoContribution] = Field(default_factory=list)
