@@ -81,6 +81,34 @@ somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$
 somi demo run pick_place --llm --body vx300s --vision --no-task-hints --space "$env:TEMP\somi_clean"
 ```
 
+### 界面和服务插件
+
+CLI 负责创建和关闭会话。随包提供的 `tui` 界面插件在启动时加载 Textual。界面需要 `tui` 可选依赖，内置仿真另需 `mujoco`。目前只有内置界面可以接收运行中的机器人会话。
+
+```bash
+somi plugin info tui
+somi plugin doctor tui
+somi plugin disable tui
+somi plugin enable tui
+somi tui --body cartesian
+```
+
+开关对当前 Somi 用户目录下的新启动生效，不会停止运行中的机器人，也不会给外部服务授权。停用 `body_history` 后，依赖历史调速的配方会在运动前被拒绝，普通配方仍可使用。睡眠服务保留独立开关，默认关闭。`somi plugin uninstall ID` 仅卸载用户安装的插件。静态诊断只检查声明、文件和声明的依赖，不启动插件。
+
+## 本地 Studio
+
+```bash
+python -m pip install -e ".[studio]"
+somi asset fetch vx300s
+somi studio
+```
+
+启动后自动打开双臂共享 MuJoCo 仿真。使用 `--no-open` 可手动打开终端打印的完整链接。链接包含临时访问凭据，请勿分享。终端按 Ctrl+C 停止服务。
+
+输入 `/state` 查询状态，或用 `/move arm_left 0.18 0.15 0.24` 移动左臂（本机基座坐标系，单位米）。同一时间只有一个标签页能控制。控制页心跳中断 6 秒时，系统会中断进行中的任务并接管双臂。会话分组共享同一个仿真，消息仅在内存保留，每条任务独立执行。
+
+默认关闭在线模型。安装 `llm` 可选依赖并配置密钥后，用 `somi studio --model flash` 开启自然语言任务。任务与工具上下文会发送给模型服务，可能产生费用。
+
 ## 工作空间
 
 ```bash

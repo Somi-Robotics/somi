@@ -12,16 +12,50 @@ from typing import Any
 from somi.contracts.plugin import PluginManifest
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, PluginError
-from somi.core.extensions.catalog import PluginCatalog, validate_plugin_dir
+from somi.core.extensions.catalog import PluginCatalog, RegisteredPlugin, validate_plugin_dir
+from somi.core.extensions.lifecycle import prepare_provider
 from somi.core.extensions.permissions import load_grants
 from somi.core.extensions.process import worker_handlers
+from somi.core.files import atomic_write
+from somi.core.workspace import home
 from somi.safety.guard import Charter
+
+
+def disabled_marker(reg: RegisteredPlugin) -> Path:
+    return home() / "disabled" / f"{reg.id}.flag"
+
+
+def require_enabled(reg: RegisteredPlugin) -> None:
+    if disabled_marker(reg).exists():
+        raise ConfigError(f"Plugin disabled / 插件已停用: somi plugin enable {reg.id}")
+
+
+def set_enabled(cat: PluginCatalog, plugin_id: str, enabled: bool) -> bool:
+    reg = cat.get_plugin(plugin_id)
+    spec = reg.manifest.service
+    if not spec:
+        raise ConfigError("Not a managed service or interface / 仅支持服务或界面")
+    if spec.switchable:
+        with cat.open_service(plugin_id, home()) as host:
+            provider = host.provider
+            if not enabled or not provider.enabled():
+                provider.switch(enabled)
+            return bool(provider.enabled())
+    flag = disabled_marker(reg)
+    if enabled:
+        reg.require_dependencies()
+        flag.unlink(missing_ok=True)
+    else:
+        flag.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        atomic_write(flag, "disabled\n")
+    return not flag.exists()
 
 
 def validate_external(manifest: PluginManifest) -> None:
     spec = manifest.service
     if (
-        not spec
+        manifest.kind != "service"
+        or not spec
         or spec.permissions
         or spec.switchable
         or manifest.requires_modules
@@ -47,11 +81,11 @@ class ServiceSession:
         if self._active or self._stop.is_set():
             raise PluginError("Service already started or closed")
         try:
+            require_enabled(self.reg)
             if self.reg.source == "builtin":
                 self.provider = self.catalog.service(self.reg.id)
-                if close := getattr(self.provider, "close", None):
-                    self._cleanup.callback(close)
-                if start := getattr(self.provider, "start", None):
+                start = prepare_provider(self._cleanup, self.provider)
+                if start is not None:
                     start()
             else:
                 validate_external(self.reg.manifest)
@@ -79,6 +113,7 @@ class ServiceSession:
     def _check(self) -> None:
         if self._stop.is_set():
             raise PluginError("Service closed")
+        require_enabled(self.reg)
         grant = load_grants(self.space).get(self.reg.id)
         if (
             not grant
@@ -94,6 +129,7 @@ class ServiceSession:
     def call(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
         if not self._active or self.reg.source == "builtin" or command not in self._handlers:
             raise PluginError("Inactive service or unknown isolated operation")
+        self._check()
         success = False
         try:
             result = self._handlers[command](args)
@@ -114,8 +150,8 @@ class ServiceSession:
     def close(self) -> None:
         self._active = False
         self._stop.set()
-        self._cleanup.close()
         self.provider = None
+        self._cleanup.close()
 
     def __exit__(
         self,

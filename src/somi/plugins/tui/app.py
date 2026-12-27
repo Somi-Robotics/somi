@@ -30,7 +30,6 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from somi import i18n
-from somi.cli.idle_review import IdleReview
 from somi.cli.review import handle_review_command
 from somi.contracts.brain import Brain
 from somi.contracts.control import Priority
@@ -45,6 +44,7 @@ from somi.core.reflect.reflector import replayable
 from somi.core.registry import CapabilityRegistry
 from somi.core.session import Member, SomiSession
 from somi.i18n import t
+from somi.plugins.tui.idle_review import IdleReview
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter
 

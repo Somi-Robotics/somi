@@ -309,9 +309,9 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from somi.cli.tui import SomiTUI
     from somi.contracts.brain import BrainConfig
     from somi.plugins.scenes.dual_handover import handover_session
+    from somi.plugins.tui.app import SomiTUI
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")

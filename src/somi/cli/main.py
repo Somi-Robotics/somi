@@ -459,6 +459,23 @@ def run(
         rt.close()
 
 
+@app.command(help="Local simulation workspace / 本地仿真工作台")
+def studio(
+    scene: str = typer.Option("dual_handover", "--scene"),
+    port: int = typer.Option(8765, "--port", min=0, max=65535),
+    browser: bool = typer.Option(True, "--open/--no-open"),
+    space: Path | None = typer.Option(None, "--space"),  # noqa: B008
+    model: str | None = typer.Option(None, "--model", "-m", autocompletion=complete_model),
+    llm: bool = typer.Option(False, "--llm", help="Allow paid model requests / 允许在线模型调用"),
+    max_turns: int = typer.Option(40, "--max-turns", min=1),
+) -> None:
+    with cli_errors(), model_choice(model):
+        cat = get_catalog()
+        root = resolve_space(space)
+        with cat.open_interface("studio", root) as ui:
+            ui.provider(cat, scene, root, port, browser, llm or model is not None, max_turns)
+
+
 def _tui_language(value: str | None) -> str | None:
     if value:
         try:
@@ -500,19 +517,20 @@ def tui(
         True, "--task-hints/--no-task-hints", help="Include step hints for single robots only"
     ),
 ) -> None:
-    with cli_errors():
-        from somi.cli.tui import SomiTUI
+    from contextlib import ExitStack
+
     from somi.core.session import SomiSession
 
     if scene is not None and body is not None:
         raise typer.BadParameter(i18n.t("cli.exclusive"))
 
-    with cli_errors(), model_choice(model):
+    with cli_errors(), model_choice(model), ExitStack() as stack:
         from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
-        maybe_reexec_under_mjpython(gui=gui)
         space = resolve_space(space)
         cat = get_catalog()
+        ui = stack.enter_context(cat.open_interface("tui", space))
+        maybe_reexec_under_mjpython(gui=gui)
         resolved_scene = cat.try_get_scene(scene) if scene is not None else None
         if scene is not None and resolved_scene is None:
             resolved_scene = cat.get_scene(scene)  # raises descriptive ConfigError
@@ -549,12 +567,8 @@ def tui(
             session = SomiSession.single(rt)
             config = rt.brain_config
 
-    try:
-        SomiTUI.from_session(
-            session, model_name=config.model if config else "unconfigured", vision_mode=vision
-        ).run()
-    finally:
-        session.close()
+        stack.callback(session.close)
+        ui.provider(session, config.model if config else "unconfigured", vision)
 
 
 if __name__ == "__main__":

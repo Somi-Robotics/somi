@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from somi.cli.tui import SomiTUI
 from somi.core.audit import AuditLogger
 from somi.core.memory import MemoryStore
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
 from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.plugins.tui.app import SomiTUI
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 

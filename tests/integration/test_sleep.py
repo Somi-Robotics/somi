@@ -135,10 +135,10 @@ def test_idle_timer_interrupt_and_deadline():
 def test_idle_review_real_session(tmp_path, monkeypatch):
     import time
 
-    from somi.cli.idle_review import IdleReview
     from somi.core.runtime import SomiRuntime
     from somi.core.session import SomiSession
     from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+    from somi.plugins.tui.idle_review import IdleReview
 
     if not VX300S_VENDOR_XML.exists():
         pytest.skip("VX300S assets required")

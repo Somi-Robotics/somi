@@ -219,7 +219,7 @@ class SomiSession:
         targets = list(self.members.values()) if everyone else [self.current]
         for m in targets:
             with m.arbiter.identity.run(ids=ids.model_copy(update={"robot_id": m.name})):
-                m.arbiter.takeover("TUI takeover")
+                m.arbiter.takeover("Session takeover")
 
     def release(self, ids: RunIds | None) -> None:
         for m in self.members.values():

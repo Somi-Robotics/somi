@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from hashlib import sha256
-from math import ceil, cos, dist, floor, hypot, isfinite, sin
-from statistics import median
+from math import ceil, cos, dist, hypot, isfinite, sin
 from threading import Event
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from somi.contracts.evaluation import evaluate
 from somi.contracts.observation import XYZ
-from somi.contracts.skill import MotionSkill, PerformanceKey, PerformanceSample
+from somi.contracts.skill import MotionSkill, PerformanceKey, PerformanceSample, SpeedAdvice
 from somi.contracts.spatial import Displacement
 from somi.core.errors import PluginError
 from somi.core.identity import RunIds
@@ -21,27 +20,6 @@ from somi.core.tasks import Task
 
 if TYPE_CHECKING:
     from somi.core.runtime import SomiRuntime
-
-
-def region(point: XYZ) -> tuple[int, ...]:
-    return tuple(floor(v * 10) for v in point)
-
-
-def recent_errors(
-    samples: Iterable[PerformanceSample], profile: PerformanceKey, run: str
-) -> dict[tuple[int, ...], dict[str, float]]:
-    """One worst residual per run and 10 cm target cell. Preserve journal order."""
-    cells: dict[tuple[int, ...], dict[str, float]] = {}
-    for sample in samples:
-        if sample.profile != profile or sample.run_id == run:
-            continue
-        runs = cells.setdefault(region(sample.target), {})
-        runs[sample.run_id] = max(
-            runs.get(sample.run_id, 0.0), dist(sample.measured, sample.target)
-        )
-        if len(runs) > 5:
-            del runs[next(iter(runs))]
-    return cells
 
 
 class MotionController:
@@ -143,7 +121,7 @@ class MotionController:
             raise PluginError("Missing required interlock")
         arb = rt.arbiter
         token = arb.token
-        history: dict[tuple[int, ...], dict[str, float]] = {}
+        recommend: Callable[[XYZ], SpeedAdvice] | None = None
         if skill.history_speed:
             if (
                 not rt.builtin_simulation
@@ -158,9 +136,12 @@ class MotionController:
                 raise PluginError("Historical speed adjustment requires unloaded simulation")
             if skill.speed_scale > rt.charter.limits.max_speed_scale:
                 raise PluginError("Nominal skill speed exceeds charter")
-            history = recent_errors(
-                Task.feedback(rt.space_dir / "audit", profile), profile, ids.run_id
-            )
+            with rt.catalog.open_service("body_history", rt.space_dir) as service:
+                recommend = service.provider.speed_policy(
+                    Task.feedback(rt.space_dir / "audit", profile), profile, ids.run_id, skill
+                )
+                if not callable(recommend):
+                    raise PluginError("Missing speed policy")
         deadline = monotonic() + skill.timeout_s
 
         def check() -> None:
@@ -254,15 +235,12 @@ class MotionController:
                         args = dict(zip("xyz", target, strict=True))
                         if skill.axes in ("gripper_yaw", "tool_link") and yaw is not None:
                             args["yaw_rad"] = yaw
-                        errors = history.get(region(target), {})
-                        typical = median(errors.values()) if errors else None
-                        speed = skill.speed_scale
-                        if (
-                            len(errors) >= 3
-                            and typical is not None
-                            and typical >= 0.75 * skill.tolerance_m
-                        ):
-                            speed = max(0.05, speed * 0.5)
+                        advice = (
+                            recommend(target) if recommend else SpeedAdvice(speed=skill.speed_scale)
+                        )
+                        speed = advice.speed
+                        if not isfinite(speed) or not 0.05 <= speed <= skill.speed_scale:
+                            raise PluginError("Speed recommendation outside approved limits")
                         remaining = dist(actual, target)
                         attempts = 1 if holding else 1 + skill.free_space_corrections
                         for attempt in range(attempts):
@@ -286,8 +264,8 @@ class MotionController:
                                 prediction=preview["prediction"],
                                 speed_scale=speed,
                                 nominal_speed_scale=skill.speed_scale,
-                                history_runs=list(errors),
-                                history_median_m=typical,
+                                history_runs=list(advice.runs),
+                                history_median_m=advice.median_m,
                             )
                             call("move_to_pose", args)
                             actual, feedback = observe()

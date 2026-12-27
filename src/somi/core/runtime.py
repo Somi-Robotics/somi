@@ -19,7 +19,7 @@ from somi.core.errors import ConfigError
 from somi.core.events import EventStream
 from somi.core.evidence import EvidenceStore
 from somi.core.extensions.catalog import PluginCatalog
-from somi.core.extensions.lifecycle import ManagedCapability
+from somi.core.extensions.lifecycle import ManagedCapability, prepare_provider
 from somi.core.extensions.permissions import CapabilityHost, authorize, load_grants
 from somi.core.extensions.process import process_handlers
 from somi.core.hardware import TelemetryBackend
@@ -52,6 +52,7 @@ class SomiRuntime:
     exp_engine: ExperienceEngine
     brain: Brain | None
     brain_config: BrainConfig | None
+    catalog: PluginCatalog = field(default_factory=PluginCatalog.discover)
     bus_node: SomiNode | None = None
     builtin_simulation: bool = field(default=False, init=False)
     _closed: bool = field(default=False, init=False)
@@ -255,8 +256,9 @@ class SomiRuntime:
                     instance = cap.load_handlers(backend=backend)
                 cleanup = ExitStack()
                 rollback.callback(cleanup.close)
+                start_provider = None
                 if isinstance(instance, ManagedCapability):
-                    cleanup.callback(instance.close)
+                    start_provider = prepare_provider(cleanup, instance)
                     handlers = instance.handlers
                 else:
                     handlers = instance
@@ -269,8 +271,8 @@ class SomiRuntime:
                 if host:
                     cleanup.callback(host.close)
                     handlers = host.wrap(handlers, read_only)
-                if isinstance(instance, ManagedCapability) and instance.start:
-                    instance.start()
+                if start_provider is not None:
+                    start_provider()
                 arbiter.register_handlers(handlers)
                 plugins[cap.id] = (interface_id, expected, cleanup)
             memory = brain_memory if brain_memory is not None else MemoryStore(space_dir)
@@ -295,6 +297,7 @@ class SomiRuntime:
                     rollback.callback(brain.close)
 
             runtime = cls(
+                catalog=cat,
                 identity=identity,
                 space_dir=space_dir,
                 traj_dir=traj_dir,
