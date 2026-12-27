@@ -39,6 +39,8 @@ class BrainConfig:
     action_review: Callable[[list[dict[str, Any]]], str | None] | None = None
     reply_review: Callable[[list[dict[str, Any]], str], str | None] | None = None
 
+    overlap_observation: bool = False
+
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:
         values = dotenv_values(dotenv_path) | dict(os.environ)
@@ -49,6 +51,7 @@ class BrainConfig:
             )
         return cls(
             api_key=api_key,
+            overlap_observation=values.get("SOMI_OVERLAP_OBSERVATION", "").strip() == "1",
             base_url=values.get("SOMI_LLM_BASE_URL", "").strip() or "https://api.deepseek.com",
             model=model_from_file(dotenv_path),
         )

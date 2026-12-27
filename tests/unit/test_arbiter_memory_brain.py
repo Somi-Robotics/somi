@@ -283,3 +283,67 @@ def test_tip_warning_skips_queued_release_and_allows_reassessment() -> None:
     assert (
         result.tool_calls[1]["payload"]["error"]["details"]["failure_kind"] == "batch_interrupted"
     )
+
+
+@pytest.mark.parametrize(
+    "observation,z,accepted",
+    [
+        ("get_body_state", 0.15, True),
+        ("move_to_pose", 0.15, False),
+        ("get_body_state", -0.1, False),
+    ],
+)
+def test_overlap_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observation: str, z: float, accepted: bool
+) -> None:
+    from threading import Event
+
+    registry = CapabilityRegistry()
+    registry.load_yaml(INTERFACE_YAML)
+    audit = AuditLogger(tmp_path / "audit.jsonl")
+    backend = MuJoCoTabletopBackend(gui=False)
+    guard = Guard(Charter.from_yaml(CHARTER_YAML), audit=audit, embodiment_id=backend.embodiment_id)
+    arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
+    called = Event()
+    moving = Event()
+    original = arbiter.dispatch
+
+    def dispatch(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "move_to_pose":
+            moving.set()
+            assert called.wait(2)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(arbiter, "dispatch", dispatch)
+
+    class Model(_FakeCompletions):
+        def create(self, **kwargs: Any) -> Any:
+            if len(self.seen_messages) == 1:
+                assert moving.wait(2)
+                assert all(t["function"]["name"] == "get_body_state" for t in kwargs["tools"])
+                called.set()
+            return super().create(**kwargs)
+
+    model = Model(
+        [
+            _tool_response("1", "move_to_pose", {"x": 0.1, "y": 0.0, "z": z}),
+            _tool_response("2", observation, {}),
+            _text_response("done"),
+        ]
+    )
+    try:
+        brain = OpenAIBrain(
+            config=BrainConfig(api_key="test", max_turns=3, overlap_observation=True),
+            registry=registry,
+            arbiter=arbiter,
+            embodiment_id=backend.embodiment_id,
+            client=SimpleNamespace(chat=SimpleNamespace(completions=model)),
+        )
+        result = brain.run("move")
+        assert result.turns == 3 and result.completed
+        assert [r["tool"] for r in result.tool_calls] == ["move_to_pose"] + (
+            ["get_body_state"] if accepted else []
+        )
+        assert '"pending"' not in str(model.seen_messages[-1])
+    finally:
+        backend.close()

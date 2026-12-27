@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -241,6 +243,21 @@ class OpenAIBrain:
         recorded_calls: list[dict[str, Any]] = []
         reply = ""
 
+        config = self._config
+        reads = (
+            {
+                spec.name
+                for spec in self._registry.list_tools()
+                if spec.safety.read_only
+                and spec.name.rsplit("__", 1)[-1] in {"get_body_state", "detect_objects_vision"}
+                and not (config.report_policy or config.action_review or config.reply_review)
+            }
+            if config.overlap_observation
+            else set()
+        )
+        read_tools = [t for t in tools if t["function"]["name"] in reads]
+        reserved = 0
+        planned: tuple[str, str, list[Any]] | None = None
         revision = False
         for turn in range(1, self._config.max_turns + 1):
             policy = self._config.report_policy
@@ -271,9 +288,15 @@ class OpenAIBrain:
                 )
                 if on_event:
                     on_event("finalize", {"turn": turn, "reason": report_reason})
-            reasoning, raw_content, tool_calls = self._complete_turn(
-                messages, [] if report_reason or revision else tools, turn, token, on_event
-            )
+            if turn == reserved:
+                self._arbiter.ensure_active(token)
+                if planned is None:
+                    continue
+                reasoning, raw_content, tool_calls = planned
+            else:
+                reasoning, raw_content, tool_calls = self._complete_turn(
+                    messages, [] if report_reason or revision else tools, turn, token, on_event
+                )
             if (report_reason or revision) and tool_calls:
                 return RunResult(
                     "Unexpected tool request during final response.",
@@ -340,9 +363,65 @@ class OpenAIBrain:
                             "Skipped queued tool; reassess after " + interrupted,
                             failure_kind="batch_interrupted",
                         )
-                    result = self._arbiter.dispatch(
-                        name, args, actor="brain", priority=Priority.BRAIN, token=token
-                    )
+                    if (
+                        read_tools
+                        and len(tool_calls) == 1
+                        and name.rsplit("__", 1)[-1] == "move_to_pose"
+                        and turn + 1 < config.max_turns
+                    ):
+                        reserved = turn + 1
+                        planned = None
+                        pending = [
+                            *messages,
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": '{"status":"pending"}',
+                            },
+                            {
+                                "role": "user",
+                                "content": "Select one read-only observation for AFTER "
+                                "this motion succeeds. Do not assume success or issue any "
+                                "movement.",
+                            },
+                        ]
+
+                        # Keep motion on the caller thread. Never publish speculative text.
+                        def progress(kind: str, data: dict[str, Any]) -> None:
+                            if on_event and kind in {"turn", "usage"}:
+                                on_event(kind, data)
+
+                        with ThreadPoolExecutor(max_workers=1) as worker:
+                            future = worker.submit(
+                                copy_context().run,
+                                self._complete_turn,
+                                pending,
+                                read_tools,
+                                reserved,
+                                token,
+                                progress,
+                            )
+                            result = self._arbiter.dispatch(
+                                name, args, actor="brain", priority=Priority.BRAIN, token=token
+                            )
+                            try:
+                                _, _, requests = future.result()
+                            except Exception:
+                                self._arbiter.ensure_active(token)
+                                requests = []
+                                if on_event:
+                                    on_event("observation_plan_failed", {"turn": reserved})
+                            self._arbiter.ensure_active(token)
+                            if (
+                                len(requests) == 1
+                                and requests[0].function.name in reads
+                                and extract_reassessment_reason(result) is None
+                            ):
+                                planned = ("", "", requests)
+                    else:
+                        result = self._arbiter.dispatch(
+                            name, args, actor="brain", priority=Priority.BRAIN, token=token
+                        )
                     payload: dict[str, Any] = {"ok": True, "result": result}
                     fb_reason = extract_reassessment_reason(result)
                     if fb_reason is not None:
