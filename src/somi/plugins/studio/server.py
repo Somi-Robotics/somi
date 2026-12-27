@@ -17,6 +17,7 @@ from somi.core.extensions.catalog import PluginCatalog
 from somi.core.identity import RunIds
 from somi.core.session import SomiSession
 from somi.plugins.demos.survey import observe
+from somi.plugins.mujoco.timeline import Timeline
 from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
 from somi.plugins.mujoco.world import SharedMuJoCoWorld
 from somi.plugins.studio.browser import open_browser
@@ -43,6 +44,11 @@ class Studio:
         self.session = session
         self.world = world
         self.frames = Frames(world)
+        self.replaying = False
+        with world.lock:
+            self.history = Timeline(max(1, round(0.05 / world.model.opt.timestep)), self.signals)
+            self.history.capture(world.tick, world.data)
+            world.timeline = self.history
         self.model = model
         self.secret = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
@@ -96,11 +102,44 @@ class Studio:
                 if self.active and not self.session.human_active:
                     self.session.takeover(self.active, everyone=True)
 
+    def signals(self) -> dict[str, Any]:
+        session = self.session
+        robots = {}
+        for name, m in session.members.items():
+            assert isinstance(m.backend, MuJoCoVX300SBackend)
+            st = m.backend.get_body_state()
+            robots[name] = dict(
+                body=m.backend.embodiment_id,
+                cameras=st["cameras"],
+                xyz=st["end_effector"]["position_m"],
+                joints=st["joints"]["position_rad"],
+                velocity=st["joints"]["velocity_rad_s"],
+                opening=st["gripper"]["opening_m"],
+                holding=st["gripper"]["holding_object"],
+            )
+        return robots
+
+    def seek(self, tab: str, tick: object) -> dict[str, Any]:
+        with self.lock, self.world.lock:
+            snap = self.history.get(tick) if tick is not None else None
+            if tab == self.writer and self.replaying != (snap is not None):
+                self.replaying = snap is not None
+                self.revision += 1
+            if snap is None:
+                return {}
+            return dict(
+                tick=snap.tick,
+                sim_time=snap.seconds,
+                robots=snap.signals,
+                events=[e for e in self.events if e["at"] <= snap.at],
+            )
+
     def state(self, tab: str) -> dict[str, Any]:
         with self.lock:
             self.expire()
             now = time.monotonic()
             if not self.writer:
+                self.replaying = False
                 self.writer = tab
                 self.revision += 1
             writer = self.writer == tab
@@ -122,22 +161,18 @@ class Studio:
                 )
             session = self.session
             with self.world.lock:
-                robots = {}
-                for name, m in session.members.items():
-                    assert isinstance(m.backend, MuJoCoVX300SBackend)
-                    st = m.backend.get_body_state()
-                    robots[name] = dict(
-                        body=m.backend.embodiment_id,
-                        cameras=st["cameras"],
-                        xyz=st["end_effector"]["position_m"],
-                        joints=st["joints"]["position_rad"],
-                        velocity=st["joints"]["velocity_rad_s"],
-                        opening=st["gripper"]["opening_m"],
-                        holding=st["gripper"]["holding_object"],
-                    )
+                robots = self.signals()
+                frames = self.history.frames
+                timeline = dict(
+                    first=next(iter(frames)),
+                    last=next(reversed(frames)),
+                    stride=self.history.stride,
+                    dt=self.world.model.opt.timestep,
+                )
                 tick = self.world.tick
                 sim_time = float(self.world.data.time)
             return dict(
+                timeline=timeline,
                 robots=robots,
                 tick=tick,
                 sim_time=sim_time,
@@ -160,6 +195,7 @@ class Studio:
             action = data.get("action")
             if (
                 self.closing
+                or (self.replaying and action != "takeover")
                 or tab != self.writer
                 or time.monotonic() >= self.expires
                 or data.get("revision") != self.revision
@@ -295,6 +331,8 @@ class Studio:
             self.closing = True
             if self.active:
                 self.session.takeover(self.active, everyone=True)
+        with self.world.lock:
+            self.world.timeline = None
         self.frames.stop.set()
         if self.frames.worker.is_alive():
             self.frames.worker.join()
@@ -389,8 +427,10 @@ class Handler(BaseHTTPRequestHandler):
                         result[name] = None
             elif self.path == "/meta":
                 result = studio.meta
+            elif self.path == "/seek":
+                result = studio.seek(tab, body.get("at", False))
             elif self.path == "/frame":
-                frame = studio.frames.get(str(body.get("name")), body.get("view"))
+                frame = studio.frames.get(str(body.get("name")), body.get("view"), body.get("at"))
                 if frame is None or frame[0] == body.get("tick"):
                     return self.send(b"", status=204)
                 return self.send(frame[1], "image/png", tick=frame[0])

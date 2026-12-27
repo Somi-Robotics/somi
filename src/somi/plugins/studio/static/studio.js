@@ -447,6 +447,122 @@ function updateMeters() {
             s.unit;
     });
 }
+let liveState,
+    replay = null,
+    seeking = false,
+    requested,
+    playing = false,
+    speed = 1;
+const slider = $("scrub");
+function showSnapshot() {
+    state = replay ? { ...liveState, ...replay } : liveState;
+    const { first, last, stride } = liveState.timeline;
+    slider.min = first;
+    slider.max = last;
+    slider.step = stride;
+    slider.disabled = first === last;
+    slider.value = replay?.tick ?? last;
+    slider.style.setProperty(
+        "--seen",
+        (100 * (slider.value - first)) / Math.max(last - first, 1) + "%",
+    );
+    $("clock").textContent = state.sim_time.toFixed(2) + " s";
+    $("transport").hidden = !replay;
+    $("status").textContent = replay
+        ? "回放 · 只读　|　" +
+          (liveState.busy ? "实时任务仍在执行" : "实时任务空闲")
+        : state.renderer_error
+          ? "渲染失败，请检查 OpenGL"
+          : "MuJoCo　·　" + state.tick + " ticks　·　" + meta.tools + " tools";
+    sample();
+    updateMeters();
+    info();
+    controls();
+}
+function stopPlayback() {
+    playing = false;
+    $("play").textContent = "▶";
+}
+async function seek(at) {
+    requested = at;
+    if (seeking) return;
+    seeking = true;
+    controls();
+    try {
+        while (requested !== undefined) {
+            const tick = requested;
+            requested = undefined;
+            const data = await api("seek", { at: tick });
+            if (!replay || tick === null || tick < replay.tick) trends.clear();
+            replay = tick === null ? null : data;
+            showSnapshot();
+            video();
+        }
+    } catch (e) {
+        stopPlayback();
+        $("note").textContent = "回放已过期或连接异常，请回到实时";
+        $("transport").hidden = false;
+    } finally {
+        seeking = false;
+        controls();
+    }
+}
+slider.oninput = () => {
+    stopPlayback();
+    seek(Number(slider.value));
+};
+$("live").onclick = () => {
+    stopPlayback();
+    seek(null);
+};
+function step(direction) {
+    const { first, last, stride } = liveState.timeline;
+    return seek(
+        Math.min(last, Math.max(first, replay.tick + direction * stride)),
+    );
+}
+$("prev").onclick = () => {
+    stopPlayback();
+    if (replay) step(-1);
+};
+$("next").onclick = () => {
+    stopPlayback();
+    if (replay) step(1);
+};
+$("rate").onclick = () => {
+    speed = speed === 2 ? 0.5 : speed * 2;
+    $("rate").textContent = speed + "×";
+};
+$("play").onclick = () => {
+    if (playing || !replay) return stopPlayback();
+    playing = true;
+    $("play").textContent = "Ⅱ";
+    let start = performance.now(),
+        base = replay.tick;
+    function advance() {
+        if (!playing || !replay) return;
+        const { first, last, stride, dt } = liveState.timeline;
+        if (replay.tick >= last) return stopPlayback();
+        if (!seeking && clips.get(selected)?.tick === replay.tick) {
+            const tick = Math.min(
+                last,
+                Math.max(
+                    first,
+                    base +
+                        stride *
+                            Math.floor(
+                                ((performance.now() - start) * speed) /
+                                    1000 /
+                                    (dt * stride),
+                            ),
+                ),
+            );
+            if (tick > replay.tick) seek(tick);
+        }
+        requestAnimationFrame(advance);
+    }
+    advance();
+};
 async function video() {
     if (online && !document.hidden) {
         const keys = new Set([selected, ...panels]);
@@ -461,12 +577,15 @@ async function video() {
                 continue;
             clips.set(k, clip);
             clip.pending = true;
+            const at = replay?.tick ?? null;
             api("frame", {
+                at,
                 name: k,
                 view: angle,
                 tick: clip.view === angle ? clip.tick : null,
             })
                 .then(async (r) => {
+                    if (at !== (replay?.tick ?? null)) return;
                     if (r.status === 204) {
                         clip.waiting = angle;
                         return;
@@ -1132,11 +1251,14 @@ $("bots").onclick = () => changeTab(false);
 $("logs").onclick = () => changeTab(true);
 function controls() {
     const allowed = online && state?.writer && !pending;
-    $("send").disabled = input.value.startsWith("/")
-        ? !online || pending
-        : !allowed || state.busy || state.manual || state.paused;
+    const reviewing = !!replay || seeking;
+    $("send").disabled =
+        reviewing ||
+        (input.value.startsWith("/")
+            ? !online || pending
+            : !allowed || state.busy || state.manual || state.paused);
     for (const btn of $("accessList").querySelectorAll("button")) {
-        btn.disabled = !allowed;
+        btn.disabled = reviewing || !allowed;
         btn.setAttribute(
             "aria-checked",
             String(
@@ -1149,7 +1271,8 @@ function controls() {
     $("takeover").disabled = !allowed || state.manual;
     $("release").hidden = !state?.manual;
     $("resume").hidden = !state?.paused || state?.manual;
-    $("release").disabled = $("resume").disabled = !allowed || state.busy;
+    $("release").disabled = $("resume").disabled =
+        reviewing || !allowed || state.busy;
     $("hero").classList.toggle("stale", !online || state.renderer_error);
     $("connection").textContent = !online
         ? "连接中断"
@@ -1193,6 +1316,7 @@ function initAccess() {
     }
 }
 async function command(action, text, extra = {}) {
+    if ((replay || seeking) && action !== "takeover") return false;
     if (!online || pending || !state.writer) return false;
     pending = true;
     controls();
@@ -1535,23 +1659,14 @@ async function poll() {
                 sessionStorage.setItem("studio-key", auth);
             } catch {}
         }
-        state = await api("state");
+        liveState = await api("state");
+        state = liveState;
         if (!active) init();
         if (!online) $("note").textContent = "";
         online = true;
         lastSeen = Date.now();
-        $("clock").textContent = state.sim_time.toFixed(2) + " s";
-        $("status").textContent = state.renderer_error
-            ? "渲染失败，请检查 OpenGL"
-            : "MuJoCo　·　" +
-              state.tick +
-              " ticks　·　" +
-              meta.tools +
-              " tools";
-        sample();
-        updateMeters();
+        showSnapshot();
         messages();
-        info();
     } catch (e) {
         online = false;
         $("note").textContent = e.message;

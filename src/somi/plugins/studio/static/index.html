@@ -144,8 +144,23 @@
             <section>
                 <article id="view">
                     <div class="bar">
-                        <b>仿真视图</b><small id="clock"></small
-                        ><span class="fill"></span>
+                        <b>仿真视图</b><small id="clock"></small>
+                        <input
+                            id="scrub"
+                            type="range"
+                            aria-label="仿真回放时间"
+                            disabled
+                            min="0"
+                            max="0"
+                            value="0"
+                        />
+                        <div id="transport" hidden>
+                            <button id="prev" title="上一帧">‹</button
+                            ><button id="play" title="播放或暂停">▶</button
+                            ><button id="next" title="下一帧">›</button
+                            ><button id="rate">1×</button
+                            ><button id="live">回到实时</button>
+                        </div>
                         <details class="pop">
                             <summary id="current">全景</summary>
                             <div id="sources"></div>

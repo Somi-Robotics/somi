@@ -91,7 +91,7 @@ def test_orbit_cache_is_view_specific_and_bounded(ui):
     frames = ui.frames
     view = [90, -35, 1.6, 0, 0, 0]
     assert frames.get("overview", view) is None
-    frames.images[("overview", tuple(view))] = (2, b"first")
+    frames.images[("overview", tuple(view), None)] = (2, b"first")
     assert frames.get("overview", view) == (2, b"first")
     for i in range(30):
         assert frames.get("overview", [i, *view[1:]]) is None
@@ -168,3 +168,34 @@ def test_display_cameras_independent_of_operator_grants(ui):
     assert not state["robots"]["arm_left"]["cameras"]
     assert "arm_left__top_cam" in ui.meta["cameras"]
     assert state["robots"]["arm_right"]["cameras"]
+
+
+def test_timeline_isolated_and_takeover_available(ui):
+    import mujoco
+    import numpy as np
+
+    ui.state("a")
+    ui.history.capacity = 3
+    world = ui.world
+    step = ui.history.stride
+    world.step(step * 3)
+    assert len(ui.history.frames) == 3
+    for invalid in (0, True, 0.5, -1, "1", step + 1):
+        with pytest.raises(ValueError):
+            ui.seek("a", invalid)
+    ui.seek("b", step)
+    assert not ui.replaying
+    before = world.data.qpos.copy()
+    snapshot = ui.seek("a", step)
+    assert snapshot["sim_time"] < world.data.time
+    assert set(snapshot["robots"]) == set(ui.session.members)
+    scratch = mujoco.MjData(world.model)
+    ui.history.get(step).project(scratch)
+    assert scratch.time == snapshot["sim_time"]
+    assert np.array_equal(before, world.data.qpos)
+    with pytest.raises(ValueError):
+        ui.command("a", dict(action="task", text="/state", channel="c", revision=ui.revision))
+    ui.command("a", dict(action="takeover", revision=ui.revision))
+    assert ui.session.human_active
+    ui.seek("a", None)
+    assert not ui.replaying

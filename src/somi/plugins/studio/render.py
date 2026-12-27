@@ -49,16 +49,23 @@ class Frames:
         self.world = world
         self.cameras = {world.model.camera(i).name for i in range(world.model.ncam)}
         self.lock = threading.Lock()
-        self.requested: dict[tuple[str, View], float] = {}
-        self.images: dict[tuple[str, View], tuple[int, bytes]] = {}
+        self.requested: dict[tuple[str, View, int | None], float] = {}
+        self.images: dict[tuple[str, View, int | None], tuple[int, bytes]] = {}
         self.stop = threading.Event()
         self.failed = False
         self.worker = threading.Thread(target=self.render, daemon=True)
 
-    def get(self, name: str, view: object = None) -> tuple[int, bytes] | None:
+    def get(
+        self, name: str, view: object = None, at: int | None = None
+    ) -> tuple[int, bytes] | None:
         if name not in self.cameras:
             raise ValueError("Unknown camera")
-        key = (name, orbit(view) if name == "overview" and view is not None else ())
+        if at is not None:
+            with self.world.lock:
+                if not self.world.timeline:
+                    raise ValueError
+                self.world.timeline.get(at)
+        key = (name, orbit(view) if name == "overview" and view is not None else (), at)
         with self.lock:
             if key not in self.requested and len(self.requested) >= 24:
                 oldest = min(self.requested, key=self.requested.__getitem__)
@@ -85,18 +92,21 @@ class Frames:
                             self.requested[n] = 0
                     if not names:
                         continue
-                    with w.lock:
-                        tick = w.tick
-                        if all(t == tick for t in names.values()):
-                            continue
-                        data.qpos[:] = w.data.qpos
-                        data.qvel[:] = w.data.qvel
-                        data.time = w.data.time
-                    mujoco.mj_forward(w.model, data)
                     for key in names:
-                        name, view = key
-                        if names[key] == tick:
-                            continue
+                        name, view, at = key
+                        with w.lock:
+                            tick = w.tick if at is None else at
+                            if names[key] == tick:
+                                continue
+                            if at is None:
+                                data.qpos[:] = w.data.qpos
+                                data.qvel[:] = w.data.qvel
+                                data.time = w.data.time
+                            elif w.timeline and at in w.timeline.frames:
+                                w.timeline.frames[at].project(data)
+                            else:
+                                continue
+                        mujoco.mj_forward(w.model, data)
                         if self.stop.is_set():
                             return
                         if view:

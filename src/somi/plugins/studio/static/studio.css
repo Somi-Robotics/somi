@@ -1482,3 +1482,43 @@ summary {
         radial-gradient(circle at 21px center, #173330 5px, transparent 6px),
         var(--mint);
 }
+#scrub {
+    flex: 1;
+    min-width: 48px;
+    width: 0;
+    padding: 0;
+    height: 5px;
+    border: 0;
+    border-radius: 8px;
+    appearance: none;
+    cursor: pointer;
+    background: linear-gradient(
+        90deg,
+        #85ddc4 var(--seen),
+        #394346 var(--seen)
+    );
+    accent-color: #85ddc4;
+}
+#scrub:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+#transport:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+#transport button {
+    padding: 4px 6px;
+    white-space: nowrap;
+}
+#live {
+    color: #85ddc4;
+    background: #243730;
+}
+#view > .bar {
+    flex-wrap: wrap;
+}
+#clock {
+    font-variant-numeric: tabular-nums;
+}
