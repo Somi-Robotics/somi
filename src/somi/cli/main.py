@@ -21,6 +21,7 @@ from somi.cli.commands import (
 from somi.cli.commands import (
     audit as audit_cmd,
 )
+from somi.cli.commands import benchmark as benchmark_cmd
 from somi.cli.commands import (
     capability as capability_cmd,
 )
@@ -71,6 +72,8 @@ app.add_typer(model_cmd.app, name="model")
 app.add_typer(robot_cmd.app, name="robot")
 app.add_typer(scene_cmd.app, name="scene")
 app.add_typer(demo_cmd.app, name="demo")
+demo_cmd.app.command("test", help="Alias for benchmark run / 兼容原实验命令")(benchmark_cmd.run)
+app.add_typer(benchmark_cmd.app, name="benchmark")
 app.add_typer(plugin_cmd.app, name="plugin")
 app.add_typer(asset_cmd.app, name="asset")
 app.add_typer(capability_cmd.app, name="capability")

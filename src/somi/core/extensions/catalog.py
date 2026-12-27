@@ -259,6 +259,7 @@ class PluginCatalog:
         self.scenes: dict[str, RegisteredScene] = {}
         self._scene_aliases: dict[str, str] = {}
         self.demos: dict[str, RegisteredDemo] = {}
+        self.benchmarks: dict[str, RegisteredDemo] = {}
 
         for reg in plugins:
             if reg.id in self.plugins:
@@ -303,7 +304,16 @@ class PluginCatalog:
             for d in reg.manifest.demos:
                 if d.id in self.demos:
                     raise ConfigError(f"Duplicate demo id {d.id!r}", demo_id=d.id)
-                self.demos[d.id] = RegisteredDemo(plugin=reg, spec=d)
+                demo = RegisteredDemo(plugin=reg, spec=d)
+                self.demos[d.id] = demo
+                if d.benchmark_entrypoint:
+                    for name in (d.id, *d.benchmark_aliases):
+                        if name in self.benchmarks:
+                            raise ConfigError(f"Duplicate benchmark name {name!r}")
+                        self.benchmarks[name] = demo
+        for name, entry in self.benchmarks.items():
+            if name != entry.id and name in self.demos:
+                raise ConfigError(f"Benchmark alias shadows demo {name!r}")
 
     @classmethod
     def discover(

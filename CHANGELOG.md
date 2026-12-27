@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Discover and run plugin benchmarks with `somi benchmark`, inspect reports and run an offline Cartesian manipulation baseline.
 - Reviewed motion recipes linked to live experience revisions, holdout validation and revocation.
 - Read-only hardware telemetry bindings and fault injection tests.
 - Discoverable CLI and TUI extension commands with explicit grants and optional Linux namespace isolation.

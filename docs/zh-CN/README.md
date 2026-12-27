@@ -113,11 +113,24 @@ somi tui --scene dual_handover --model pro --lang zh-CN --gui
 
 在 TUI 中按 F1 查看命令，F6 切换中英文，F8 显示或隐藏侧栏。输入 `/` 后用 ↑↓ 选择、Tab 补全、Enter 确认。`/model` 查看当前模型，`/model pro` 在任务空闲时切换，仅影响本次会话。用 `/lang en` 或 `/lang zh-CN` 指定语言，启动默认语言可通过 `SOMI_LANG` 设置。界面切换保留原始消息和插件数据。
 
+## 统一基准测试
+
+前三条命令可在安装 MuJoCo 后离线使用。单臂基准用笛卡尔机械臂脚本读取仿真位置，红块初始位置在两个水平轴各扰动最多 35 mm，放置后连续 300 ms 检查托盘支撑、投影边界和稳定性。可用 `--fixed` 关闭扰动。该指标衡量脚本重复性。其他实验需 VX300S 资产。报告默认写入 `~/.somi/benchmarks`，可通过 SOMI_HOME 更改。使用自定义输出目录时，给 report 传入目录或报告文件。原有 `somi demo test` 继续可用。
+
+```bash
+somi benchmark list
+somi benchmark run manipulation --runs 5 --seed 100
+somi benchmark report --json
+somi benchmark run handover --fixed
+somi benchmark run embodiment --fixed
+somi benchmark run local_handover
+```
+
 ## 用左腕相机观察右夹爪
 
 ~~~bash
 somi demo run peer_observation --gui
-somi demo test peer_observation
+somi benchmark run embodiment
 ~~~
 
 这个离线实验使用 VX300S 仿真资产。只有左臂处理图像，根据右夹爪专用工装上的三个彩色标记估计夹爪位置和偏航。两臂使用明确标定的局部变换，在同一仿真步核对右臂本体反馈。观测结果只供比较，不会修改运动指令或标定。
@@ -128,7 +141,7 @@ somi demo test peer_observation
 
 ~~~bash
 somi demo run local_handover --gui
-somi demo test local_handover
+somi benchmark run local_handover
 ~~~
 
 两臂分别通过顶视相机测量带方向标记的交接板。左臂放下红块，退出预约区，右臂复察后再抓取。离线测试覆盖右工位和平台的三组角度，由独立判分器核对支撑顺序、对齐误差与最终落盘。原来的 dual_handover 仍是空中交接。
@@ -136,10 +149,10 @@ somi demo test local_handover
 ## 双臂接力基准测试
 
 ```bash
-somi demo test dual_handover --fixed
-somi demo test dual_handover --runs 10 --seed 100
-somi demo test dual_handover --model flash --runs 10 --seed 100
-somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
+somi benchmark run handover --fixed
+somi benchmark run handover --runs 10 --seed 100
+somi benchmark run handover --model flash --runs 10 --seed 100
+somi benchmark compare experience --model flash --runs 10 --seed 100
 ```
 
 模型测试报告的 `context_by_turn` 逐轮记录消息和工具定义的 UTF-8 字节数，以及服务商返回的 Token 和缓存统计。`retrieved_experience` 记录检索返回的经验条目与版本。可选参数 `--compact-history` 按机器人、工具和相机分别保留最近两轮完整观测，将更早的成功观测缩成摘要。此实验选项同时作用于两个对照组，可能降低前缀缓存命中率或丢失有用细节。评估时请同时核对物理判分和实际用量。

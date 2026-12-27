@@ -119,11 +119,24 @@ Use `somi model alias fast provider/model-id` to add an alias, `somi model use f
 
 Press F1 for help, F6 to switch languages, and F8 to toggle the sidebar. Type `/`, select with ↑↓, complete with Tab, and confirm with Enter. Use `/model` to inspect the active model, or `/model pro` while idle to change it for this session. Use `/lang en` or `/lang zh-CN` to select a language. Set `SOMI_LANG` for startup. Existing messages and plugin content keep their original text.
 
+## Benchmark CLI
+
+The first three commands work offline with MuJoCo. The manipulation benchmark uses a scripted Cartesian arm and simulation state. Each run varies the red block position by up to 35 mm per axis and checks tray support, full containment and stability over 300 ms. Use `--fixed` to disable variation. This measures script repeatability. The other suites need VX300S assets. Reports default to `~/.somi/benchmarks` or the configured Somi home. Pass a report file or directory to inspect a custom output location. The older `somi demo test` command remains available.
+
+```bash
+somi benchmark list
+somi benchmark run manipulation --runs 5 --seed 100
+somi benchmark report --json
+somi benchmark run handover --fixed
+somi benchmark run embodiment --fixed
+somi benchmark run local_handover
+```
+
 ## See the right gripper from the left wrist
 
 ~~~bash
 somi demo run peer_observation --gui
-somi demo test peer_observation
+somi benchmark run embodiment
 ~~~
 
 This offline simulation uses the VX300S assets. Only the left arm processes images. It locates three coloured markers on a rigid fixture attached to the right gripper. Both arms use an explicit local alignment. The benchmark compares position and yaw with right-arm feedback at the same physics step. It never feeds the estimate back into motion or calibration.
@@ -134,7 +147,7 @@ Each batch includes three fixed poses and twelve perturbations. Use `--fixed` fo
 
 ~~~bash
 somi demo run local_handover --gui
-somi demo test local_handover
+somi benchmark run local_handover
 ~~~
 
 Each arm measures a marked plate in its own base frame. The left arm sets the block down and exits the reserved region. The right arm reobserves it before picking it up. The offline test rotates the right station and plate in three configurations. A separate judge checks the support sequence, alignment and final placement. The original dual_handover demo still transfers the block in midair.
@@ -142,10 +155,10 @@ Each arm measures a marked plate in its own base frame. The left arm sets the bl
 ## Handover benchmark
 
 ```bash
-somi demo test dual_handover --fixed
-somi demo test dual_handover --runs 10 --seed 100
-somi demo test dual_handover --model flash --runs 10 --seed 100
-somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
+somi benchmark run handover --fixed
+somi benchmark run handover --runs 10 --seed 100
+somi benchmark run handover --model flash --runs 10 --seed 100
+somi benchmark compare experience --model flash --runs 10 --seed 100
 ```
 
 Model trials record per-turn UTF-8 message and tool sizes in `context_by_turn`, alongside available provider token and cache counts. `retrieved_experience` identifies returned entries and revisions. Add `--compact-history` to summarize older successful observations while retaining the two latest observation turns per robot, tool and camera. This experimental option applies to both comparison groups. It may reduce prefix cache hits or remove useful details. Check physical scores and provider usage together.

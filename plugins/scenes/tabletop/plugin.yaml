@@ -23,6 +23,9 @@ demos:
     options: [audit_path, vision, task_hints]
     default_body: vx300s
     entrypoint: scene.py:run_pick_place_demo
+    benchmark_entrypoint: scene.py:benchmark
+    benchmark_aliases: [manipulation]
+    benchmark_summary: Scripted Cartesian pick and place / 笛卡尔单臂脚本抓放
     summary: Scripted or LLM single-arm tabletop pick-and-place through Guard & Arbiter
   - id: llm_pick_place
     robots: 1

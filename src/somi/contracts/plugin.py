@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from somi.core.permissions import Permission
 
@@ -73,6 +73,25 @@ class DemoContribution(BaseModel):
     summary: str = ""
     entrypoint: str
     benchmark_entrypoint: str | None = None
+    benchmark_aliases: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")]] = Field(
+        default_factory=list
+    )
+    benchmark_summary: str = ""
+    benchmark_llm: bool = False
+    benchmark_compare: bool = False
+
+    @model_validator(mode="after")
+    def check_benchmark(self) -> DemoContribution:
+        if not self.benchmark_entrypoint and (
+            self.benchmark_aliases
+            or self.benchmark_summary
+            or self.benchmark_llm
+            or self.benchmark_compare
+        ):
+            raise ValueError("Benchmark options require benchmark_entrypoint")
+        if self.benchmark_compare and not self.benchmark_llm:
+            raise ValueError("Experience comparison requires benchmark_llm")
+        return self
 
 
 class ExtensionCommand(BaseModel):
