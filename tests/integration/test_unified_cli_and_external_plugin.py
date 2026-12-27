@@ -39,10 +39,11 @@ def test_unified_cli_discovery_and_doctor(tmp_path: Path, monkeypatch: pytest.Mo
         assert expected in res.stdout
 
     # Secret must always be redacted from config output
-    monkeypatch.setenv("SOMI_LLM_API_KEY", "synthetic-redaction-marker")
+    marker = "synthetic-redaction-marker"
+    monkeypatch.setenv("SOMI_LLM_API_KEY", marker)
     cfg = runner.invoke(app, ["config", "get", "SOMI_LLM_API_KEY"])
     assert cfg.exit_code == 0
-    assert "sk-super-secret" not in cfg.stdout
+    assert marker not in cfg.stdout
 
 
 def test_external_plugin_full_lifecycle_without_core_changes(
