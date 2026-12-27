@@ -44,6 +44,7 @@ from somi.cli.commands import (
 from somi.cli.commands import (
     scene as scene_cmd,
 )
+from somi.cli.commands import sleep as sleep_cmd
 from somi.cli.commands import space as space_cmd
 from somi.cli.commands.ext import ext
 from somi.cli.context import (
@@ -54,6 +55,7 @@ from somi.cli.context import (
     console,
     get_catalog,
 )
+from somi.cli.review import handle_review_command
 from somi.contracts.control import Priority
 from somi.core import logging as somi_logging
 from somi.core.assets.menagerie import list_assets
@@ -62,11 +64,12 @@ from somi.core.errors import SomiError
 from somi.core.models import complete_model, dotenv_values, effective_model, model_choice
 from somi.core.reflect import reflect_and_save, try_replay_cached
 from somi.core.resources import TEMPLATE_DIR
-from somi.core.runtime import SomiRuntime, handle_review_command, scene_space
-from somi.core.workspace import env_file, resolve_space
+from somi.core.runtime import SomiRuntime
+from somi.core.workspace import env_file, resolve_space, scene_space
 
 app = typer.Typer(no_args_is_help=True, add_completion=True)
 app.command("ext", add_help_option=False)(ext)
+app.add_typer(sleep_cmd.app, name="sleep")
 app.add_typer(space_cmd.app, name="space")
 app.add_typer(model_cmd.app, name="model")
 app.add_typer(robot_cmd.app, name="robot")

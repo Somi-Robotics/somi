@@ -8,12 +8,14 @@ from unittest.mock import patch
 
 import pytest
 
+from somi.cli.review import handle_review_command
 from somi.contracts.note import ExperienceNote
 from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError, PluginError
 from somi.core.identity import RobotIdentity
 from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.core.runtime import SomiRuntime, ensure_vault, handle_review_command
+from somi.core.runtime import SomiRuntime
+from somi.core.workspace import ensure_vault
 
 
 @pytest.fixture

@@ -9,8 +9,8 @@ from threading import RLock
 from time import monotonic_ns
 
 from somi.contracts.observation import XYZ, Evidence, Observation, Relation
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.station import StationPose
-from somi.core.timeline import CLOCK_DOMAIN
 
 
 @dataclass(frozen=True)

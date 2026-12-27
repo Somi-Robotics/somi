@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from somi.core.errors import ConfigError
-from somi.core.runtime import scene_space
-from somi.core.workspace import env_file
+from somi.core.workspace import env_file, scene_space
 from somi.plugins.brains.factory import resolve_brain_config
 from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
 

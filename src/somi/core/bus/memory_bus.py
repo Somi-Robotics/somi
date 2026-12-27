@@ -16,8 +16,8 @@ from uuid import uuid4
 from somi.core.bus.base import MessageCallback, ServiceHandler, SomiBus
 from somi.core.bus.models import BusMessage, NodeDescriptor, Subscription
 from somi.core.errors import GuardRejectionError, PluginError
-from somi.core.leases import Leases
-from somi.core.timeline import CLOCK_DOMAIN
+from somi.core.events.timeline import CLOCK_DOMAIN
+from somi.core.scheduler.leases import Leases
 
 
 class _Receipt(Future[dict[str, Any]]):

@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from somi.cli.review import handle_review_command
 from somi.core.errors import GuardRejectionError
 from somi.core.memory.experience_engine import ExperienceEngine, _slugify
-from somi.core.runtime import SomiRuntime, handle_review_command
+from somi.core.runtime import SomiRuntime
 from somi.safety.guard import AxisLimit, ForbiddenZone
 
 

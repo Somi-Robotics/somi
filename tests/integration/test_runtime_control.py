@@ -454,3 +454,76 @@ def test_derived_recipe_rechecked_at_motion(rt):
     engine.record_evidence(**ref.model_dump(), run_id="counterexample", outcome="failure")
     with pytest.raises(PluginError, match="verified"):
         move()
+
+
+def test_bus_events_are_out_of_band(rt):
+    bus = InMemoryBus()
+    received = []
+    started, release, done = Event(), Event(), Event()
+
+    def subscriber(msg):
+        received.append(msg)
+        if len(received) == 1:
+            started.set()
+            release.wait(2)
+            raise ValueError("observer failed")
+        done.set()
+
+    node = rt.connect_bus(bus)
+    with bus.subscribe("worlds/local/robots/arm/events", subscriber):
+        try:
+            with rt.identity.run() as ids, rt.arbiter.task_context(ids.task_id, ids.run_id):
+                assert started.wait(1)
+                rt.arbiter.dispatch("get_body_state", {}, actor="demo")
+                assert len(received) == 1
+            release.set()
+            assert done.wait(2)
+            assert node.event_errors == 1
+            assert received[0].run_id == ids.run_id
+            assert received[0].payload["event"]["name"] == "task.started"
+            assert "args" not in received[1].payload["event"]
+        finally:
+            release.set()
+            node.close()
+            node._publisher.join(1)
+            assert not node._publisher.is_alive()
+            bus.close()
+
+
+def test_history_speed_policy_uses_matched_runs(rt):
+    from somi.contracts.skill import PerformanceSample
+
+    install(rt)
+    skill = rt.skills.current("shift").model_copy(update={"revision": 3, "history_speed": True})
+    rt.skills.propose(skill, "author")
+    rt.skills.verify(
+        "shift", 3, reviewer="reviewer", validate=lambda s: ("validation", Evaluation("passed"))
+    )
+    rt.skills.activate("shift", 3)
+    key = rt.controller.profile("shift")
+    x, y, z = rt.backend.state()["ee_pos_m"]
+    target = (x + 0.01, y, z)
+    for index in range(5):
+        ids = rt.identity.new_run()
+        profile = key if index < 3 else key.model_copy(update={"payload": "other"})
+        sample = PerformanceSample(
+            profile=profile,
+            run_id=ids.run_id,
+            action_id=str(index),
+            target=target,
+            tolerance_m=0.012,
+            measured=(x + 0.021, y, z),
+        )
+        t = Task(rt.space_dir / "audit", ids)
+        t.checkpoint("feedback", **sample.model_dump())
+        t.finish(Evaluation("passed"), model=None, robot=True, evidence={})
+    ids = rt.identity.new_run()
+    rt.controller.move("shift", (0.01, 0, 0), ids=ids, payload="empty", calibration="sim")
+    history = Task(rt.space_dir / "audit", ids, recover=True).history()
+    decision = next(r["evidence"] for r in history if r.get("event") == "preflight")
+    assert len(decision["history_runs"]) == 3 and decision["speed_scale"] == 0.15
+    assert all(
+        e.args["speed_scale"] == 0.15
+        for e in rt.audit.read_all()
+        if e.event_type == "tool_call" and e.tool in ("check_reachability", "move_to_pose")
+    )

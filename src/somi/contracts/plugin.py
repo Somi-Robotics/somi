@@ -105,6 +105,16 @@ class ExtensionCommand(BaseModel):
     zh: str
 
 
+class ServiceContribution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    entrypoint: str
+    commands: list[str]
+    permissions: frozenset[Literal["audit.read", "review.write"]]
+    switchable: bool = False
+    max_input_bytes: int | None = Field(default=None, gt=0)
+    idle_timeout_s: int | None = Field(default=None, gt=0)
+
+
 class PluginManifest(BaseModel):
     """Top-level ``plugin.yaml`` contract for built-in and external Somi plugins."""
 
@@ -113,7 +123,7 @@ class PluginManifest(BaseModel):
     sdk_api: Literal["somi.sdk/v1"] = "somi.sdk/v1"
     schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
-    kind: Literal["driver", "capability", "scene", "bundle"]
+    kind: Literal["driver", "capability", "scene", "bundle", "service"]
     version: str
     name: str
     summary: str = ""
@@ -125,3 +135,14 @@ class PluginManifest(BaseModel):
     scenes: list[SceneContribution] = Field(default_factory=list)
     commands: list[ExtensionCommand] = Field(default_factory=list)
     demos: list[DemoContribution] = Field(default_factory=list)
+    service: ServiceContribution | None = None
+
+    @model_validator(mode="after")
+    def check_service(self) -> PluginManifest:
+        if (self.kind == "service") != (self.service is not None):
+            raise ValueError("Service kind requires a service contribution")
+        if self.service and (
+            self.robots or self.scenes or self.capabilities or self.commands or self.demos
+        ):
+            raise ValueError("Service plugins cannot add robot tools")
+        return self

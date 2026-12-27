@@ -141,3 +141,18 @@ def test_experience_tools_dispatch_through_arbiter_and_guard(tmp_path: Path) -> 
         assert len(found) == 1 and found[0]["title"] == "叠放抓取高度"
     finally:
         backend.close()
+
+
+def test_scope_tags_separate_same_title(tmp_path):
+    engine = ExperienceEngine(tmp_path)
+    propose = engine.as_tool_handlers()["propose_experience"]
+    args = dict(topic="grasping", title="Grip", lesson="Observe first", object_shape="cube")
+    a = propose(dict(args, task_kind="pick_place"))["entry"]
+    engine.approve_entry("grasping", a["entry_id"])
+    b = propose(dict(args, task_kind="handover"))["entry"]
+    assert b["entry_id"] != a["entry_id"] and not b["human_approved"]
+    visible = engine.read_topic("grasping")["entries"]
+    assert len(visible) == 1 and visible[0]["task_kind"] == "pick_place"
+    assert visible[0]["object_shape"] == "cube"
+    with pytest.raises(PluginError):
+        propose(dict(args, task_kind="bad\ntag"))

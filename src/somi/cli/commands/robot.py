@@ -79,3 +79,12 @@ def robot_state(
             console.print(json.dumps(st, ensure_ascii=False, indent=2), markup=False)
         finally:
             rt.close()
+
+
+@app.command("history", help="Measured motion, grip and peer feedback / 查看身体历史表现")
+def history(space: Optional[Path] = typer.Option(None, "--space")) -> None:  # noqa: B008, UP045
+    with cli_errors():
+        root = resolve_space(space)
+        with get_catalog().open_service("body_history", root) as host:
+            result = host.provider(root)
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))

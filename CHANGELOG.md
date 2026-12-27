@@ -5,6 +5,9 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Plugin service lifecycle, isolated service execution and runtime events forwarded through SomiBus.
+- Optional idle review and body performance history with simulation-only speed adjustment.
+- Offline `somi benchmark run history_speed` trials comparing nominal, adaptive and fixed slow motion.
 - Seeded VX300S visual generalization trials with separate physical and model outcomes.
 - Discover and run plugin benchmarks with `somi benchmark`, inspect reports and run an offline Cartesian manipulation baseline.
 - Reviewed motion recipes linked to live experience revisions, holdout validation and revocation.

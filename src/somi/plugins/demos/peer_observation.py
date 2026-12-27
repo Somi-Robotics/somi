@@ -13,6 +13,7 @@ from time import monotonic_ns
 from typing import Any
 
 from somi.contracts.observation import Observation
+from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError, SomiError
 from somi.core.evidence import Anchor, EvidenceStore
 from somi.core.files import atomic_write
@@ -172,6 +173,24 @@ def capture(pair: DualVX300SSession, ids: RunIds, index: int, seed: int | None) 
         update={"point": tuple(point), "yaw_rad": ee["gripper_yaw_rad"] + math.radians(2)}
     )
     _compare(biased, peer, anchor)
+    pair.arm_right.audit.record(
+        AuditEvent(
+            event_type="peer_observation",
+            actor="observer",
+            task_id=ids.task_id,
+            run_id=ids.run_id,
+            action_id=peer.observation_id,
+            embodiment_id=pair.arm_right.backend.embodiment_id,
+            args=dict(
+                observer=peer.observer,
+                sensor=peer.sensor,
+                subject=peer.subject,
+                calibration=peer.calibration,
+                body_calibration=body.calibration,
+            ),
+            peer_residual_m=math.hypot(*result["residual_m"]),
+        )
+    )
     return dict(
         tick=body.tick,
         body=body.model_dump(),

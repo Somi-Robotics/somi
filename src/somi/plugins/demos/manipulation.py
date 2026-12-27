@@ -45,13 +45,24 @@ def measure(b: MuJoCoBaseBackend) -> dict[str, Any]:
         vel = d.joint("red_cube_joint").qvel
         speed = max(speed, float(np.linalg.norm(vel[:3])))
         angular = max(angular, float(np.linalg.norm(vel[3:])))
+    failures = [
+        name
+        for name, ok in (
+            ("tray_support", supported),
+            ("containment", margin >= 0),
+            ("linear_stability", speed < 0.005),
+            ("angular_stability", angular < 0.05),
+        )
+        if not ok
+    ]
     return dict(
+        failures=failures,
         frames=frames,
         margin_mm=margin * 1000,
         supported=supported,
         speed_m_s=speed,
         angular_rad_s=angular,
-        passed=supported and margin >= 0 and speed < 0.005 and angular < 0.05,
+        passed=not failures,
     )
 
 

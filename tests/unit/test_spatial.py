@@ -4,8 +4,8 @@ import pytest
 
 from somi.contracts.observation import Observation
 from somi.contracts.spatial import Displacement, Point
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.spatial import Platform, Transform
-from somi.core.timeline import CLOCK_DOMAIN
 
 
 def test_rigid_transform_types_inverse_and_rotation_order():

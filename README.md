@@ -132,6 +132,10 @@ somi benchmark run embodiment --fixed
 somi benchmark run local_handover
 ```
 
+### History-based speed control
+
+Run `somi benchmark run history_speed --runs 12 --seed 8100` offline with MuJoCo. Each condition compares normal (0.30), history-based and fixed slow (0.15) motion at identical X offsets of 60–90 mm. Use `--fixed` for 75 mm. Each group starts with three excluded warm-ups and keeps its own feedback across fresh simulations. Conditions cover nominal motion, a −12 mm servo offset, doubled wrist mass and inertia, and 35% X servo gain. PASS indicates complete data with matched history. Check `hits` for endpoint errors within 16 mm in 3D. Compare mean error at return and 300 ms later, and simulation time excluding the hold. No grasp or hardware is involved.
+
 ## Single-arm visual generalization
 
 Run the offline visual controller with VX300S assets. Each seed changes the red cube edge (44, 50 or 56 mm), cube and tray positions (±20 mm per horizontal axis), and yaw (±0.35 and ±0.45 rad). The controller uses the top camera and gripper feedback. A separate simulation check measures full containment, support and stability over 300 ms. Reports distinguish model replies, explicit JSON claims and physical outcomes. Each trial starts in a fresh workspace without previous notes or replay. Use unseen seeds for held-out evaluation.
@@ -141,7 +145,28 @@ somi benchmark run generalization --seed 500 --runs 3
 somi benchmark report
 ```
 
+The report counts physical outcomes separately from completed runs. Only explicit boolean claims with a measured outcome enter the error counts. A turn limit can still have a physical result. Unmeasured runs count as unknown.
+
 Add `--model flash --max-turns 40` to enable potentially billable model trials without task hints. Use `--fixed` to restore the original layout.
+
+For paired trials, use `somi benchmark compare experience --suite generalization --model flash --runs 2 --seed 500 --max-turns 40`. This may incur charges for **four model runs**. The source workspace must contain approved universal or VX300S grasping entries in `experience/grasping.md`. Both groups receive the same retrieval instruction, with alternating order. Check `reviewed_with_hits` for actual retrieval and `physical_pairs` for paired outcomes. Missing measurements are excluded from wins. The pre-run `schedule.json` records layouts and order for reproducibility. It does not guarantee blind evaluation.
+
+Model reports distinguish explicit verdicts, uncertainty, invalid replies, empty replies and turn limits in `claim_kinds`. The `review_candidates` section groups possible lessons by seed and group. They are hypotheses for review, stored only in the report. They do not establish causality or update the experience library.
+
+The v2 single-arm comparison requires approved `grasping` entries with `task_kind=pick_place`, `object_shape=cube` and universal or VX300S scope. Untagged notes remain available outside this comparison. Repeated confirmed grips trigger a reminder. Invalid replies and success claims missing post-release checks may use one remaining turn without tools. The 60 mm visual center check is a conservative screen for this fixture. The physical judge scores independently.
+
+## Offline sleep review
+
+Off by default. Enabling it runs local rules once after each completed single-arm generalization batch. No polling, model calls, or writes to experience. Manual review requires the original report and adjacent audit directories. The switch applies to this Somi home. Set SOMI_SLEEP=off to override it for a process. This controls review only. Explicit model runs can still incur charges.
+
+```bash
+somi sleep status
+somi sleep on
+somi sleep run /path/to/report.json
+somi sleep off
+```
+
+To opt into TUI review, run `somi sleep on --idle-after 300` before starting a task. Only a standalone VX300S simulator with an idle probe is supported. A fresh, stationary, empty and unreserved session must remain idle for the selected interval. The worker examines only that task’s audit segment (16 MiB maximum, 10 s cooperative deadline). New tasks and takeover cancel the review. Use `somi sleep wake` to discard a pending TUI review, and `somi sleep report` to read the latest published one. Only the latest result is retained per Somi home. No model is called for review. Task execution may still use paid models.
 
 ## See the right gripper from the left wrist
 

@@ -611,6 +611,20 @@ class MuJoCoVX300SBackend(TabletopBackend):
             self._world.write_ctrl(ctrl_ids, ctrl_vals)
         self._update_zone_occupancy()
 
+    def idle_for_review(self) -> bool:
+        """Only a dedicated simulator with stationary joints and empty fingers."""
+        if not self._owns_world or not self._world.lock.acquire(blocking=False):
+            return False
+        try:
+            return (
+                not self._estopped
+                and not self._world._closed
+                and bool(np.all(np.abs(self._data.qvel) < 0.001))
+                and self._grasp_state()["contact"] == "none"
+            )
+        finally:
+            self._world.lock.release()
+
     def get_body_state(self) -> dict[str, Any]:
         with self._world.lock:
             tick = self._world.tick

@@ -5,11 +5,12 @@ from unittest.mock import patch
 
 import pytest
 
+from somi.cli.review import handle_review_command
 from somi.contracts.note import ExperienceNote
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
 from somi.core.memory import ExperienceEngine
 from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.core.runtime import SomiRuntime, handle_review_command
+from somi.core.runtime import SomiRuntime
 
 
 @pytest.fixture

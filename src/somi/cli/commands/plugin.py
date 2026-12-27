@@ -32,6 +32,7 @@ def list_plugins() -> None:
         for pid, reg in sorted(cat.plugins.items()):
             m = reg.manifest
             provides = [
+                *(m.service.commands if m.service else []),
                 *(f"robot:{r.id}" for r in m.robots),
                 *(f"cap:{c.id}" for c in m.capabilities),
                 *(f"scene:{s.id}" for s in m.scenes),
@@ -66,6 +67,14 @@ def plugin_info(
                 table.add_row(f"{cap.id} requests", requested)
         table.add_row("scenes", ", ".join(s.id for s in m.scenes) or "-")
         table.add_row("demos", ", ".join(d.id for d in m.demos) or "-")
+        if m.service:
+            table.add_row("commands", ", ".join(m.service.commands))
+            table.add_row("requests", ", ".join(sorted(m.service.permissions)))
+            table.add_row("switchable", str(m.service.switchable))
+            if m.service.max_input_bytes:
+                table.add_row("input bytes", str(m.service.max_input_bytes))
+            if m.service.idle_timeout_s:
+                table.add_row("idle timeout (s)", str(m.service.idle_timeout_s))
         table.add_row("summary", m.summary or "-")
         console.print(table)
 
@@ -110,3 +119,51 @@ def plugin_remove(
     with cli_errors():
         removed = remove_plugin(plugin_id)
         console.print(f"[green]Removed plugin:[/green] {plugin_id} ({removed})")
+
+
+def toggle(plugin_id: str, enabled: bool) -> None:
+    with cli_errors():
+        cat = get_catalog()
+        spec = cat.get_plugin(plugin_id).manifest.service
+        if not spec or not spec.switchable:
+            raise typer.BadParameter("Not a switchable service / 此插件不支持启停")
+        with cat.open_service(plugin_id, Path.cwd()) as host:
+            service = host.provider
+            if not enabled or not service.enabled():
+                service.switch(enabled)
+            typer.echo(f"{plugin_id} {'ON' if service.enabled() else 'OFF'}")
+
+
+@app.command("enable")
+def enable(plugin_id: str) -> None:
+    """Enable a local service / 启用服务插件。"""
+    toggle(plugin_id, True)
+
+
+@app.command("disable")
+def disable(plugin_id: str) -> None:
+    """Disable a local service / 停用服务插件。"""
+    toggle(plugin_id, False)
+
+
+@app.command("run", help="Run an isolated external service / 隔离执行外部服务")
+def run_service(
+    plugin_id: str,
+    command: str,
+    args: str = typer.Option("{}", "--args"),
+    space: Path | None = typer.Option(None, "--space"),  # noqa: B008
+) -> None:
+    import json
+
+    from somi.core.workspace import resolve_space
+
+    with cli_errors():
+        try:
+            data = json.loads(args)
+            if not isinstance(data, dict):
+                raise ValueError
+            json.dumps(data, allow_nan=False)
+        except (ValueError, RecursionError):
+            raise typer.BadParameter("Expected JSON object") from None
+        with get_catalog().open_service(plugin_id, resolve_space(space)) as session:
+            typer.echo(json.dumps(session.call(command, data), ensure_ascii=True, allow_nan=False))

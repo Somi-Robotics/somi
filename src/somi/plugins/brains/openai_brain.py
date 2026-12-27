@@ -239,6 +239,7 @@ class OpenAIBrain:
         recorded_calls: list[dict[str, Any]] = []
         reply = ""
 
+        revision = False
         for turn in range(1, self._config.max_turns + 1):
             policy = self._config.report_policy
             report_reason = (
@@ -269,9 +270,9 @@ class OpenAIBrain:
                 if on_event:
                     on_event("finalize", {"turn": turn, "reason": report_reason})
             reasoning, raw_content, tool_calls = self._complete_turn(
-                messages, [] if report_reason else tools, turn, token, on_event
+                messages, [] if report_reason or revision else tools, turn, token, on_event
             )
-            if report_reason and tool_calls:
+            if (report_reason or revision) and tool_calls:
                 return RunResult(
                     "Unexpected tool request during final response.",
                     recorded_calls,
@@ -284,6 +285,14 @@ class OpenAIBrain:
                 on_event("thought", {"turn": turn, "reasoning": reasoning, "content": thought})
 
             if not tool_calls:
+                review = self._config.reply_review
+                if review and not revision and turn < self._config.max_turns:
+                    reminder = review(recorded_calls, thought)
+                    if reminder:
+                        revision = True
+                        messages.append({"role": "assistant", "content": thought})
+                        messages.append({"role": "user", "content": reminder})
+                        continue
                 reply = thought
                 exp_path = self._maybe_save(task, recorded_calls, reply, save_experience)
                 return RunResult(
@@ -355,6 +364,11 @@ class OpenAIBrain:
 
                 if history is not None:
                     history.track(messages, turn, name, payload)
+
+            if self._config.action_review and turn < self._config.max_turns:
+                reminder = self._config.action_review(recorded_calls)
+                if reminder:
+                    messages.append({"role": "user", "content": reminder})
 
         reply = "Reached maximum planning turns without final response."
         exp_path = self._maybe_save(task, recorded_calls, reply, save_experience)

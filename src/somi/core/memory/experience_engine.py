@@ -214,9 +214,14 @@ class ExperienceEngine:
         title: str,
         lesson: str,
         scope: str = "universal",
+        task_kind: str = "",
+        object_shape: str = "",
         initial_status: Literal["hypothesis", "candidate"] = "candidate",
     ) -> dict[str, Any]:
         with self._lock:
+            for tag in (task_kind, object_shape):
+                if tag and not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", tag):
+                    raise PluginError("Invalid task_kind or object_shape")
             lessons = _split_lessons(lesson)
             if len(title.splitlines()) != 1 or len(scope.splitlines()) > 1:
                 raise PluginError("Title and scope must be single-line fields")
@@ -232,6 +237,8 @@ class ExperienceEngine:
                     for e in doc.entries
                     if e.title.strip().lower() == norm_title
                     and e.scope == (scope.strip() or "universal")
+                    and e.task_kind == task_kind
+                    and e.object_shape == object_shape
                 ),
                 None,
             )
@@ -267,6 +274,8 @@ class ExperienceEngine:
                 entry_id=entry_id,
                 title=title.strip(),
                 status=initial_status,
+                task_kind=task_kind,
+                object_shape=object_shape,
                 scope=scope.strip() or "universal",
                 human_approved=False,
                 updated_at=today,
@@ -441,6 +450,8 @@ class ExperienceEngine:
                 title=str(args["title"]),
                 lesson=str(args["lesson"]),
                 scope=str(args.get("scope", "universal")),
+                task_kind=str(args.get("task_kind", "")),
+                object_shape=str(args.get("object_shape", "")),
                 initial_status=(
                     "hypothesis"
                     if str(args.get("initial_status", "candidate")) == "hypothesis"

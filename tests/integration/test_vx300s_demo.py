@@ -299,3 +299,228 @@ def test_generalization_vision_and_false_claim(tmp_path, monkeypatch, require_of
     interrupted = trial(tmp_path / "error", layout, llm=True, max_turns=1)
     assert interrupted["physical_pass"] is None and interrupted["status"] == "unverified"
     assert "private text" not in str(interrupted)
+
+
+def test_generalization_claim_counts_exclude_unmeasured_and_inconclusive():
+    from somi.plugins.demos.generalization import summarize
+
+    rows = [
+        dict(passed=False, physical_pass=False, claim=True, termination="reply", completed=True),
+        dict(passed=True, physical_pass=True, claim=False, termination="reply", completed=True),
+        dict(passed=False, physical_pass=True, claim=None, termination="turn_limit"),
+        dict(passed=False, physical_pass=None, claim=True, termination="interrupted"),
+    ]
+    stats = summarize(rows, llm=True)
+    assert stats["physical_passes"] == 2 and stats["passes"] == 1
+    assert stats["physical_failures"] == stats["unknown"] == 1
+    assert stats["verified_claims"] == 2 and stats["success_claims_measured"] == 1
+    assert stats["false_successes"] == stats["false_failures"] == 1
+    assert stats["measured_without_claim"] == 1
+    assert stats["terminations"] == {"reply": 2, "turn_limit": 1, "interrupted": 1}
+    assert "verified_claims" not in summarize([], llm=False)
+
+
+@pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets required")
+def test_generalization_paired_retrieval(tmp_path, monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    from somi.contracts.knowledge import KnowledgeEntry, TopicDocument
+    from somi.core.errors import ConfigError
+    from somi.plugins.demos.generalization import run
+
+    source = tmp_path / "experience" / "grasping.md"
+    source.parent.mkdir()
+    doc = TopicDocument(
+        "grasping",
+        "test",
+        [
+            KnowledgeEntry("legacy", "old", status="reviewed", human_approved=True),
+            KnowledgeEntry(
+                "handoff",
+                "dual",
+                status="reviewed",
+                human_approved=True,
+                task_kind="handover",
+                object_shape="cube",
+            ),
+            KnowledgeEntry(
+                "peg",
+                "round",
+                status="reviewed",
+                human_approved=True,
+                task_kind="pick_place",
+                object_shape="cylinder",
+            ),
+            KnowledgeEntry("pending", "private", lessons=["unapproved"]),
+            KnowledgeEntry(
+                "other", "other", status="reviewed", human_approved=True, scope="other_body"
+            ),
+        ],
+    )
+    source.write_text(doc.to_markdown(), encoding="utf-8")
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "offline-test")
+    client = MagicMock()
+    monkeypatch.setattr("openai.OpenAI", client)
+    create = client.return_value.chat.completions.create
+
+    def compare():
+        return run(
+            output=tmp_path / "out",
+            space=tmp_path,
+            runs=2,
+            seed=500,
+            fixed=False,
+            llm=True,
+            compare=True,
+            max_turns=3,
+        )
+
+    with pytest.raises(ConfigError):
+        compare()
+    client.assert_not_called()
+    doc.entries.append(
+        KnowledgeEntry(
+            "approved",
+            "demo",
+            status="reviewed",
+            human_approved=True,
+            task_kind="pick_place",
+            object_shape="cube",
+            lessons=["sample-only"],
+        )
+    )
+    original = doc.to_markdown()
+    source.write_text(original, encoding="utf-8")
+    call = SimpleNamespace(
+        id="query",
+        function=SimpleNamespace(name="read_experience", arguments='{"topic":"grasping"}'),
+    )
+    create.side_effect = [
+        SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        for _ in range(4)
+        for message in (
+            SimpleNamespace(content="", tool_calls=[call]),
+            SimpleNamespace(content='{"goal":false}'),
+        )
+    ]
+    assert compare() == 1
+    report = json.loads(next(tmp_path.rglob("report.json")).read_text())
+    rows = report["rows"]
+    assert [r["group"] for r in rows] == ["blank", "reviewed", "reviewed", "blank"]
+    assert rows[0]["layout"] == rows[1]["layout"] != rows[2]["layout"] == rows[3]["layout"]
+    hit = [{"entry_id": "approved", "revision": 1}]
+    assert [r["retrieved"] for r in rows] == [[], hit, hit, []]
+    schedule = json.loads(next(tmp_path.rglob("schedule.json")).read_text())
+    assert schedule == [{k: r[k] for k in ("seed", "group", "layout")} for r in rows]
+    assert report["summary"]["physical_pairs"]["both_fail"] == 2
+    assert report["summary"]["failed_checks"]["containment"] == 4
+    assert source.read_text() == original
+    assert "sample-only" not in str(report)
+
+
+def test_review_candidates_are_grouped_and_ignore_unverified():
+    from somi.plugins.demos.generalization import grasp_signals, review_candidates
+
+    calls = [
+        dict(
+            tool="set_gripper",
+            payload=dict(ok=True, result=dict(state="close", sustained_contact=False)),
+        ),
+        dict(tool="set_gripper", payload=dict(ok=False, error="private")),
+    ]
+    signals = grasp_signals(calls)
+    assert signals["close_attempts"] == 1 and signals["confirmed_grasps"] == 0
+    failed = dict(
+        physical_pass=False,
+        signals=signals,
+        evidence=dict(failures=["containment"]),
+        false_success=True,
+        seed=8,
+        group="blank",
+    )
+    rows = [
+        failed,
+        dict(failed, seed=9, group="reviewed"),
+        dict(physical_pass=None),
+        dict(failed, physical_pass=True),
+    ]
+    candidates = review_candidates(rows)
+    assert [item["reason"] for item in candidates] == ["grasp", "claim"]
+    assert all(item["status"] == "hypothesis" and len(item["cases"]) == 2 for item in candidates)
+    assert "private" not in str(candidates)
+    calls[0]["payload"]["result"].update(
+        sustained_contact=True, grasp_state={"object_id": "red_cube"}
+    )
+    held = dict(
+        failed,
+        signals=grasp_signals(calls),
+        false_success=False,
+        evidence=dict(failures=["containment", "linear_stability"]),
+    )
+    assert [item["reason"] for item in review_candidates([held])] == ["containment", "stability"]
+
+
+@pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets required")
+@pytest.mark.parametrize("unexpected_tool", [False, True])
+def test_generalization_reply_review_cannot_move(tmp_path, monkeypatch, unexpected_tool):
+    from unittest.mock import MagicMock
+
+    from somi.plugins.demos.generalization import layout_for, trial
+
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "offline-test")
+    client = MagicMock()
+    monkeypatch.setattr("openai.OpenAI", client)
+    create = client.return_value.chat.completions.create
+    close = SimpleNamespace(
+        id="close", function=SimpleNamespace(name="set_gripper", arguments='{"state":"close"}')
+    )
+    create.side_effect = [
+        SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+        for msg in [
+            SimpleNamespace(content='{"goal":true}'),
+            SimpleNamespace(content='{"goal":null}', tool_calls=[close] if unexpected_tool else []),
+        ]
+    ]
+    row = trial(tmp_path / "case", layout_for(7314), llm=True, max_turns=3)
+    assert create.call_count == 2 and "tools" not in create.call_args.kwargs
+    assert row["initial_claim"] is True and row["claim"] is None
+    assert row["tool_calls"] == 0 and not row["physical_pass"]
+    assert row["completed"] == (not unexpected_tool)
+
+
+def test_single_arm_review_reminders_and_freshness(monkeypatch):
+    from somi.plugins.demos import generalization as g
+
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "offline-test")
+    monkeypatch.setattr(g, "build_brain", lambda ctx: ctx.config)
+    from somi.contracts.brain import BrainContext
+
+    config = g.review_factory({}, 10)(
+        BrainContext(registry=None, arbiter=None, embodiment_id="test")
+    )
+
+    def call(name, **out):
+        return dict(tool=name, payload=dict(ok=True, result=out))
+
+    close = call(
+        "set_gripper", state="close", sustained_contact=True, grasp_state={"object_id": "red_cube"}
+    )
+    assert config.action_review([close]) is None
+    assert config.action_review([close, close])
+    assert config.action_review([close, close]) is None
+    calls = [
+        call("set_gripper", state="open"),
+        call("get_body_state", gripper={"holding_object": None}),
+        call(
+            "detect_objects_vision",
+            objects={"red_cube": {"pos_m": [0.01, 0]}, "tray": {"pos_m": [0, 0]}},
+        ),
+    ]
+    assert config.reply_review(calls, '{"goal":true}') is None
+    far = call(
+        "detect_objects_vision",
+        objects={"red_cube": {"pos_m": [0.25, 0]}, "tray": {"pos_m": [-0.25, 0]}},
+    )
+    assert config.reply_review([*calls, far], '{"goal":true}')
+    assert config.reply_review([*calls, call("move_to_pose")], '{"goal":true}')

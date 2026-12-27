@@ -18,7 +18,7 @@ from somi.contracts.evaluation import Evaluation
 from somi.contracts.observation import Observation
 from somi.contracts.task import Subgoal, TaskPlan
 from somi.core.evidence import EvidenceStore, ObjectRelations
-from somi.core.leases import Mode
+from somi.core.scheduler.leases import Mode
 from somi.core.tasks import Task
 from somi.plugins.demos.completion import report_reason
 from somi.plugins.demos.opposed_grasp import Jaw, OpposedGrasp

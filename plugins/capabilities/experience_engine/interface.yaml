@@ -45,6 +45,14 @@ tools:
         default: universal
         required: false
         description: "'universal' if cross-robot, or specific embodiment_id if body-specific"
+      task_kind:
+        type: str
+        required: false
+        description: "Applicable task, e.g. pick_place or handover. Lowercase snake_case."
+      object_shape:
+        type: str
+        required: false
+        description: "Applicable shape, e.g. cube, bar or cylinder. Lowercase snake_case."
       initial_status:
         type: str
         default: candidate

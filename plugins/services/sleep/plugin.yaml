@@ -1,0 +1,13 @@
+schema: somi.plugin/v1
+kind: service
+id: sleep
+name: Offline review
+version: 0.1.0
+summary: Local audit review without robot control or model calls
+service:
+  entrypoint: somi.plugins.sleep:service
+  commands: [sleep]
+  permissions: [audit.read, review.write]
+  switchable: true
+  max_input_bytes: 16777216
+  idle_timeout_s: 10

@@ -30,6 +30,8 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from somi import i18n
+from somi.cli.idle_review import IdleReview
+from somi.cli.review import handle_review_command
 from somi.contracts.brain import Brain
 from somi.contracts.control import Priority
 from somi.contracts.driver import RobotBackend
@@ -41,7 +43,6 @@ from somi.core.models import aliases
 from somi.core.reflect import reflect_and_save
 from somi.core.reflect.reflector import replayable
 from somi.core.registry import CapabilityRegistry
-from somi.core.runtime import handle_review_command
 from somi.core.session import Member, SomiSession
 from somi.i18n import t
 from somi.safety.arbiter import Arbiter
@@ -225,6 +226,7 @@ class SomiTUI(App[None]):
                 brain=brain,
             )
         self.session = session
+        self._idle_review = IdleReview(session)
         self._cap_registry = session.registry
         self._brain = session.brain
         self._model_name = model_name
@@ -432,12 +434,23 @@ class SomiTUI(App[None]):
             f"[bold {color}]● {t('tui.' + state)}[/]{timer} · "
             f"{t('tui.focus')} {escape(label)} · {escape(self.session.scene)}"
         )
+        if self._idle_review.job.state != "off":
+            phase = self._idle_review.job.state
+            if i18n.get_lang() == "zh-CN":
+                phase = {
+                    "waiting": "等待空闲",
+                    "running": "复盘中",
+                    "ready": "复盘完成",
+                    "skipped": "复盘跳过",
+                }.get(phase, phase)
+            line += f" · {phase} · 0 API"
         model = escape(self._model_name) if self._brain else t("tui.without_model")
         return f"{line}\n{model} · {mode} · {i18n.get_lang()}"
 
     def _refresh_status(self) -> None:
         bar = self._status_bar
         if bar is not None and bar.is_attached:
+            self._idle_review.poll(self._busy or self._nudging)
             bar.update(self._status_text())
 
     def _populate_plugin_tree(self) -> None:
@@ -535,6 +548,7 @@ class SomiTUI(App[None]):
         self.query_one("#memory-info", Static).update(self._memory_summary())
 
     def action_takeover(self, everyone: bool = False) -> None:
+        self._idle_review.cancel()
         self._current_ids = self._current_ids or self.session.identity.new_run()
         self.session.takeover(self._current_ids, everyone=everyone)
         self._refresh_status()
@@ -931,6 +945,7 @@ class SomiTUI(App[None]):
         self._busy = True
         self._current_task = text
         self._current_ids = self.session.identity.new_run()
+        self._idle_review.begin(self.session.token)
         self._run_task_worker(text, self.session.token, turn_id, self._current_ids)
 
     @work(thread=True)
@@ -1102,8 +1117,10 @@ class SomiTUI(App[None]):
                 self._current_task = "Manual control"
                 self._current_ids = None
             self._busy = False
+            self.call_from_thread(self._idle_review.finish, ids)
             self.call_from_thread(self._refresh_status)
 
     def on_unmount(self) -> None:
+        self._idle_review.close()
         self._status_bar = None
         self.session.close()

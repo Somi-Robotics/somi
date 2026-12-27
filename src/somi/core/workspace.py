@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ import yaml
 from somi.core.config import Settings
 from somi.core.errors import ConfigError
 from somi.core.files import atomic_write
-from somi.core.resources import RESOURCE_ROOT
+from somi.core.resources import RESOURCE_ROOT, TEMPLATE_DIR
 
 
 def home() -> Path:
@@ -93,3 +94,19 @@ def resolve_space(explicit: Path | None = None) -> Path:
     if root and is_vault(root / "somi_space"):
         return root / "somi_space"
     return named_space("default")
+
+
+def ensure_vault(space_dir: Path) -> bool:
+    """Copy the bundled workspace template if ``space_dir`` does not exist yet."""
+    if space_dir.exists():
+        return False
+    shutil.copytree(TEMPLATE_DIR, space_dir)
+    return True
+
+
+def scene_space(scene_id: str, root: Path | None = None) -> Path:
+    """Initialize the parent vault before creating per-robot scene directories."""
+
+    path = resolve_space(root)
+    ensure_vault(path)
+    return path / "scenes" / scene_id

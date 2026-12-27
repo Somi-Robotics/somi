@@ -1,0 +1,126 @@
+"""Host-managed, explicitly granted one-shot services. No fallback to host imports."""
+
+from __future__ import annotations
+
+import re
+from contextlib import ExitStack
+from pathlib import Path
+from threading import Event
+from types import TracebackType
+from typing import Any
+
+from somi.contracts.plugin import PluginManifest
+from somi.core.audit import AuditEvent, AuditLogger
+from somi.core.errors import ConfigError, PluginError
+from somi.core.extensions.catalog import PluginCatalog, validate_plugin_dir
+from somi.core.extensions.permissions import load_grants
+from somi.core.extensions.process import worker_handlers
+from somi.safety.guard import Charter
+
+
+def validate_external(manifest: PluginManifest) -> None:
+    spec = manifest.service
+    if (
+        not spec
+        or spec.permissions
+        or spec.switchable
+        or manifest.requires_modules
+        or not re.fullmatch(r"[A-Za-z_]\w*\.py:[A-Za-z_]\w*", spec.entrypoint)
+        or not spec.commands
+        or len(set(spec.commands)) != len(spec.commands)
+        or any(not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", cmd) for cmd in spec.commands)
+    ):
+        raise ConfigError("External services require single-file commands and permissions: []")
+
+
+class ServiceSession:
+    def __init__(self, catalog: PluginCatalog, plugin_id: str, space: Path):
+        self.catalog = catalog
+        self.reg = catalog.get_plugin(plugin_id)
+        self.space = space
+        self._stop = Event()
+        self._cleanup = ExitStack()
+        self._active = False
+        self.provider: Any = None
+
+    def __enter__(self) -> ServiceSession:
+        if self._active or self._stop.is_set():
+            raise PluginError("Service already started or closed")
+        try:
+            if self.reg.source == "builtin":
+                self.provider = self.catalog.service(self.reg.id)
+                if close := getattr(self.provider, "close", None):
+                    self._cleanup.callback(close)
+                if start := getattr(self.provider, "start", None):
+                    start()
+            else:
+                validate_external(self.reg.manifest)
+                self._audit = AuditLogger(self.space / "audit" / "services.jsonl")
+                self._check()
+                if validate_plugin_dir(self.reg.plugin_dir) != self.reg.manifest:
+                    raise ConfigError("Service changed during discovery")
+                spec = self.reg.manifest.service
+                assert spec is not None
+                self._handlers = worker_handlers(
+                    self.reg,
+                    spec.entrypoint,
+                    set(spec.commands),
+                    self._check,
+                    isolated=True,
+                    max_bytes=spec.max_input_bytes or 1024**2,
+                    timeout=spec.idle_timeout_s or 5,
+                )
+            self._active = True
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def _check(self) -> None:
+        if self._stop.is_set():
+            raise PluginError("Service closed")
+        grant = load_grants(self.space).get(self.reg.id)
+        if (
+            not grant
+            or grant.plugin != self.reg.id
+            or grant.version != self.reg.manifest.version
+            or grant.execution != "isolated"
+            or grant.permissions
+            or not (self.reg.plugin_dir / "plugin.yaml").is_file()
+        ):
+            raise ConfigError("Isolated service grant denied or revoked")
+        Charter.from_yaml(self.space / "charter.yaml")
+
+    def call(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not self._active or self.reg.source == "builtin" or command not in self._handlers:
+            raise PluginError("Inactive service or unknown isolated operation")
+        success = False
+        try:
+            result = self._handlers[command](args)
+            self._check()
+            success = True
+            return result
+        finally:
+            self._audit.record(
+                AuditEvent(
+                    event_type="tool_call",
+                    actor=self.reg.id,
+                    tool=command,
+                    args={"version": self.reg.manifest.version},
+                    outcome="ok" if success else "error",
+                )
+            )
+
+    def close(self) -> None:
+        self._active = False
+        self._stop.set()
+        self._cleanup.close()
+        self.provider = None
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()

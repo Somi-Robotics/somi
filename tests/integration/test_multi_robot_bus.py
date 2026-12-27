@@ -14,7 +14,8 @@ import pytest
 from somi.contracts.capability import ToolSpec
 from somi.core.bus import BusToolRouter, InMemoryBus, parse_namespaced_tool
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.core.runtime import SomiRuntime, ensure_vault
+from somi.core.runtime import SomiRuntime
+from somi.core.workspace import ensure_vault
 from somi.safety.guard import Charter, CoordinationPolicy
 
 

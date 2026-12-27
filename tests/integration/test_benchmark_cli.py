@@ -125,3 +125,35 @@ def test_no_motion_cannot_pass():
     with closing(MuJoCoTabletopBackend()) as backend:
         result = measure(backend)
         assert result["passed"] is False and not result["supported"]
+
+
+def test_report_hypotheses_are_read_only(root):
+    item = {"reason": "claim", "status": "hypothesis", "lesson": "Check support."}
+    path = root / "report.json"
+    path.write_text(
+        json.dumps(
+            dict(
+                protocol="generalization/v1",
+                planned=1,
+                rows=[dict(passed=False)],
+                review_candidates=[item],
+            )
+        )
+    )
+    before = path.read_bytes()
+    cmd = ["benchmark", "report", str(path)]
+    assert "Check support." in runner.invoke(app, cmd).output
+    assert json.loads(runner.invoke(app, [*cmd, "--json"]).output)["review_candidates"] == [item]
+    assert path.read_bytes() == before
+    assert not list(root.rglob("*.md"))
+
+
+def test_model_claim_kinds():
+    from somi.plugins.demos.claims import classify_claim
+
+    assert classify_claim('{"goal":true}') == (True, "explicit")
+    assert classify_claim('{"goal":false}') == (False, "explicit")
+    assert classify_claim('{"goal":null}') == (None, "uncertain")
+    assert classify_claim(" ") == (None, "empty")
+    for raw in ('{"goal":0}', '{"goal":true,"goal":true}', "success", '{"goal":null,"other":1}'):
+        assert classify_claim(raw) == (None, "invalid")

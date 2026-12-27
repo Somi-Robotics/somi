@@ -269,3 +269,9 @@ def generalization(**kwargs: Any) -> int:
     from somi.plugins.demos.generalization import run
 
     return run(**kwargs)
+
+
+def history_speed(**kwargs: Any) -> int:
+    from somi.plugins.demos.history_speed import run
+
+    return run(**kwargs)

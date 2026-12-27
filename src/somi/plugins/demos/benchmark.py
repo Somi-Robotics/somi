@@ -24,9 +24,9 @@ from somi.core.errors import ConfigError, SomiError
 from somi.core.files import atomic_write
 from somi.core.identity import RunIds
 from somi.core.memory.experience_engine import ExperienceEngine
-from somi.core.runtime import ensure_vault
 from somi.core.tasks import Task
-from somi.core.workspace import env_file
+from somi.core.workspace import ensure_vault, env_file
+from somi.plugins.demos.claims import read_claim as read_claim
 from somi.plugins.demos.completion import confirmation_trace, report_reason
 from somi.plugins.demos.handover import run_scripted_handover
 from somi.plugins.demos.handover_score import HandoverJudge
@@ -155,19 +155,6 @@ def coordinate(pair: DualVX300SSession, config: BrainConfig, row: Row) -> None:
         finally:
             if usage and len(usage) == row["turns"]:
                 row["tokens"] = sum(usage.values())
-
-
-def read_claim(reply: str) -> bool | None:
-    """No inference from prose. Never persist raw provider text."""
-    try:
-        data = json.loads(reply, object_pairs_hook=list)
-    except (ValueError, RecursionError):
-        return None
-    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], tuple):
-        key, value = data[0]
-        if key == "goal" and type(value) is bool:
-            return value
-    return None
 
 
 def sensor_verdict(pair: DualVX300SSession, ids: RunIds) -> tuple[bool | None, str]:

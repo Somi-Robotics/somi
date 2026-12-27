@@ -10,10 +10,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from somi.core.events import EventStream
+from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.identity import IdentityScope
-from somi.core.timeline import CLOCK_DOMAIN
 
 AuditEventType = Literal[
+    "peer_observation",
     "tool_call",
     "guard_allow",
     "guard_reject",
@@ -37,6 +39,10 @@ class AuditEvent(BaseModel):
     tool: str | None = None
     args: dict[str, Any] = Field(default_factory=dict)
     outcome: Literal["ok", "rejected", "error"] = "ok"
+    reached_pos_m: tuple[float, float, float] | None = None
+    peer_residual_m: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    tip_only: bool | None = None
+    grasp_confirmed: bool | None = None
     reason: str = ""
     rule: str | None = None
     embodiment_id: str | None = None
@@ -56,6 +62,7 @@ class AuditLogger:
 
     def __init__(self, path: Path, identity: IdentityScope | None = None) -> None:
         self.identity = identity
+        self.events = EventStream()
         self._seq = 0
         self._path = path.absolute()
         self._lock = _FILE_LOCKS[hash(self._path.resolve()) % len(_FILE_LOCKS)]
@@ -87,6 +94,37 @@ class AuditLogger:
                 update=dict(domain=CLOCK_DOMAIN, sequence=self._seq, monotonic_ns=monotonic_ns())
             )
             f.write(stamped.model_dump_json() + "\n")
+
+            self._publish(stamped)
+
+    def _publish(self, stamped: AuditEvent) -> None:
+        name = stamped.event_type.replace("_", ".")
+        if stamped.event_type == "tool_call":
+            name = {
+                "ok": "action.completed",
+                "error": "action.failed",
+                "rejected": "action.rejected",
+            }[stamped.outcome]
+        elif stamped.event_type == "guard_reject":
+            name = "guard.rejected"
+
+        def notify(kind: str) -> None:
+            self.events.emit(
+                kind,
+                robot_id=stamped.robot_id,
+                world_id=stamped.world_id,
+                task_id=stamped.task_id,
+                run_id=stamped.run_id,
+                action_id=stamped.action_id,
+                tool=stamped.tool,
+            )
+
+        notify(name)
+        if name == "action.completed":
+            if stamped.tool in ("get_body_state", "detect_objects_vision"):
+                notify("observation.updated")
+            elif stamped.tool == "propose_experience":
+                notify("experience.proposed")
 
     def read_all(self) -> list[AuditEvent]:
         with self._lock:

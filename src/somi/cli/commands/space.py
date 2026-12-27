@@ -7,8 +7,15 @@ import typer
 
 from somi.cli.context import cli_errors
 from somi.core.models import dotenv_values
-from somi.core.runtime import ensure_vault
-from somi.core.workspace import env_file, home, is_vault, named_space, resolve_space, select_space
+from somi.core.workspace import (
+    ensure_vault,
+    env_file,
+    home,
+    is_vault,
+    named_space,
+    resolve_space,
+    select_space,
+)
 
 app = typer.Typer(no_args_is_help=True, help="Workspaces / 工作空间")
 

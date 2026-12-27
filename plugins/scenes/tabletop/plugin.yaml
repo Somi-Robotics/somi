@@ -36,6 +36,14 @@ demos:
     benchmark_entrypoint: scene.py:generalization
     benchmark_aliases: [generalization]
     benchmark_llm: true
+    benchmark_compare: true
     benchmark_summary: VX300S visual transfer across layouts / 单臂视觉泛化
     assets: [vx300s]
     summary: Natural-language single-arm pick-and-place with optional zero-hint mode
+  - id: history_speed
+    robots: 1
+    supports_llm: false
+    default_body: cartesian
+    entrypoint: scene.py:history_speed
+    benchmark_entrypoint: scene.py:history_speed
+    summary: Cartesian tracking with and without history / 身体历史调速对照

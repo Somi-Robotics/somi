@@ -162,6 +162,7 @@ def read_report(path: Path) -> dict[str, Any]:
             attempted=len(rows),
             planned=planned,
             summary=stats,
+            review_candidates=report.get("review_candidates", []),
             path=str(path),
         )
     except (KeyError, ValueError, TypeError, RecursionError) as exc:
@@ -194,6 +195,9 @@ def report(
             )
             if data["summary"]:
                 typer.echo(json.dumps(data["summary"], indent=2, ensure_ascii=False))
+            if data["review_candidates"]:
+                typer.echo("Review hypotheses only / 待复核假设，未写入经验库")
+                typer.echo(json.dumps(data["review_candidates"], indent=2, ensure_ascii=False))
 
 
 @app.command("run", help="Score repeatable trials / 批量运行并独立判分")

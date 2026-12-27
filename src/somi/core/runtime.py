@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -16,34 +15,24 @@ from somi.contracts.perception import RGBDDetector
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.bus import SomiBus, SomiNode
 from somi.core.controller import MotionController
-from somi.core.errors import ConfigError, PluginError
+from somi.core.errors import ConfigError
+from somi.core.events import EventStream
 from somi.core.evidence import EvidenceStore
 from somi.core.extensions.catalog import PluginCatalog
 from somi.core.extensions.lifecycle import ManagedCapability
 from somi.core.extensions.permissions import CapabilityHost, authorize, load_grants
 from somi.core.extensions.process import process_handlers
-from somi.core.files import atomic_write
 from somi.core.hardware import TelemetryBackend
 from somi.core.identity import IdentityScope, MountPose, RobotIdentity
-from somi.core.leases import Leases
 from somi.core.lifecycle import startup
 from somi.core.memory import ExperienceEngine, MemoryStore
-from somi.core.reflect import approve_experience
-from somi.core.reflect.reflector import replayable
 from somi.core.registry import CapabilityRegistry
-from somi.core.resources import TEMPLATE_DIR
+from somi.core.scheduler.leases import Leases
 from somi.core.skills import Skills
+from somi.core.workspace import ensure_vault
 from somi.plugins.brains.factory import build_brain, resolve_brain_config
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
-
-
-def ensure_vault(space_dir: Path) -> bool:
-    """Copy the bundled workspace template if ``space_dir`` does not exist yet."""
-    if space_dir.exists():
-        return False
-    shutil.copytree(TEMPLATE_DIR, space_dir)
-    return True
 
 
 @dataclass
@@ -64,8 +53,13 @@ class SomiRuntime:
     brain: Brain | None
     brain_config: BrainConfig | None
     bus_node: SomiNode | None = None
+    builtin_simulation: bool = field(default=False, init=False)
     _closed: bool = field(default=False, init=False)
     _plugins: dict[str, tuple[str, set[str], ExitStack]] = field(default_factory=dict, init=False)
+
+    @property
+    def events(self) -> EventStream:
+        return self.audit.events
 
     @cached_property
     def skills(self) -> Skills:
@@ -318,6 +312,9 @@ class SomiRuntime:
                 brain_config=brain_config,
             )
 
+            runtime.builtin_simulation = (
+                robot.plugin.source == "builtin" and not telemetry and backend_override is None
+            )
             runtime._plugins = plugins
             return runtime
 
@@ -358,117 +355,3 @@ class SomiRuntime:
             if node is not None:
                 cleanup.callback(node.close)
             self.arbiter.shutdown()
-
-
-def handle_review_command(
-    raw_cmd: str,
-    exp_engine: ExperienceEngine,
-    last_note_path: Path | None,
-) -> tuple[list[str], Path | None]:
-    """Resolve reviews from disk across sessions. A short ID must be unique."""
-    parts = raw_cmd.strip().split(maxsplit=1)
-    verb = parts[0].lower()
-    arg = parts[1].strip() if len(parts) > 1 else ""
-    root = exp_engine.experience_dir.parent
-    store = MemoryStore(root, exp_dir=root / "cache" / "trajectories")
-    caches = {
-        n.path: n for n in store.list_experiences() if n.path and n.meta.status != "deprecated"
-    }
-    drafts = [
-        p
-        for p, n in caches.items()
-        if n.meta.status == "draft"
-        and n.meta.outcome != "failed"
-        and replayable(n.meta.steps)
-        and exp_engine.owns_cache(n.meta)
-    ]
-    pending = exp_engine.list_pending()
-    lines: list[str] = []
-
-    def cache_id(p: Path) -> str:
-        return "cache:" + p.stem.rsplit("_", 1)[-1]
-
-    def describe(p: Path) -> str:
-        n = caches[p]
-        invalid = (
-            n.meta.outcome == "failed"
-            or not replayable(n.meta.steps)
-            or (n.meta.status == "reviewed" and n.meta.reviewed_digest != n.digest())
-        )
-        foreign = not exp_engine.owns_cache(n.meta)
-        warning = " [not replayable]" if invalid or foreign else ""
-        return (
-            f"{cache_id(p)} {n.meta.status} {n.meta.embodiment_id} "
-            f"{n.meta.world_id or 'legacy'}/{n.meta.robot_id or 'legacy'} "
-            f"{n.meta.task} ({len(n.meta.steps)} steps){warning}"
-        )
-
-    if verb == "/caches":
-        return [describe(p) for p in caches] or ["No trajectory caches."], last_note_path
-    if verb == "/pending":
-        for topic, entry in pending:
-            lines.append(f"{topic}/{entry.entry_id} v{entry.revision} — {entry.title}")
-            lines.extend(f"  - {lesson}" for lesson in entry.lessons)
-        for p in drafts:
-            lines.append(describe(p))
-            lines.extend(f"  {step['tool']} {step['args']}" for step in caches[p].meta.steps)
-        return lines or ["Nothing pending approval."], last_note_path
-    if verb not in ("/approve", "/reject"):
-        raise PluginError("Unknown review command")
-    approving = verb == "/approve"
-    if not arg:
-        if not approving:
-            return ["Usage: /reject topic/id or /reject cache:ID"], last_note_path
-        total = len(pending) + len(drafts)
-        if not total:
-            return ["Nothing pending approval."], last_note_path
-        if total > 1:
-            return [
-                "Multiple items pending. Run /pending and choose topic/id or cache:ID."
-            ], last_note_path
-        if drafts and drafts[0] != last_note_path:
-            return [
-                "Use /pending and select /approve cache:ID for an earlier session."
-            ], last_note_path
-        arg = "cache" if drafts else f"{pending[0][0]}/{pending[0][1].entry_id}"
-    if arg == "all" and approving:
-        for topic, entry in pending:
-            exp_engine.approve_entry(topic, entry.entry_id)
-            lines.append(f"Approved {topic}/{entry.entry_id}")
-        # A bulk knowledge review must not authorize historical robot motions.
-        if drafts:
-            lines.append("Review trajectories individually with /approve cache:ID.")
-        return lines or ["Nothing pending approval."], last_note_path
-    if arg == "cache" or arg.startswith("cache:"):
-        if arg == "cache":
-            selected = [last_note_path] if last_note_path in drafts else drafts
-        else:
-            selected = [p for p in caches if cache_id(p) == arg]
-        if len(selected) != 1 or selected[0] is None:
-            raise PluginError("Missing or ambiguous cache. Use /caches then cache:ID.")
-        path = selected[0]
-        note = caches[path]
-        if not exp_engine.owns_cache(note.meta):
-            raise PluginError("Trajectory belongs to another robot, world or body")
-        if approving:
-            if path not in drafts:
-                raise PluginError("Only replayable drafts may be approved")
-            approve_experience(path)
-        else:
-            note.meta = note.meta.model_copy(update={"status": "deprecated", "reviewed_digest": ""})
-            atomic_write(path, note.to_markdown())
-        return [f"{'Approved' if approving else 'Revoked'} {cache_id(path)}"], (
-            None if path == last_note_path else last_note_path
-        )
-    op = exp_engine.approve_by_id if approving else exp_engine.reject_by_id
-    topic, entry = op(arg)
-    return [f"{'Approved' if approving else 'Rejected'} {topic}/{entry.entry_id}"], last_note_path
-
-
-def scene_space(scene_id: str, root: Path | None = None) -> Path:
-    """Initialize the parent vault before creating per-robot scene directories."""
-    from somi.core.workspace import resolve_space
-
-    path = resolve_space(root)
-    ensure_vault(path)
-    return path / "scenes" / scene_id
