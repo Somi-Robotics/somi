@@ -41,6 +41,8 @@ See [docs/en/architecture](docs/en/architecture/README.md).
 
 ## Quick start
 
+From the repository root, `python -m pip install "."` installs the CLI and runtime for external drivers. For the built-in simulations, model client and TUI together, run `python -m pip install ".[all]"`. Select individual extras with `.[mujoco]`, `.[llm]` or `.[tui]`. The Conda instructions below install `.[dev]`, which includes all three. MCP remains separate.
+
 Use Python 3.10+ (Conda recommended). Linux is the tested baseline. Native Windows and macOS support is experimental pending desktop verification.
 
 Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows and macOS CI jobs report skipped rendering tests in its summary if the OpenGL probe fails.
@@ -117,6 +119,26 @@ Use `somi model alias fast provider/model-id` to add an alias, `somi model use f
 
 Press F1 for help, F6 to switch languages, and F8 to toggle the sidebar. Type `/`, select with ↑↓, complete with Tab, and confirm with Enter. Use `/model` to inspect the active model, or `/model pro` while idle to change it for this session. Use `/lang en` or `/lang zh-CN` to select a language. Set `SOMI_LANG` for startup. Existing messages and plugin content keep their original text.
 
+## See the right gripper from the left wrist
+
+~~~bash
+somi demo run peer_observation --gui
+somi demo test peer_observation
+~~~
+
+This offline simulation uses the VX300S assets. Only the left arm processes images. It locates three coloured markers on a rigid fixture attached to the right gripper. Both arms use an explicit local alignment. The benchmark compares position and yaw with right-arm feedback at the same physics step. It never feeds the estimate back into motion or calibration.
+
+Each batch includes three fixed poses and twelve perturbations. Use `--fixed` for the three fixed samples alone. The JSON report records rejected samples, negative controls, simulated bias and paired errors. The optics and mounting are idealized. These measurements do not establish hardware accuracy.
+
+## Sequential handover using local frames
+
+~~~bash
+somi demo run local_handover --gui
+somi demo test local_handover
+~~~
+
+Each arm measures a marked plate in its own base frame. The left arm sets the block down and exits the reserved region. The right arm reobserves it before picking it up. The offline test rotates the right station and plate in three configurations. A separate judge checks the support sequence, alignment and final placement. The original dual_handover demo still transfers the block in midair.
+
 ## Handover benchmark
 
 ```bash
@@ -126,11 +148,15 @@ somi demo test dual_handover --model flash --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
 ```
 
+Model trials record per-turn UTF-8 message and tool sizes in `context_by_turn`, alongside available provider token and cache counts. `retrieved_experience` identifies returned entries and revisions. Add `--compact-history` to summarize older successful observations while retaining the two latest observation turns per robot, tool and camera. This experimental option applies to both comparison groups. It may reduce prefix cache hits or remove useful details. Check physical scores and provider usage together.
+
 The first two commands are offline. **The last two send potentially billable model requests.** Each layout has a fresh simulation and vault. The seed controls the starting layout only. Each object varies by up to 15 mm per horizontal axis and 15° in yaw. Use `--fixed` for the original scene and `--seed N --runs 1` to repeat layout N. Use `MUJOCO_GL=egl` on supported headless Linux systems.
 
 `--model` enables model control. `--llm` selects the configured default. The default limit is 40 turns per trial. `--compare` runs twice per layout in alternating order, once without experience and once with access to human-approved reviewed or verified notes from `<space>/scenes/dual_handover/{arm_left,arm_right}/experience`. These notes may be sent to the provider when retrieved. No approved notes means no comparison. The counter tracks retrieval calls, not actual adoption.
 
 MuJoCo checks ordered left, simultaneous and right bilateral contact above 130 mm. After 300 ms of settling, the released block must rest flat and still on the tray, fully within its edges, with center error below 25 mm and yaw error below 5° modulo 90°. Final model responses and physics results are recorded independently. Any failed trial gives a nonzero exit. Reports and per-arm audit files live under `$SOMI_HOME/benchmarks/dual_handover/` or `--output DIR`. Missing token usage is recorded as null. Keep reports private.
+
+Protocol `dual_handover/v2` samples speed throughout the final 100 ms. `goal_rate`, `process_rate` and `unknown_rate` include every run. The process also requires normal termination. `physical_rate` and `success_rate` use judged runs only. `false_success_rate` uses explicit positive JSON claims with a known verdict. A final sensor check may rule out success but cannot prove stable support from one image.
 
 ## Dual-arm TUI
 
@@ -168,11 +194,13 @@ suspends it for review. The model cannot submit verdicts.
 ## Repository layout
 
 ```text
-src/somi/             core runtime
-  core/               errors, config, units, logging (stable foundations)
-  i18n/               CLI localisation (en, zh-CN)
-  hal/ bus/ plugins/ registry/ guard/ arbiter/
-  brain/ memory/ reflect/ audit/ cli/
+src/somi/
+  core/               runtime, sessions, bus, audit, memory and plugin management
+  safety/             arbitration, charter and safety checks
+  contracts/          body, tool, control, memory and evaluation contracts
+  sdk/                public extension API
+  plugins/            brains, simulators, perception, scenes and demos
+  cli/ i18n/          command line, TUI and localization
   templates/workspace/  template of a user's local vault
 plugins/              official & example plugins
 sim/mujoco/           simulation scenes

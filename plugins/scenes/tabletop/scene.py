@@ -10,7 +10,7 @@ from typing import Any
 
 from somi.core.errors import GuardRejectionError
 from somi.core.workspace import env_file, resolve_space
-from somi.runtime import SomiRuntime
+from somi.sdk import SomiRuntime
 
 
 def build_session(
@@ -23,7 +23,7 @@ def build_session(
     include_task_hints: bool = True,
     dotenv_path: Path | None = None,
 ) -> tuple[Any, Any]:
-    from somi.session import SomiSession
+    from somi.sdk import SomiSession
 
     rt = SomiRuntime.build(
         space_dir=space_dir,
@@ -54,7 +54,7 @@ def launch(
         body=body,
         gui=gui,
         vision=True,
-        require_brain=False,
+        brain_mode="disabled",
     )
     try:
         print(f"[scene:tabletop] body={rt.backend.embodiment_id} gui={gui}")
@@ -79,7 +79,7 @@ def check(*, body: str = "cartesian", **_: Any) -> dict[str, Any]:
         body=body,
         gui=False,
         vision=False,
-        require_brain=False,
+        brain_mode="disabled",
     )
     try:
         st = rt.backend.state()
@@ -101,7 +101,7 @@ def run_llm_pick_place_demo(
     audit_path: Path | None = None,
     **_: Any,
 ) -> int:
-    from somi.reflect import reflect_and_save
+    from somi.core.reflect import reflect_and_save
 
     target_body = body or "vx300s"
     prompt = task or "把桌面上的红方块放到绿色托盘里，动作轻一点"
@@ -195,7 +195,7 @@ def run_pick_place_demo(
         gui=gui,
         vision=False,
         audit_filename=str(audit_path or f"demo_audit_{target_body}.jsonl"),
-        require_brain=False,
+        brain_mode="disabled",
     )
 
     def call(tool: str, **args: Any) -> dict[str, Any]:

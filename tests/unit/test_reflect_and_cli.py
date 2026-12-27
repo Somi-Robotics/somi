@@ -4,14 +4,14 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from somi.arbiter import Arbiter
-from somi.audit import AuditLogger
 from somi.cli.main import app
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoTabletopBackend
-from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.audit import AuditLogger
+from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"

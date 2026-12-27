@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from somi.core.errors import ConfigError
+from somi.core.extensions.catalog import PluginCatalog, validate_plugin_dir
+from somi.core.extensions.loader import load_entrypoint
+from somi.core.extensions.scaffold import scaffold_plugin
 from somi.core.feedback import extract_reassessment_reason, make_feedback
-from somi.plugins.catalog import PluginCatalog, validate_plugin_dir
-from somi.plugins.loader import load_entrypoint
-from somi.plugins.scaffold import scaffold_plugin
 
 
 def test_execution_feedback_extraction() -> None:
@@ -62,7 +62,7 @@ def test_scaffold_validates_and_rejects_bad_id(tmp_path: Path) -> None:
 
 
 def test_static_validation_upgrade_rollback_and_remove(tmp_path, monkeypatch):
-    from somi.plugins.catalog import install_plugin, remove_plugin
+    from somi.core.extensions.catalog import install_plugin, remove_plugin
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     monkeypatch.delenv("SOMI_PLUGIN_PATH", raising=False)
@@ -112,7 +112,7 @@ def test_static_validation_upgrade_rollback_and_remove(tmp_path, monkeypatch):
 
 
 def test_conflicting_contribution_rejected_before_install(tmp_path, monkeypatch):
-    from somi.plugins.catalog import install_plugin
+    from somi.core.extensions.catalog import install_plugin
 
     monkeypatch.setenv("SOMI_HOME", str(tmp_path / "home"))
     src = scaffold_plugin(tmp_path / "src", "extra")

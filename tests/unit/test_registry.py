@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from somi.core.errors import PluginError
-from somi.registry import CapabilityRegistry
+from somi.core.registry import CapabilityRegistry
 
 SAMPLE_INTERFACE = """\
 schema: somi.interface/v1

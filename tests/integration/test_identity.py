@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 import pytest
 
-from somi.audit import AuditEvent
+from somi.contracts.note import ExperienceNote
+from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError, PluginError
 from somi.core.identity import RobotIdentity
-from somi.memory import ExperienceNote
-from somi.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.runtime import SomiRuntime, ensure_vault, handle_review_command
+from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
+from somi.core.runtime import SomiRuntime, ensure_vault, handle_review_command
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def build(tmp_path):
     ensure_vault(space)
     with (
         ExitStack() as stack,
-        patch("somi.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
+        patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
     ):
 
         def create(**kwargs):

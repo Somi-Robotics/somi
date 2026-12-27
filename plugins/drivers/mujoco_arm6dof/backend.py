@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from somi.hal import MuJoCoArm6DOFBackend, RobotBackend
+from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.sdk import RobotBackend
 
 
 def create_backend(*, gui: bool = False) -> RobotBackend:

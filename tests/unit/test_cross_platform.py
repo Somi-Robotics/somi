@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from somi.core.errors import PluginError
-from somi.hal import viewer_support
+from somi.plugins.mujoco import viewer_support
 
 
 def test_reexec_noop_on_non_darwin_or_headless(monkeypatch: pytest.MonkeyPatch) -> None:

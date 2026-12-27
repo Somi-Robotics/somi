@@ -4,13 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from somi.arbiter import Arbiter
+from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core.errors import PluginError
-from somi.guard import Charter, Guard
-from somi.hal import MuJoCoArm6DOFBackend
-from somi.memory import ExperienceEngine, ExperienceMeta, ExperienceNote, MemoryStore
-from somi.registry import CapabilityRegistry
-from somi.resources import TEMPLATE_DIR
+from somi.core.memory import ExperienceEngine, MemoryStore
+from somi.core.registry import CapabilityRegistry
+from somi.core.resources import TEMPLATE_DIR
+from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.safety.arbiter import Arbiter
+from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
 ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"

@@ -7,6 +7,7 @@ import platform
 import shutil
 import sys
 import time
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Optional
 
@@ -14,8 +15,6 @@ import typer
 from rich.table import Table
 
 from somi import __version__, i18n
-from somi.arbiter import Priority
-from somi.assets.menagerie import list_assets
 from somi.cli.commands import (
     asset as asset_cmd,
 )
@@ -45,6 +44,7 @@ from somi.cli.commands import (
     scene as scene_cmd,
 )
 from somi.cli.commands import space as space_cmd
+from somi.cli.commands.ext import ext
 from somi.cli.context import (
     WorkspaceCommand,
     cli_errors,
@@ -53,15 +53,19 @@ from somi.cli.context import (
     console,
     get_catalog,
 )
+from somi.contracts.control import Priority
 from somi.core import logging as somi_logging
+from somi.core.assets.menagerie import list_assets
 from somi.core.config import Settings
 from somi.core.errors import SomiError
 from somi.core.models import complete_model, dotenv_values, effective_model, model_choice
+from somi.core.reflect import reflect_and_save, try_replay_cached
+from somi.core.resources import TEMPLATE_DIR
+from somi.core.runtime import SomiRuntime, handle_review_command, scene_space
 from somi.core.workspace import env_file, resolve_space
-from somi.reflect import reflect_and_save, try_replay_cached
-from somi.runtime import TEMPLATE_DIR, SomiRuntime, handle_review_command, scene_space
 
 app = typer.Typer(no_args_is_help=True, add_completion=True)
+app.command("ext", add_help_option=False)(ext)
 app.add_typer(space_cmd.app, name="space")
 app.add_typer(model_cmd.app, name="model")
 app.add_typer(robot_cmd.app, name="robot")
@@ -135,7 +139,7 @@ def doctor(
         table.add_column("DETAIL")
 
         table.add_row("python", "[green]OK[/green]", sys.version.split()[0])
-        from somi.hal.viewer_support import gl_backend_status
+        from somi.plugins.mujoco.viewer_support import gl_backend_status
 
         gl_status, gl_detail = gl_backend_status()
         from rich.text import Text
@@ -154,12 +158,15 @@ def doctor(
         table.add_row("graphics", gl_status, Text(gl_detail))
 
         api_key = values.get("SOMI_LLM_API_KEY", "").strip()
-        llm_ok = bool(api_key and api_key != "your-api-key-here")
+        sdk = find_spec("openai") is not None
+        llm_ok = sdk and bool(api_key and api_key != "your-api-key-here")
         model = effective_model()
         table.add_row(
             "llm",
             "[green]OK[/green]" if llm_ok else "[yellow]UNSET[/yellow]",
-            f"model={model}" if llm_ok else "Set SOMI_LLM_API_KEY in .env for LLM commands",
+            Text("Install openai for LLM commands")
+            if not sdk
+            else (f"model={model}" if llm_ok else "Set SOMI_LLM_API_KEY in .env for LLM commands"),
         )
         table.add_row(
             "vault",
@@ -241,7 +248,7 @@ def run(
     ),
 ) -> None:
     with cli_errors(), model_choice(model):
-        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
         maybe_reexec_under_mjpython(gui=gui)
         space = resolve_space(space)
@@ -487,14 +494,15 @@ def tui(
         True, "--task-hints/--no-task-hints", help="Include step hints for single robots only"
     ),
 ) -> None:
-    from somi.cli.tui import SomiTUI
-    from somi.session import SomiSession
+    with cli_errors():
+        from somi.cli.tui import SomiTUI
+    from somi.core.session import SomiSession
 
     if scene is not None and body is not None:
         raise typer.BadParameter(i18n.t("cli.exclusive"))
 
     with cli_errors(), model_choice(model):
-        from somi.hal.viewer_support import maybe_reexec_under_mjpython
+        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
         maybe_reexec_under_mjpython(gui=gui)
         space = resolve_space(space)

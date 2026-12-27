@@ -9,12 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from somi.audit import AuditLogger
-from somi.brain import BrainConfig, OpenAIBrain
+from somi.contracts.brain import BrainConfig
+from somi.core.audit import AuditLogger
 from somi.core.errors import GuardRejectionError
-from somi.guard import AxisLimit, ForbiddenZone
-from somi.hal import VX300S_VENDOR_XML
-from somi.runtime import SomiRuntime
+from somi.core.runtime import SomiRuntime
+from somi.plugins.brains.openai_brain import OpenAIBrain
+from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+from somi.safety.guard import AxisLimit, ForbiddenZone
 
 ROOT = Path(__file__).resolve().parents[2]
 PICK_PLACE_DEMO = ROOT / "examples" / "pick_place_demo.py"
@@ -172,7 +173,7 @@ def test_pick_place_demo_vx300s_end_to_end(tmp_path: Path) -> None:
 @pytest.mark.parametrize("missing_xml", [True, False])
 def test_vx300s_missing_assets_give_download_command(tmp_path, missing_xml):
     from somi.core.errors import ConfigError
-    from somi.hal.vx300s_backend import _build_vx300s_tabletop_xml
+    from somi.plugins.mujoco.vx300s_model import _build_vx300s_tabletop_xml
 
     xml = tmp_path / "vx300s.xml"
     if not missing_xml:
@@ -186,7 +187,7 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
     from contextlib import nullcontext
     from unittest.mock import Mock
 
-    monkeypatch.setattr("somi.hal.viewer_support.maybe_reexec_under_mjpython", Mock())
+    monkeypatch.setattr("somi.plugins.mujoco.viewer_support.maybe_reexec_under_mjpython", Mock())
     spec = importlib.util.spec_from_file_location("llm_demo", ROOT / "examples/llm_pick_place.py")
     assert spec and spec.loader
     demo = importlib.util.module_from_spec(spec)
@@ -213,3 +214,49 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
         demo.main()
         assert "outcome unverified" in capsys.readouterr().out
     rt.close.assert_called_once_with()
+
+
+@pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="Requires VX300S assets")
+def test_snapshot_tool_axis_vs_base_axis(tmp_path):
+    from contextlib import closing
+
+    from somi.contracts.evaluation import Evaluation
+    from somi.contracts.skill import MotionSkill
+    from somi.core.errors import PluginError
+
+    with closing(
+        SomiRuntime.build(space_dir=tmp_path / "v", body="vx300s", brain_mode="disabled")
+    ) as rt:
+        for axes in ("tool_link", "base_link"):
+            rt.arbiter.dispatch("move_to_pose", dict(x=0.16, y=0.18, z=0.21, yaw_rad=math.pi / 2))
+            start = rt.backend.state()["ee_pos_m"]
+            skill = MotionSkill(
+                name=axes,
+                revision=1,
+                embodiment=rt.backend.embodiment_id,
+                payload="empty",
+                calibration="sim",
+                axes=axes,
+                max_distance_m=0.05,
+                step_m=0.03,
+                tolerance_m=0.004,
+                free_space_corrections=4,
+                timeout_s=5,
+                uncertainty_m=0.001,
+                requires_grasp=False,
+            )
+            rt.skills.propose(skill, "demo")
+            rt.skills.verify(
+                axes, 1, reviewer="test", validate=lambda s: (s.name, Evaluation("passed"))
+            )
+            rt.skills.activate(axes, 1)
+            ids = rt.identity.new_run()
+            end = rt.controller.move(
+                axes, (0.03, 0, 0), ids=ids, payload="empty", calibration="sim"
+            )
+            expected = (0, 0, -0.03) if axes == "tool_link" else (0.03, 0, 0)
+            assert [b - a for a, b in zip(start, end, strict=True)] == pytest.approx(
+                expected, abs=0.004
+            )
+            with pytest.raises(PluginError, match="Existing run"):
+                rt.controller.move(axes, (0.03, 0, 0), ids=ids, payload="empty", calibration="sim")

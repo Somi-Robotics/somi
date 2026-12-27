@@ -12,9 +12,9 @@ from pathlib import Path
 
 from somi.core.config import Settings
 from somi.core.errors import ConfigError
+from somi.core.files import atomic_write
 from somi.core.workspace import env_file
 from somi.i18n import t
-from somi.memory.store import atomic_write
 
 _OVERRIDE: ContextVar[str | None] = ContextVar("model_override", default=None)
 BUILTINS = {"flash": "deepseek-flash", "pro": "deepseek-v4-pro"}

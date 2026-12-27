@@ -1,4 +1,5 @@
 schema: somi.plugin/v1
+requires_modules: [mujoco]
 id: mujoco_vx300s
 kind: driver
 version: 0.1.0

@@ -1,4 +1,5 @@
 schema: somi.plugin/v1
+requires_modules: [mujoco]
 id: scene_relay
 kind: scene
 version: 0.1.0

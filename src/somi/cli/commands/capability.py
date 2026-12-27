@@ -6,7 +6,7 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_capability_id, console, get_catalog
-from somi.registry.registry import CapabilityRegistry
+from somi.core.registry.registry import CapabilityRegistry
 
 app = typer.Typer(no_args_is_help=True, help="Capability plugins / 能力管理")
 

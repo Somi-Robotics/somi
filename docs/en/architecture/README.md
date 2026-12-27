@@ -43,11 +43,11 @@ Somi separates high-level task reasoning, verifiable closed-loop capabilities, d
 
 | Layer | Responsibility | Package |
 | :-- | :-- | :-- |
-| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.runtime` |
-| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.brain`, `somi.memory`, `somi.reflect` |
-| L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.registry` |
-| L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.guard`, `somi.arbiter`, `somi.audit` |
-| L1 Execution & Control | Drivers, `body.yaml`, proprioception, vision, Controller boundary, MuJoCo HAL, optional `SomiBus` | `somi.plugins`, `somi.hal`, `somi.bus` |
+| L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.core.runtime` |
+| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.plugins.brains`, `somi.core.memory`, `somi.core.reflect` |
+| L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.contracts`, `somi.core.registry` |
+| L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.safety.guard`, `somi.safety.arbiter`, `somi.core.audit` |
+| L1 Execution & Control | Drivers, `body.yaml`, proprioception, vision, Controller boundary, MuJoCo HAL, optional `SomiBus` | `somi.plugins`, `somi.contracts.driver`, `somi.core.bus` |
 | Foundation | Errors, versioned schema base, SI units, config, logging, i18n | `somi.core`, `somi.i18n` |
 
 Each `SomiRuntime` works standalone as a single robot. When connected to an optional `SomiBus` (`InMemoryBus` today; cross-process transports later) via `SomiNode`, peers discover each other by `world_id`, aggregate namespaced tools (`<robot_id>__<tool_name>`), and propagate charter-configured task pauses while keeping local `Guard`, `Arbiter`, and `Audit` enforcement independent.
@@ -147,3 +147,152 @@ Somi unifies the **spatial expression protocol** without forcing every robot int
 5. **Self-describing & non-decorative contracts**: plugins register via `interface.yaml` and `body.yaml`, and contract fields must bind to real runtime hooks or structured outcomes.
 6. **Files are truth**: all user state lives in the local vault as versioned, human-readable text.
 7. **Dependency direction**: higher layers depend on lower ones; `somi.core` depends on nothing internal.
+
+## Runtime assembly and ownership
+
+Single-robot `SomiRuntime.build` and coordinating `SomiSession.shared` share the [Brain contract](../../../src/somi/contracts/brain.py) and [factory](../../../src/somi/plugins/brains/factory.py). Supply `brain_factory(context)` to return a brain implementing `run`, `select_model` and `close`. A custom single-robot factory supplies its own configuration. Dispatch through `context.arbiter.dispatch` with the control token to retain arbitration and audit. The runtime closes its brain, the shared session closes the coordinator, and callers retain ownership of injected SDK clients.
+
+| Single-robot brain_mode | Default provider behavior |
+|---|---|
+| disabled | Skip model configuration and factory calls. Scripts and state queries use this mode |
+| auto | Keep local control if configuration or openai is missing. Client construction errors propagate |
+| required | Require configuration and a client. Roll back on failure |
+
+Explicit mode wins. Otherwise legacy `require_brain=True` maps to required and False to auto. Shared sessions without a configuration or factory use local control. On startup failure the runtime releases its own backend and the caller retains an injected `backend_override`. Ownership transfers on successful assembly.
+
+### Trusted capability plugins
+
+An optional `requires_modules` manifest list names top-level Python modules for status reporting. It does not install packages. Factories may still return a handler dictionary. For lifecycle hooks return `somi.sdk.ManagedCapability(handlers, close, start)`. The factory handles failures before return. The runtime registers cleanup before validating handlers and running the optional start hook. The close hook must handle incomplete startup.
+
+Use `rt.revoke_capability(cap_id)` for a local external capability. Active handlers should poll `backend.check_cancelled()`. The runtime waits for execution to drain, withdraws the registry and node declarations and runs cleanup. Requests from clients holding stale tool lists are rejected. Shutdown releases capabilities in reverse order before the backend. Uninstalling affects future loads and cannot terminate instances running elsewhere. Only load trusted Python code. In-process cancellation requires plugin cooperation.
+
+## Simulation drivers and scenes
+
+The root `plugins/drivers/` and `plugins/scenes/` directories contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover.py) assembles station poses, scene XML, bus and runtimes.
+
+Minimal installations can use `somi.core.station.StationPose` for static translation and yaw and `somi.safety.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
+
+## Custom capability permissions
+
+Import schemas from `somi.contracts` and extension entry points from `somi.sdk`. This example assumes sensor_bot 0.1.0 defines the sample tool and a robot references sample_sensor. Extend the manifest and put both policy files in the workspace root. Inspect requests with `somi plugin info sensor_bot`.
+
+```yaml
+# plugin.yaml
+capabilities:
+  - id: sample_sensor
+    interface: sensor.yaml
+    entrypoint: sensor.py:build
+    permissions: [robot.observe]
+```
+
+```yaml
+# charter.yaml
+plugin_policy:
+  allow_legacy_capabilities: false
+  allowed: [robot.observe]
+```
+
+```yaml
+# plugin_grants.yaml
+sample_sensor:
+  plugin: sensor_bot
+  version: "0.1.0"
+  permissions: [robot.observe]
+```
+
+```python
+from somi.sdk import CapabilityContext
+
+
+def build(*, context: CapabilityContext):
+    return {"sample": lambda args: context.observe()}
+```
+
+At startup every requested permission must match both the charter ceiling (empty by default) and a user grant bound to the capability ID, plugin ID and version. Even an empty list requires a grant. Rebuild after editing policy files. Call `rt.revoke_capability("sample_sensor")` to revoke in a live runtime. Services are available only on the handler thread during a call.
+
+- `robot.observe` gives `observe()` a copy of local state.
+- `audit.read` lets `read_audit()` return timestamps, event types, tools and outcomes for this robot and world in the current log.
+- `experience.propose` allows writable tools to call `propose(topic, title, lesson)` for human review.
+
+Install trusted code only. Omitting permissions enables legacy backend access by default. The example disables that path. Policy covers custom capability host services only. Drivers, scenes and all in-process Python still run with user privileges. Version matching cannot authenticate code.
+
+## Replacing the RGB-D detector
+
+Pass `vision_detector=my_detector` to `SomiRuntime.build` with vision enabled on an RGB-D body. A `somi.contracts.RGBDDetector` consumes one camera frame and returns a dictionary with `camera` and `objects`. The `vision_tabletop` manifest loads the default adapter. The driver enforces camera access.
+
+Calling `rt.revoke_capability("vision_tabletop")` withdraws detection and keeps scene truth hidden. Vision is registered by the runtime. Use `rt.arbiter.dispatch` for the configured detector, control checks and auditing.
+
+## Replacing experience storage and retrieval
+
+`SomiRuntime.build` accepts three independent, caller-owned adapters. Import their types from `somi.contracts`. Local Markdown remains the default.
+
+| Argument | Contract | Responsibility |
+| --- | --- | --- |
+| `topic_store` | `TopicStore` | List topics, load independent `TopicDocument` snapshots and save atomically. Preserve the previous version on failure. |
+| `experience_scorer` | `ExperienceScorer` | Score a query and immutable `SearchEntry`. Return finite scores. Only positive results appear, highest first. |
+| `brain_memory` | `BrainMemory` | Build model context and support explicit legacy draft saves. |
+
+Ordinary searches filter for human approval before scoring. Review queries that include unapproved entries always use built-in search. Editing lesson content resets approval. The proposal interface exposes no approval operations.
+
+Use trusted adapters only. Storage can access every topic and approval field. Isolate it by robot and workspace. In-session review uses the injected topic store. The standalone CLI defaults to disk. Trajectory caches and replay approvals remain file-based. Adapters run in process.
+
+## Evaluators and handover benchmarks
+
+`somi.contracts.evaluate(checks, evaluator)` supplies a read-only mapping of Boolean checks. The handover benchmark defaults to `require_all` for mid-air transfer, release, tray contact, containment, centering, alignment, flatness and stability. Supply an alternative via Python with `benchmark.trial(..., evaluator=...)`. Evaluation stays outside the robot toolset.
+
+Reports separate `model_completed`, `checks`, `evaluation` and final `status`. Missing evaluators, invalid evidence and evaluator errors yield `unverified` with null `physical_pass`. These trials count separately and are excluded from success rates and paired comparisons. Rates are null without verified trials. Execution errors and turn limits prevent task success.
+
+## SDK compatibility and execution boundaries
+
+| Declaration | Behavior |
+| --- | --- |
+| `schema: somi.plugin/v1` without `sdk_api` | Legacy v1 compatibility |
+| `sdk_api: somi.sdk/v1` | Public entry points in `somi.sdk` and `somi.contracts` |
+| Unsupported API version | Manifest validation fails |
+| Missing `requires_modules` dependency | Discoverable, rejected before entry point loading |
+
+Set `plugin_policy.allow_external_drivers: false` in the workspace charter to prevent runtime selection of external drivers. Legacy drivers are enabled by default. Scenes, demos and injected brains, memory providers and evaluators run as trusted Python. Capability grants govern custom tools' host services only. Plugin version grants and SDK API versions are checked separately.
+
+On Linux a stateless capability declaring `permissions: []` can use the following workspace grant in `plugin_grants.yaml`.
+
+```yaml
+sample:
+  plugin: external_arm
+  version: "0.1.0"
+  permissions: []
+  execution: process
+```
+
+Set `plugin_policy.require_process: true` to reject all in-process custom capabilities. Each call creates a fresh factory returning a handler dictionary in a subprocess with a temporary working directory, reduced environment and limits on I/O, file size, descriptors, memory, CPU and elapsed time. Timeout or revocation stops the process group. Unsupported platforms and host permission requests are rejected. Workers run as the same OS user with filesystem and network access. Use trusted code only.
+
+To reproduce independently, install the minimal wheel in a fresh Linux environment, copy `scripts/check_extension.py` outside the repository and run `python -I check_extension.py` there. Record wheel version, Python version, OS and output. Expect `External SDK acceptance OK`.
+
+## Python import migration
+
+The old forwarding modules have been removed. Use the public imports below. Select a driver by passing its body name to SomiRuntime.build. Tests requiring direct simulator access can import the implementation from its specific module under somi.plugins.mujoco. CLI commands, workspace layout and note formats are unchanged.
+
+```python
+from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
+from somi.sdk import ManagedCapability, RobotBackend, SomiRuntime, SomiSession
+```
+
+## Runtime integration and validation
+
+Use `somi.sdk` and `somi.contracts` for external integrations. Run `somi plugin create calc --dir plugins-local` for a driver skeleton. To expose a stateless command, add a custom capability called `calc` with `permissions: []`, a read-only tool named `twice` and a top-level manifest entry like this one.
+
+```yaml
+commands:
+  - {id: double, capability: calc, tool: twice, zh: 数值翻倍, en: Double value}
+```
+
+Inspect metadata with `somi ext list` and `somi ext calc double --help`. Grant the matching plugin version by capability ID in the workspace's `plugin_grants.yaml`.
+
+```yaml
+calc: {plugin: calc, version: "1", permissions: [], execution: isolated}
+```
+
+Try `somi ext calc double --args '{"n":3}'` or `/ext calc double {"n":3}` in the TUI. See the [complete fixture](../../../tests/integration/test_ext.py). Linux isolated mode requires bubblewrap, user namespaces and system Python. It uses a separate network namespace and mounts read-only system files, the worker and a single plugin file. It fails closed when unavailable. Process mode limits resources but retains host filesystem and network access. Drivers and native extensions still require trust.
+
+`runtime.skills.derive` requires a reviewed, applicable experience revision with at least three distinct successful runs. Imported proposals require a separate reviewer, holdout run and explicit activation. The controller rechecks the source on reuse. A counterexample invalidates the source. Select a valid revision explicitly to roll back. Execution grants expire with the session. See [control tests](../../../tests/integration/test_runtime_control.py).
+
+Hardware profiles allow read-only commissioning via a host-injected `TelemetryBackend` and trusted nonblocking `HardwareReader`. Samples use host monotonic time and require disabled drives, healthy interlocks, matching boot session, joint count, sequence and freshness. Faults latch until inspection and session reconstruction. Stop only disables local reads. Hardware motion, physical emergency stops and device watchdogs remain untested on equipment. See [fault tests](../../../tests/integration/test_telemetry.py).

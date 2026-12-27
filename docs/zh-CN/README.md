@@ -36,6 +36,8 @@ L1 执行与控制    Driver / Capability · Controller · 后端(MuJoCo → ROS
 
 ## 快速开始
 
+在仓库根目录执行 `python -m pip install "."` 安装基础 CLI 和运行时，可接入外部驱动。使用内置仿真、模型和 TUI 全套功能时，执行 `python -m pip install ".[all]"`。也可单独选用 `.[mujoco]`、`.[llm]` 或 `.[tui]`。下方 Conda 方案使用 `.[dev]`，包含这三项和开发工具。MCP 仍单独选装。
+
 使用 Python 3.10+，推荐 Conda。Linux 已完成本地测试。原生 Windows 和 macOS 处于实验支持阶段，桌面窗口仍待实机验证。
 
 运行 `somi doctor` 检查图形配置。该命令不会打开窗口。若误用了 Linux 的图形环境变量，在 macOS 运行 `unset MUJOCO_GL`，在 PowerShell 运行 `Remove-Item Env:MUJOCO_GL`。Windows 和 macOS CI 的 OpenGL 探测失败时，任务摘要会列出跳过的渲染测试。
@@ -111,6 +113,26 @@ somi tui --scene dual_handover --model pro --lang zh-CN --gui
 
 在 TUI 中按 F1 查看命令，F6 切换中英文，F8 显示或隐藏侧栏。输入 `/` 后用 ↑↓ 选择、Tab 补全、Enter 确认。`/model` 查看当前模型，`/model pro` 在任务空闲时切换，仅影响本次会话。用 `/lang en` 或 `/lang zh-CN` 指定语言，启动默认语言可通过 `SOMI_LANG` 设置。界面切换保留原始消息和插件数据。
 
+## 用左腕相机观察右夹爪
+
+~~~bash
+somi demo run peer_observation --gui
+somi demo test peer_observation
+~~~
+
+这个离线实验使用 VX300S 仿真资产。只有左臂处理图像，根据右夹爪专用工装上的三个彩色标记估计夹爪位置和偏航。两臂使用明确标定的局部变换，在同一仿真步核对右臂本体反馈。观测结果只供比较，不会修改运动指令或标定。
+
+每批包含 3 次固定姿态和 12 次扰动，使用 `--fixed` 可只跑固定姿态。JSON 报告保留拒绝样本、异常输入、模拟偏差与配对误差。仿真相机和安装条件均经过理想化，结果不能代表硬件精度。
+
+## 局部平台顺序交接
+
+~~~bash
+somi demo run local_handover --gui
+somi demo test local_handover
+~~~
+
+两臂分别通过顶视相机测量带方向标记的交接板。左臂放下红块，退出预约区，右臂复察后再抓取。离线测试覆盖右工位和平台的三组角度，由独立判分器核对支撑顺序、对齐误差与最终落盘。原来的 dual_handover 仍是空中交接。
+
 ## 双臂接力基准测试
 
 ```bash
@@ -120,11 +142,15 @@ somi demo test dual_handover --model flash --runs 10 --seed 100
 somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
 ```
 
+模型测试报告的 `context_by_turn` 逐轮记录消息和工具定义的 UTF-8 字节数，以及服务商返回的 Token 和缓存统计。`retrieved_experience` 记录检索返回的经验条目与版本。可选参数 `--compact-history` 按机器人、工具和相机分别保留最近两轮完整观测，将更早的成功观测缩成摘要。此实验选项同时作用于两个对照组，可能降低前缀缓存命中率或丢失有用细节。评估时请同时核对物理判分和实际用量。
+
 前两条离线运行。**后两条会调用模型，可能产生费用。** 每轮重新建立仿真和隔离空间。方块和托盘在水平两轴各随机偏移最多 15 mm，偏航各变化最多 15°。`--fixed` 使用原布局，`--seed N --runs 1` 复现第 N 号布局。种子只控制布局。无窗口 Linux 可按驱动情况设置 `MUJOCO_GL=egl`。
 
 `--model` 直接启用指定模型，`--llm` 使用默认模型，每轮默认最多 40 次决策。`--compare` 在同一布局下交替先后顺序，分别运行空白组和经验组，实际轮数翻倍。经验组可检索 `<space>/scenes/dual_handover/{arm_left,arm_right}/experience` 内经人工批准的 reviewed 或 verified 条目，检索结果可能发给模型服务。没有已批准经验时停止对照。报告统计检索调用次数，无法据此确认模型采纳了经验。
 
 判分器检查方块中心高于 130 mm 时左臂、双臂、右臂依次双指接触。再推进 300 ms 仿真，检查是否松爪、平稳贴盘、完整落在边界内、中心误差小于 25 mm、相对正方形托盘任一边的角度误差小于 5°。模型结束对话与物理判分分别记录。任一轮失败则退出码非零。报告和每臂审计保存在 `$SOMI_HOME/benchmarks/dual_handover/` 或 `--output DIR`，未返回的 Token 用量记为 null。报告可能含本地经验与审计，请勿直接公开。
+
+协议 `dual_handover/v2` 逐步检查最后 100 ms 的速度。目标达成率 `goal_rate`、流程通过率 `process_rate` 和未知率 `unknown_rate` 以全部运行为分母，流程通过还要求正常结束。`physical_rate` 与 `success_rate` 只统计已判定样本。`false_success_rate` 的分母是裁判有结论且模型明确用 JSON 声称成功的次数。传感器复察能发现仍在持物或明显偏离，单帧图像无法证明稳定支撑。
 
 ## 双臂交互
 
@@ -169,11 +195,13 @@ somi demo run my_robot_demo
 ## 目录
 
 ```text
-src/somi/             内核
-  core/               错误、配置、单位、日志等稳定基础
-  i18n/               命令行多语言（en、zh-CN）
-  hal/ bus/ plugins/ registry/ guard/ arbiter/
-  brain/ memory/ reflect/ audit/ cli/
+src/somi/
+  core/               运行时、会话、总线、审计、记忆与插件管理
+  safety/             控制权仲裁、宪章与安全检查
+  contracts/          身体、工具、控制、记忆与评价契约
+  sdk/                第三方开发入口
+  plugins/            大脑、仿真驱动、感知、场景与演示实现
+  cli/ i18n/          命令行、TUI 与本地化
   templates/workspace/  用户本地 Vault 模板
 plugins/              官方与示例插件
 sim/mujoco/           仿真场景

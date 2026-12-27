@@ -71,6 +71,46 @@ def _tray_yaw(pts: np.ndarray[Any, np.dtype[np.float64]]) -> float:
     return math.radians(min(range(-45, 45), key=area))
 
 
+def _ambiguous(mask: np.ndarray[Any, Any], depth: np.ndarray[Any, Any]) -> bool:
+    """Only bridge colour gaps on a continuous planar surface at matching depth."""
+    ys, xs = np.where(mask)
+    crop = np.s_[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    original = mask[crop]
+    support = original.copy()
+    z = depth[crop]
+    for pixels, ranges in ((support, z), (support.T, z.T)):
+        for row, d in zip(pixels, ranges, strict=True):
+            visible = np.flatnonzero(row)
+            gaps = np.flatnonzero(np.diff(visible) > 1)
+            for i in gaps:
+                a, b = visible[i], visible[i + 1]
+                if np.ptp(d[a : b + 1]) < 0.001:
+                    row[a:b] = True
+    # Merge adjacent runs instead of visiting every pixel of the tray in Python.
+    counts: dict[int, int] = {}
+    previous: list[tuple[int, int, int]] = []
+    label = 0
+    for i, row in enumerate(support):
+        current: list[tuple[int, int, int]] = []
+        for start, end in np.flatnonzero(np.diff(row, prepend=False, append=False)).reshape(-1, 2):
+            overlap = {key for a, b, key in previous if a <= end and b >= start}
+            if not overlap:
+                label += 1
+                counts[label] = 0
+                key = label
+            else:
+                key = min(overlap)
+                if len(overlap) > 1:
+                    for old in overlap - {key}:
+                        counts[key] += counts.pop(old)
+                    previous = [(a, b, key if k in overlap else k) for a, b, k in previous]
+                    current = [(a, b, key if k in overlap else k) for a, b, k in current]
+            counts[key] += int(original[i, start:end].sum())
+            current.append((start, end, key))
+        previous = current
+    return sum(n >= 10 for n in counts.values()) > 1
+
+
 def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
     """Segment tabletop and mid-air objects purely from RGB + depth pixels.
 
@@ -105,9 +145,14 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
     cam_mat = np.asarray(rgbd["cam_mat"], dtype=np.float64)
 
     objects: dict[str, Any] = {}
+    ambiguous = []
     for name, mask in masks.items():
+        mask &= np.isfinite(depth) & (depth > 0)
         ys, xs = np.nonzero(mask)
         if len(xs) < 10:
+            continue
+        if _ambiguous(mask, depth):
+            ambiguous.append(name)
             continue
         ds = depth[ys, xs]
         pts = _backproject_many(
@@ -141,9 +186,16 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
         ]
         yaw_rad, grasp_yaw_rad = _estimate_horizontal_yaw(pts)
         if name == "tray" and camera == "top_cam":
-            # A gripper or pedestal can hide one side of the tray and bias pixel means.
-            top_pos[:2] = (p_min[:2] + p_max[:2]) / 2
-            yaw_rad = round(_tray_yaw(pts), 4)
+            # An occluded corner biases the axis-aligned box of a rotated tray.
+            # Project its visible top surface onto the fitted edge normals first.
+            surface = pts[pts[:, 2] >= p_max[2] - 0.0015]
+            if len(surface) < 10:
+                continue
+            yaw_rad = round(_tray_yaw(surface), 4)
+            c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+            axes = np.array([[c, -s], [s, c]])
+            projected = surface[:, :2] @ axes
+            top_pos[:2] = axes @ ((projected.min(axis=0) + projected.max(axis=0)) / 2)
             grasp_yaw_rad = round(_fold_half_pi(yaw_rad + math.pi / 2), 4)
         # For tabletop objects, center is ~top_z/2; if stacked or held in mid-air (top_z > 0.08m),
         # estimate grasp center ~2.5cm below the observed top surface instead of top_z/2.
@@ -152,7 +204,13 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
             max(0.005, (top_z - 0.025) if stacked else (top_z / 2.0)),
             4,
         )
+        c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+        basis = np.array([[c, -s], [s, c]])
+        projected = pts[:, :2] @ basis
+        midpoint = basis @ ((projected.max(axis=0) + projected.min(axis=0)) / 2)
         objects[name] = {
+            "axis_size_m": np.ptp(projected, axis=0).round(5).tolist(),
+            "axis_center_m": midpoint.round(5).tolist(),
             "pos_m": [round(float(top_pos[0]), 4), round(float(top_pos[1]), 4), center_z],
             "bbox_min_m": [round(float(v), 4) for v in p_min],
             "bbox_max_m": [round(float(v), 4) for v in p_max],
@@ -167,6 +225,7 @@ def detect_tabletop_objects_from_rgbd(rgbd: dict[str, Any]) -> dict[str, Any]:
         }
     return {
         "objects": objects,
+        "ambiguous": ambiguous,
         "camera": camera,
         "frame_axes": "+x=right, -x=left, +y=up/back, -y=down/front, +z=up",
     }
