@@ -230,3 +230,10 @@ def test_reflection_signals_are_evidence_not_success(fixture):
     assert result["max_same_camera_streak"] == 3
     assert result["later_same_tool_ok"] == 1 and result["evidence_lines"] == [1, 5]
     assert "physical_pass" not in result
+
+
+def test_sleep_marker_has_exact_bytes_on_all_platforms(fixture):
+    sleep.switch(True)
+    assert sleep.setting().read_bytes() == b"on\n"
+    sleep.setting().write_bytes(b"on\nextra")
+    assert not sleep.enabled()
