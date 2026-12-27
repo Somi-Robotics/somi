@@ -150,7 +150,9 @@ somi demo test dual_handover --model flash --runs 10 --seed 100 --compare
 
 判分器检查方块中心高于 130 mm 时左臂、双臂、右臂依次双指接触。再推进 300 ms 仿真，检查是否松爪、平稳贴盘、完整落在边界内、中心误差小于 25 mm、相对正方形托盘任一边的角度误差小于 5°。模型结束对话与物理判分分别记录。任一轮失败则退出码非零。报告和每臂审计保存在 `$SOMI_HOME/benchmarks/dual_handover/` 或 `--output DIR`，未返回的 Token 用量记为 null。报告可能含本地经验与审计，请勿直接公开。
 
-协议 `dual_handover/v2` 逐步检查最后 100 ms 的速度。目标达成率 `goal_rate`、流程通过率 `process_rate` 和未知率 `unknown_rate` 以全部运行为分母，流程通过还要求正常结束。`physical_rate` 与 `success_rate` 只统计已判定样本。`false_success_rate` 的分母是裁判有结论且模型明确用 JSON 声称成功的次数。传感器复察能发现仍在持物或明显偏离，单帧图像无法证明稳定支撑。
+协议 `dual_handover/v3` 逐步检查最后 100 ms 的速度。目标达成率 `goal_rate`、流程通过率 `process_rate` 和未知率 `unknown_rate` 以全部运行为分母，流程通过还要求正常结束。`physical_rate` 与 `success_rate` 只统计已判定样本。`false_success_rate` 的分母是裁判有结论且模型明确用 JSON 声称成功的次数。传感器复察能发现仍在持物或明显偏离，单帧图像无法证明稳定支撑。
+
+默认双臂模型演示在交接、释放、撤离后，若两爪均复查为空、顶视位置和姿态符合预期，会切换到仅能作答的终答轮。最后一轮若已释放并撤离，可直接报告不确定性。总轮数不增加，自定义任务沿用原工具循环。配对实验要求两组先检索相同主题。`retrieved_before_close` 记录右臂闭合前命中的已审抓取经验版本，`handover_confirmation` 记录左臂松手前右臂是否确认持物。仅可比配对计入差异统计，行为变化本身无法证明因果。
 
 ## 双臂交互
 

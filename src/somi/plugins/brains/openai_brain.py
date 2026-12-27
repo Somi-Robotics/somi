@@ -146,7 +146,7 @@ class OpenAIBrain:
         response = self._client.chat.completions.create(
             model=self._config.model,
             messages=messages,
-            tools=tools,
+            **({"tools": tools} if tools else {}),
             stream=True,
             **({"stream_options": {"include_usage": True}} if self._config.collect_usage else {}),
         )
@@ -240,9 +240,44 @@ class OpenAIBrain:
         reply = ""
 
         for turn in range(1, self._config.max_turns + 1):
-            reasoning, raw_content, tool_calls = self._complete_turn(
-                messages, tools, turn, token, on_event
+            policy = self._config.report_policy
+            report_reason = (
+                policy(recorded_calls, turn == self._config.max_turns) if policy else None
             )
+            if policy and turn == self._config.max_turns - 4 and not report_reason:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Five turns remain including this one. Allow time to finish safely "
+                            "and give a final answer. If uncertain, report uncertainty."
+                        ),
+                    }
+                )
+            if report_reason:
+                self._arbiter.ensure_active(token)
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Final response only. No more tools. Follow the requested "
+                            "answer format. Report uncertainty if the available evidence "
+                            "cannot confirm the goal. Ending planning does not imply success."
+                        ),
+                    }
+                )
+                if on_event:
+                    on_event("finalize", {"turn": turn, "reason": report_reason})
+            reasoning, raw_content, tool_calls = self._complete_turn(
+                messages, [] if report_reason else tools, turn, token, on_event
+            )
+            if report_reason and tool_calls:
+                return RunResult(
+                    "Unexpected tool request during final response.",
+                    recorded_calls,
+                    turn,
+                    completed=False,
+                )
             thought = raw_content.strip()
 
             if on_event is not None and (reasoning or thought):

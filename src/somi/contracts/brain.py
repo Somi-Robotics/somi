@@ -35,6 +35,7 @@ class BrainConfig:
     max_turns: int = 32
     collect_usage: bool = False
     compact_history: bool = False
+    report_policy: Callable[[list[dict[str, Any]], bool], str | None] | None = None
 
     @classmethod
     def from_env(cls, dotenv_path: Path | None = None) -> BrainConfig:
