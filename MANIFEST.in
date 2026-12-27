@@ -4,3 +4,4 @@ include sim/mujoco/scenes/*.xml
 include sim/mujoco/relay/menagerie.lock.json
 include sim/mujoco/relay/assemble.py sim/mujoco/relay/road.py sim/mujoco/relay/fixture.py
 include sim/mujoco/relay/assembly.py sim/mujoco/relay/guidance.py sim/mujoco/relay/delivery.py
+include sim/mujoco/relay/selection.py

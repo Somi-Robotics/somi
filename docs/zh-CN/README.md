@@ -125,6 +125,12 @@ Studio 中打开「感知权限」，或在 TUI 输入 `/cameras arm_left=wrist_
 
 拖动 Studio 秒数旁的滑条可检查最近约两分钟的仿真历史。回放只读，现场任务继续运行，仍可接管。回到实时后才能下发新任务。可选设置 `SOMI_OVERLAP_OBSERVATION=1`，让模型在单次移动期间用一轮预算选择下一次观测。默认关闭，启用后模型调用可能产生费用。
 
+## 四机接力与离线学习
+
+安装 VX300S 和 G1 资产后运行 `somi demo run relay --gui`。脚本使用标定取料位，右臂根据左臂拍到的筒口插装，小车在预设路线获得同伴视觉许可后行驶，停稳后由半身机器人双手接力。[场景和限制](../../sim/mujoco/relay/README.md)
+
+运行 `somi demo run relay_learning` 可离线比较不同选相机策略。可选服务 `rl` 提供表格 Q 学习，`dream` 用观测到的状态转移做虚拟推演。只有显式调用才运行，无需模型密钥，输出的候选策略未经验证，不会自动执行。可用 `somi plugin disable dream` 停用，`somi plugin enable dream` 恢复。[输入格式](../../plugins/services/README.md)
+
 ## 工作空间
 
 ```bash

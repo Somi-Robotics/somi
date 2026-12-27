@@ -24,3 +24,9 @@ demos:
     assets: [vx300s, g1]
     entrypoint: scene.py:demo
     summary: Scripted cup assembly, peer-guided delivery and two-hand transfer
+  - id: relay_learning
+    robots: 4
+    supports_llm: false
+    assets: [vx300s, g1]
+    entrypoint: scene.py:learning
+    summary: Offline camera selection with measured observations and optional service plugins

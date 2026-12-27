@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Optional discrete offline learning and empirical planning services with a Relay view-selection comparison.
 - Scripted four-robot Relay assembly, transport, and rear-tray transfer with onboard visual checks.
 - Per-robot body telemetry controls, read-only Studio replay and opt-in concurrent observation planning.
 - Per-robot RGB-D access controls in the runtime, TUI and Studio, plus a wide-angle wrist survey scene and offline demo.

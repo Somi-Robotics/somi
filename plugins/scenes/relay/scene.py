@@ -95,3 +95,23 @@ def demo(
 
     assembly.run(gui, space=scene_space("relay", space), hold_seconds=hold_seconds)
     return 0
+
+
+def learning(*, gui: bool = False, space: Any = None, **_: Any) -> int:
+    from somi.core.errors import ConfigError
+    from somi.core.extensions.catalog import PluginCatalog
+    from somi.core.workspace import scene_space
+
+    if gui:
+        raise ConfigError("Offline camera comparison runs headlessly")
+    _import_assemble()
+    import selection
+
+    catalog = PluginCatalog.discover()
+    root = scene_space("relay_learning", space)
+    with (
+        catalog.open_service("rl", root) as learner,
+        catalog.open_service("dream", root) as planner,
+    ):
+        selection.compare(learner, planner)
+    return 0

@@ -131,6 +131,12 @@ Use `--signals arm_left=joints,gripper` or TUI `/signals arm_left=none` to restr
 
 Drag the Studio clock slider to inspect roughly two minutes of simulated history. Playback is read-only. Live work continues and takeover remains available. Select live before issuing commands. Set `SOMI_OVERLAP_OBSERVATION=1` to spend one model turn during a single move choosing a subsequent observation. This is off by default and can incur provider charges.
 
+## Relay and offline learning
+
+With VX300S and G1 assets installed, run `somi demo run relay --gui` for a continuous scripted simulation. The arms use calibrated pickup positions, the receiving arm uses a peer view of the cup rim, and the cart requires visual confirmation along its preset route. Both hands transfer the assembly after docking. See the [scenario and limits](sim/mujoco/relay/README.md).
+
+Run `somi demo run relay_learning` headlessly for an offline view selection comparison. The optional `rl` and `dream` services perform tabular Q-learning and empirical model planning. They run only on explicit invocation, require no model key, and return unverified candidates without executing them. Use `somi plugin disable dream` to block planning, or `somi plugin enable dream` to restore it. See [input format](plugins/services/README.md).
+
 ## Workspaces
 
 ```bash
