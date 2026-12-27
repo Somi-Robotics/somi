@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from somi.core.identity import IdentityScope
 
 if TYPE_CHECKING:
-    from somi.core.sensor_access import CameraAccess
+    from somi.core.sensor_access import CameraAccess, SignalAccess
 
 
 class RobotBackend(ABC):
@@ -20,6 +20,7 @@ class RobotBackend(ABC):
     """
 
     identity: IdentityScope
+    signal_access: SignalAccess | None = None
     camera_access: CameraAccess | None = None
 
     check_segment: Callable[[list[float], list[float]], None] | None = None

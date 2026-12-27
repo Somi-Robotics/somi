@@ -125,7 +125,11 @@ somi tui --scene dual_handover --cameras arm_left=wrist_cam --cameras arm_right=
 
 The survey moves the simulated arms in sequence and reports visible color and depth estimates in each arm's local frame. The 100° vertical wrist cameras are the only robot camera inputs enabled by default in this scene. Studio's overview is viewer-only.
 
-Use Studio's camera permissions panel or the TUI command `/cameras arm_left=wrist_cam,side_cam`. Use `none` or `all` to block or restore that arm's cameras. Repeat `--cameras` for different robots. Changes apply to the current session and are audited. They cannot retract prior observations or prevent a shared coordinator from using another arm's observations. In Studio, `/look` observes without moving and `/survey` moves the arms.
+Use Studio's perception panel or the TUI command `/cameras arm_left=wrist_cam,side_cam`. Use `none` or `all` to block or restore that arm's cameras. Repeat `--cameras` for different robots. Changes apply to the current session and are audited. They cannot retract prior observations or prevent a shared coordinator from using another arm's observations. In Studio, `/look` observes without moving and `/survey` moves the arms.
+
+Use `--signals arm_left=joints,gripper` or TUI `/signals arm_left=none` to restrict body telemetry. The available groups are `end_effector`, `joints` and `gripper`. Studio's perception panel changes them per robot. Safety checks, fault feedback and operator displays retain access. This filters observations and selected motion results, and cannot prevent inference from other tools.
+
+Drag the Studio clock slider to inspect roughly two minutes of simulated history. Playback is read-only. Live work continues and takeover remains available. Select live before issuing commands. Set `SOMI_OVERLAP_OBSERVATION=1` to spend one model turn during a single move choosing a subsequent observation. This is off by default and can incur provider charges.
 
 ## Workspaces
 

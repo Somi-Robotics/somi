@@ -461,6 +461,9 @@ def run(
 
 @app.command(help="Local simulation workspace / 本地仿真工作台")
 def studio(
+    signals: list[str] | None = typer.Option(  # noqa: B008
+        None, "--signals", help="ROBOT=end_effector,joints,gripper | ROBOT=none/all"
+    ),
     cameras: list[str] | None = typer.Option(  # noqa: B008
         None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
     ),
@@ -477,7 +480,15 @@ def studio(
         root = resolve_space(space)
         with cat.open_interface("studio", root) as ui:
             ui.provider(
-                cat, scene, root, port, browser, llm or model is not None, max_turns, cameras
+                cat,
+                scene,
+                root,
+                port,
+                browser,
+                llm or model is not None,
+                max_turns,
+                cameras,
+                signals,
             )
 
 
@@ -492,6 +503,9 @@ def _tui_language(value: str | None) -> str | None:
 
 @app.command(cls=WorkspaceCommand, help="Interactive robot workspace / 机器人交互工作台")
 def tui(
+    signals: list[str] | None = typer.Option(  # noqa: B008
+        None, "--signals", help="ROBOT=end_effector,joints,gripper | ROBOT=none/all"
+    ),
     cameras: list[str] | None = typer.Option(  # noqa: B008
         None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
     ),
@@ -577,6 +591,7 @@ def tui(
 
         stack.callback(session.close)
         session.configure_cameras(cameras or [])
+        session.configure_signals(signals or [])
         ui.provider(session, config.model if config else "unconfigured", vision)
 
 

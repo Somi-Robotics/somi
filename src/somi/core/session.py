@@ -152,6 +152,18 @@ class SomiSession:
             raise ConfigError("No camera policy for this robot")
         policy.select(cameras)
 
+    def configure_signals(self, selections: list[str]) -> None:
+        for selection in selections:
+            robot, sep, value = selection.partition("=")
+            if not sep or robot not in self.members or not value:
+                raise ConfigError("Expected ROBOT=end_effector,joints,gripper or ROBOT=none/all")
+            policy = self.members[robot].backend.signal_access
+            if policy is None:
+                raise ConfigError("No body signal policy")
+            policy.select(
+                policy.installed if value == "all" else [] if value == "none" else value.split(",")
+            )
+
     def configure_cameras(self, selections: list[str]) -> None:
         """Accept robot=wrist_cam,side_cam or robot=none/all for trusted local operators."""
         for selection in selections:

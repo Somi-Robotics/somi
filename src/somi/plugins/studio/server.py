@@ -111,6 +111,7 @@ class Studio:
             robots[name] = dict(
                 body=m.backend.embodiment_id,
                 cameras=st["cameras"],
+                signals=list(m.backend.signal_access.allowed) if m.backend.signal_access else [],
                 xyz=st["end_effector"]["position_m"],
                 joints=st["joints"]["position_rad"],
                 velocity=st["joints"]["velocity_rad_s"],
@@ -202,6 +203,21 @@ class Studio:
             ):
                 raise ValueError("控制权或状态已变化，请刷新核实")
             self.revision += 1
+            if action == "signal_access":
+                robot = data.get("robot")
+                names = data.get("signals")
+                if (
+                    not isinstance(robot, str)
+                    or robot not in session.members
+                    or not isinstance(names, list)
+                    or not all(isinstance(n, str) for n in names)
+                ):
+                    raise ValueError
+                policy = session.members[robot].backend.signal_access
+                if policy is None:
+                    raise ValueError
+                policy.select(names)
+                return
             if action == "camera_access":
                 robot = data.get("robot")
                 cameras = data.get("cameras")

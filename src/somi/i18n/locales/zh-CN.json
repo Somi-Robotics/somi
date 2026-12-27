@@ -87,6 +87,7 @@
   "cmd.scene": "当前场景",
   "cmd.focus": "选择机器人",
   "cmd.body": "身体描述",
+  "cmd.signals": "本体读数权限",
   "cmd.cameras": "相机读取权限",
   "cmd.sensors": "传感器",
   "cmd.resume": "解除暂停，不重放",

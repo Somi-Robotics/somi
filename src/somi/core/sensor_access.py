@@ -1,4 +1,4 @@
-"""Per-robot RGB-D grants. UI display preferences are deliberately separate."""
+"""Per-robot observation grants. UI display preferences are deliberately separate."""
 
 from collections.abc import Iterable
 from threading import RLock
@@ -7,7 +7,9 @@ from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, GuardRejectionError
 
 
-class CameraAccess:
+class ObservationAccess:
+    numeric = False
+
     def __init__(self, installed: Iterable[str], audit: AuditLogger):
         self.installed = tuple(installed)
         self._allowed = self.installed
@@ -23,14 +25,14 @@ class CameraAccess:
     def select(self, names: Iterable[str], *, actor: str = "operator") -> None:
         requested = set(names)
         if not requested.issubset(self.installed):
-            raise ConfigError("Unknown camera. Available: " + ", ".join(self.installed))
+            raise ConfigError("Unknown observation. Available: " + ", ".join(self.installed))
         with self._lock:
             selected = tuple(n for n in self.installed if n in requested)
             if selected == self._allowed:
                 return
             self._audit.record(
                 AuditEvent(
-                    event_type="camera_access",
+                    event_type="signal_access" if self.numeric else "camera_access",
                     actor=actor,
                     args={"previous": list(self._allowed), "allowed": list(selected)},
                 )
@@ -39,6 +41,25 @@ class CameraAccess:
                 self._versions[name] += 1
             self._allowed = selected
 
+    def versions(self) -> dict[str, int]:
+        with self._lock:
+            return {key: self._versions[key] for key in self._allowed}
+
+
+class SignalAccess(ObservationAccess):
+    """Body telemetry only. Control and mandatory fault reports stay available."""
+
+    numeric = True
+
+    def __init__(self, audit: AuditLogger):
+        super().__init__(("end_effector", "joints", "gripper"), audit)
+
+    def denied(self, before: dict[str, int]) -> set[str]:
+        now = self.versions()
+        return {key for key in self.installed if key not in before or before[key] != now.get(key)}
+
+
+class CameraAccess(ObservationAccess):
     def require(self, camera: str, version: int | None = None) -> int:
         with self._lock:
             if camera not in self._allowed or (

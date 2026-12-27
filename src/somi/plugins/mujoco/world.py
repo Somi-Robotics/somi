@@ -166,7 +166,7 @@ class SharedMuJoCoWorld:
                                 self._last_sync = now
                         self._tick += 1
                         if self.timeline is not None:
-                            self.timeline.capture(self._tick,self.data)
+                            self.timeline.capture(self._tick, self.data)
                         if self.tick_observer is not None:
                             self.tick_observer(self._tick)
                         # The passive receiver can lose contact while the sender moves.

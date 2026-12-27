@@ -28,7 +28,7 @@ from somi.core.lifecycle import startup
 from somi.core.memory import ExperienceEngine, MemoryStore
 from somi.core.registry import CapabilityRegistry
 from somi.core.scheduler.leases import Leases
-from somi.core.sensor_access import CameraAccess
+from somi.core.sensor_access import CameraAccess, SignalAccess
 from somi.core.skills import Skills
 from somi.core.workspace import ensure_vault
 from somi.plugins.brains.factory import build_brain, resolve_brain_config
@@ -226,6 +226,7 @@ class SomiRuntime:
             if backend_override is None:
                 rollback.callback(backend.close)
             backend.identity = identity
+            backend.signal_access = SignalAccess(audit)
             backend.camera_access = CameraAccess(
                 (s.id for s in body_profile.sensors if s.type == "rgbd"), audit
             )

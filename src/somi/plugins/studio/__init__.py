@@ -23,6 +23,7 @@ def launch(
     online: bool,
     max_turns: int,
     cameras: list[str] | None = None,
+    signals: list[str] | None = None,
 ) -> None:
     from somi.plugins.brains.factory import resolve_brain_config
     from somi.plugins.scenes.dual_handover import (
@@ -50,6 +51,7 @@ def launch(
         raise
     try:
         session.configure_cameras(cameras or [])
+        session.configure_signals(signals or [])
         serve(session, pair.world, cat, root.name, config.model if config else None, port, browser)
     finally:
         session.close()

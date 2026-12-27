@@ -199,3 +199,21 @@ def test_timeline_isolated_and_takeover_available(ui):
     assert ui.session.human_active
     ui.seek("a", None)
     assert not ui.replaying
+
+
+def test_signal_grants_through_arbiter(ui):
+    session = ui.session
+    robot = session.members["arm_left"]
+    session.configure_signals(["arm_left=joints"])
+    observed = robot.arbiter.dispatch("get_body_state", {})
+    assert "joints" in observed and "gripper" not in observed and "end_effector" not in observed
+    assert "gripper" in session.members["arm_right"].arbiter.dispatch("get_body_state", {})
+    state = ui.state("a")
+    assert state["robots"]["arm_left"]["xyz"]
+    assert state["robots"]["arm_left"]["signals"] == ["joints"]
+    ui.command(
+        "a", dict(action="signal_access", robot="arm_left", signals=[], revision=state["revision"])
+    )
+    assert "joints" not in robot.arbiter.dispatch("get_body_state", {})
+    session.configure_signals(["arm_left=all"])
+    assert "gripper" in robot.arbiter.dispatch("get_body_state", {})

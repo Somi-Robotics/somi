@@ -255,7 +255,7 @@ class OpenAIBrain:
             if config.overlap_observation
             else set()
         )
-        read_tools = [t for t in tools if t["function"]["name"] in reads]
+        read_tools = [t for t in tools if t["function"]["name"] in reads] if reads else []
         reserved = 0
         planned: tuple[str, str, list[Any]] | None = None
         revision = False

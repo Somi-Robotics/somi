@@ -1262,9 +1262,9 @@ function controls() {
         btn.setAttribute(
             "aria-checked",
             String(
-                state.robots[btn.dataset.robot].cameras.includes(
-                    btn.dataset.camera,
-                ),
+                state.robots[btn.dataset.robot][
+                    btn.dataset.signal ? "signals" : "cameras"
+                ].includes(btn.dataset.signal || btn.dataset.camera),
             ),
         );
     }
@@ -1309,6 +1309,23 @@ function initAccess() {
             });
             toggle.dataset.robot = robot;
             toggle.dataset.camera = camera;
+            toggle.setAttribute("role", "switch");
+            group.append(toggle);
+        }
+        for (const [key, label] of Object.entries({
+            end_effector: "末端",
+            joints: "关节",
+            gripper: "夹爪",
+        })) {
+            const toggle = button(label, async () => {
+                const current = state.robots[robot].signals;
+                const signals = current.includes(key)
+                    ? current.filter((n) => n !== key)
+                    : [...current, key];
+                await command("signal_access", undefined, { robot, signals });
+            });
+            toggle.dataset.robot = robot;
+            toggle.dataset.signal = key;
             toggle.setAttribute("role", "switch");
             group.append(toggle);
         }

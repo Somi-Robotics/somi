@@ -119,7 +119,11 @@ somi tui --scene dual_handover --cameras arm_left=wrist_cam --cameras arm_right=
 
 巡看会依次移动仿真双臂，按各自的基座坐标系汇总颜色与深度估计。此场景默认只允许机器人读取垂直视场 100° 的腕部相机。全景仅供人查看。
 
-Studio 中打开「相机权限」，或在 TUI 输入 `/cameras arm_left=wrist_cam,side_cam`。使用 `none` 屏蔽该臂全部相机，`all` 恢复。启动时可重复使用 `--cameras` 分别配置多台机器人。变更只在本次会话生效并写入审计。已交付的观测无法撤回，共享协调模型仍可利用另一臂提供的信息。Studio 中 `/look` 原地观察，`/survey` 移动巡看。
+Studio 中打开「感知权限」，或在 TUI 输入 `/cameras arm_left=wrist_cam,side_cam`。使用 `none` 屏蔽该臂全部相机，`all` 恢复。启动时可重复使用 `--cameras` 分别配置多台机器人。变更只在本次会话生效并写入审计。已交付的观测无法撤回，共享协调模型仍可利用另一臂提供的信息。Studio 中 `/look` 原地观察，`/survey` 移动巡看。
+
+用 `--signals arm_left=joints,gripper` 或 TUI 的 `/signals arm_left=none` 限制本体读数。可选组为 `end_effector`、`joints`、`gripper`，也可在 Studio 的「感知权限」逐台切换。权限过滤观测及部分动作回执，安全检查、故障反馈和操作员界面保留访问能力，其他工具仍可能间接透露状态。
+
+拖动 Studio 秒数旁的滑条可检查最近约两分钟的仿真历史。回放只读，现场任务继续运行，仍可接管。回到实时后才能下发新任务。可选设置 `SOMI_OVERLAP_OBSERVATION=1`，让模型在单次移动期间用一轮预算选择下一次观测。默认关闭，启用后模型调用可能产生费用。
 
 ## 工作空间
 

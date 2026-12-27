@@ -56,6 +56,7 @@ _SLASH_COMMANDS: tuple[tuple[str, str, bool], ...] = (
     ("/scene", "cmd.scene", True),
     ("/focus ", "cmd.focus", False),
     ("/body", "cmd.body", True),
+    ("/signals ", "cmd.signals", False),
     ("/cameras ", "cmd.cameras", False),
     ("/sensors", "cmd.sensors", True),
     ("/resume", "cmd.resume", True),
@@ -388,7 +389,7 @@ class SomiTUI(App[None]):
     def action_help(self) -> None:
         groups = {
             "control": "takeover release resume nudge",
-            "status": "robots scene focus body sensors cameras",
+            "status": "robots scene focus body sensors cameras signals",
             "review": "pending caches approve reject",
             "ui": "model lang sidebar copy clear help quit",
         }
@@ -397,6 +398,7 @@ class SomiTUI(App[None]):
             "focus": "ID",
             "body": "[ID]",
             "sensors": "[ID]",
+            "signals": "ID=end_effector,joints,gripper | ID=none/all",
             "cameras": "ID=wrist_cam,side_cam | ID=none/all",
             "nudge": "dx dy dz",
             "approve": "[topic/id|cache:ID|all]",
@@ -594,6 +596,15 @@ class SomiTUI(App[None]):
     def _session_command(self, text: str) -> None:
         parts = text.split()
         verb = parts[0]
+        if verb == "/signals":
+            self.session.configure_signals(parts[1:])
+            msg = "\n".join(
+                f"{name}: {', '.join(m.backend.signal_access.allowed) or '—'}"
+                for name, m in self.session.members.items()
+                if m.backend.signal_access
+            )
+            self._append_log(escape(msg), plain=msg)
+            return
         if verb == "/cameras":
             self.session.configure_cameras(parts[1:])
             rows = [
@@ -905,6 +916,7 @@ class SomiTUI(App[None]):
             "/focus",
             "/body",
             "/sensors",
+            "/signals",
             "/cameras",
             "/takeover",
             "/resume",

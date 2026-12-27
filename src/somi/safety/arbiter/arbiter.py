@@ -399,6 +399,8 @@ class Arbiter:
                     if watchdog is not None:
                         watchdog()
                     sampled = monotonic_ns()
+                    signals = self._backend.signal_access
+                    before = signals.versions() if signals else {}
                     access = self._backend.camera_access
                     camera = args.get("camera", "top_cam")
                     version = None
@@ -502,6 +504,16 @@ class Arbiter:
                             and type(result.get("sustained_contact")) is bool
                         ):
                             confirmed = result["sustained_contact"]
+                    if signals and tool_name in ("get_body_state", "move_to_pose", "set_gripper"):
+                        denied = signals.denied(before)
+                        if denied:
+                            hidden = set(denied)
+                            if "end_effector" in denied:
+                                hidden.update(("reached_pos_m", "gripper_yaw_rad"))
+                            if "gripper" in denied:
+                                hidden.update(("grasp_state", "opening_m", "holding_object"))
+                            result = {k: v for k, v in result.items() if k not in hidden}
+                            result["withheld_signals"] = sorted(denied)
                     return result
                 except BaseException:
                     self._backend.estop()
