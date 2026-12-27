@@ -20,6 +20,7 @@ from somi.contracts.task import Subgoal, TaskPlan
 from somi.core.evidence import EvidenceStore, ObjectRelations
 from somi.core.leases import Mode
 from somi.core.tasks import Task
+from somi.plugins.demos.completion import report_reason
 from somi.plugins.demos.opposed_grasp import Jaw, OpposedGrasp
 from somi.plugins.scenes.dual_handover import (
     LEFT_STATION,
@@ -506,6 +507,8 @@ def run_llm_handover(
 ) -> int:
     """Optional zero-step-hint multi-robot coordinator loop over BusToolRouter."""
     config = replace(BrainConfig.from_env(dotenv_path=dotenv_path), max_turns=max_turns)
+    if not task:
+        config = replace(config, report_policy=report_reason)
     control = handover_session(session, config)
     assert control.brain is not None
     token = control.token
@@ -530,6 +533,9 @@ def run_llm_handover(
                 stream_state["kind"] = dk
             sys.stdout.write(str(event["text"]))
             sys.stdout.flush()
+        elif kind == "finalize":
+            _end_stream()
+            print(f"[{event['reason']}] Final response only / 进入终答，物理结果待核验")
         elif kind == "thought":
             if stream_state["streamed_turn"] == event["turn"]:
                 _end_stream()
@@ -557,4 +563,4 @@ def run_llm_handover(
             on_event=show,
         )
     print(f"Model response (physical outcome unverified): {result.reply}")
-    return 0 if result.completed else 1
+    return 0 if result.completed and result.reply.strip() else 1
