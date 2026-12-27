@@ -263,3 +263,9 @@ def scripted(rt: SomiRuntime, target_body: str) -> int:
     xy_err = math.hypot(final_cube[0] - tray[0], final_cube[1] - tray[1])
     print(f"Final red_cube={final_cube}, tray={tray}, xy_err={xy_err * 1000:.2f} mm")
     return 0 if xy_err < 0.05 else 1
+
+
+def generalization(**kwargs: Any) -> int:
+    from somi.plugins.demos.generalization import run
+
+    return run(**kwargs)

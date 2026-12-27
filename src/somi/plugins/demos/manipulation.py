@@ -16,10 +16,11 @@ import numpy as np
 from somi.core.errors import ConfigError, SomiError
 from somi.core.files import atomic_write
 from somi.core.runtime import SomiRuntime
+from somi.plugins.mujoco.base import MuJoCoBaseBackend
 from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
 
 
-def measure(b: MuJoCoTabletopBackend) -> dict[str, Any]:
+def measure(b: MuJoCoBaseBackend) -> dict[str, Any]:
     m, d = b._model, b._data
     block = m.geom("red_cube_geom").id
     tray = m.geom("tray_base").id

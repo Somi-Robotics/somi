@@ -260,3 +260,42 @@ def test_snapshot_tool_axis_vs_base_axis(tmp_path):
             )
             with pytest.raises(PluginError, match="Existing run"):
                 rt.controller.move(axes, (0.03, 0, 0), ids=ids, payload="empty", calibration="sim")
+
+
+def test_generalization_layout_is_reproducible():
+    from somi.plugins.demos.generalization import layout_for
+
+    cases = [layout_for(i) for i in range(32)]
+    assert cases == [layout_for(i) for i in range(32)]
+    assert {case.edge for case in cases} == {0.044, 0.05, 0.056}
+    assert len({case.tray_yaw for case in cases}) == 32
+
+
+@pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets required")
+def test_generalization_vision_and_false_claim(tmp_path, monkeypatch, require_offscreen_gl):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from somi.plugins.demos.generalization import layout_for, trial
+
+    layout = layout_for(330)
+    positive = trial(tmp_path / "control", layout, llm=False, max_turns=1)
+    assert positive["passed"] and positive["evidence"]["supported"]
+    assert positive["evidence"]["margin_mm"] > 0
+
+    monkeypatch.setenv("SOMI_LLM_API_KEY", "offline-test")
+    client = MagicMock()
+    monkeypatch.setattr("openai.OpenAI", client)
+    create = client.return_value.chat.completions.create
+    create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"goal":true}'))]
+    )
+    negative = trial(tmp_path / "empty", layout, llm=True, max_turns=1)
+    assert negative["completed"] and negative["false_success"] and not negative["passed"]
+    assert negative["layout"] == positive["layout"]
+    names = {item["function"]["name"] for item in create.call_args.kwargs["tools"]}
+    assert "detect_objects_vision" in names and "get_scene_objects" not in names
+    create.side_effect = RuntimeError("private text")
+    interrupted = trial(tmp_path / "error", layout, llm=True, max_turns=1)
+    assert interrupted["physical_pass"] is None and interrupted["status"] == "unverified"
+    assert "private text" not in str(interrupted)

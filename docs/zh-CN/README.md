@@ -126,6 +126,17 @@ somi benchmark run embodiment --fixed
 somi benchmark run local_handover
 ```
 
+## 单臂视觉泛化
+
+需要 VX300S 资产。每个种子选择红块边长（44、50 或 56 mm），同时改变方块和托盘的水平位置（各轴 ±20 mm）及偏航（分别 ±0.35 和 ±0.45 rad）。离线脚本使用顶视相机和夹爪反馈，仿真独立检查 300 ms 内的完整投影、支撑和稳定性。模型是否终答、是否明确声明成功、物理结果分别记录。每次均在无历史笔记的独立空间运行，不回放缓存。正式留出实验应更换未见种子。
+
+```bash
+somi benchmark run generalization --seed 500 --runs 3
+somi benchmark report
+```
+
+追加 `--model flash --max-turns 40` 会启用可能计费的无步骤提示模型实验。使用 `--fixed` 可恢复原始布局。
+
 ## 用左腕相机观察右夹爪
 
 ~~~bash

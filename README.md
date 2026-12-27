@@ -132,6 +132,17 @@ somi benchmark run embodiment --fixed
 somi benchmark run local_handover
 ```
 
+## Single-arm visual generalization
+
+Run the offline visual controller with VX300S assets. Each seed changes the red cube edge (44, 50 or 56 mm), cube and tray positions (±20 mm per horizontal axis), and yaw (±0.35 and ±0.45 rad). The controller uses the top camera and gripper feedback. A separate simulation check measures full containment, support and stability over 300 ms. Reports distinguish model replies, explicit JSON claims and physical outcomes. Each trial starts in a fresh workspace without previous notes or replay. Use unseen seeds for held-out evaluation.
+
+```bash
+somi benchmark run generalization --seed 500 --runs 3
+somi benchmark report
+```
+
+Add `--model flash --max-turns 40` to enable potentially billable model trials without task hints. Use `--fixed` to restore the original layout.
+
 ## See the right gripper from the left wrist
 
 ~~~bash
