@@ -117,6 +117,22 @@ def add_arm(root, prefix, sign):
     part(base, (-0.13, 0, 0.57), (0.038, 0.026, 0.025), DARK)
     import math
 
+    # Onboard loading-bay view, rigidly mounted on the same support.
+    part(base, (-0.13, 0, 0.745), (0.009, 0.16), DARK, "cylinder")
+    part(base, (-0.13, 0, 0.92), (0.02, 0.02, 0.015), DARK)
+    if sign > 0:
+        part(base, (-0.13, 0.06, 0.92), (0.012, 0.06, 0.012), DARK)
+        part(base, (-0.13, 0.12, 0.92), (0.02, 0.02, 0.015), DARK)
+    yaw = -sign * 0.85
+    c, b = math.cos(yaw), math.sin(yaw)
+    ET.SubElement(
+        base,
+        "camera",
+        name=prefix + "load",
+        pos=numbers((-0.1, 0.12 if sign > 0 else 0, 0.909)),
+        xyaxes=numbers((-sign * c, sign * b, 0, -sign * 0.85 * b, -sign * 0.85 * c, 0.52678)),
+        fovy="90",
+    )
     angle = math.atan2(END[1] - sign * 0.53, END[0]) + sign * 0.85
     c, b = math.cos(angle), math.sin(angle)
     ET.SubElement(
@@ -176,7 +192,7 @@ def build(parked=False, travel=False, quality="fast"):
     paint(root)
     cart = ET.SubElement(world, "body", name="cart_01")
     drive(root, cart)
-    for x, color in ((-0.21, WHITE), (0.21, ".99 .53 .04 1")):
+    for x, color in ((-0.21, "1 .01 1 1"), (0.21, ".01 1 .01 1")):
         part(
             cart,
             (x, 0, 0.681),
