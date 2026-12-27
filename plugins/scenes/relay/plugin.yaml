@@ -17,3 +17,10 @@ scenes:
     summary: Flagship four-robot relay static & S-curve MuJoCo preview scene
     launch_entrypoint: scene.py:launch
     check_entrypoint: scene.py:check
+demos:
+  - id: relay
+    robots: 4
+    supports_llm: false
+    assets: [vx300s, g1]
+    entrypoint: scene.py:demo
+    summary: Scripted cup assembly, peer-guided delivery and two-hand transfer

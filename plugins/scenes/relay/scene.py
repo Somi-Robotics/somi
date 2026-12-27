@@ -83,3 +83,15 @@ def launch(
             f"(joints={model.njnt}, actuators={model.nu}, cameras={model.ncam})"
         )
     return 0
+
+
+def demo(
+    *, gui: bool = False, hold_seconds: float | None = None, space: Any = None, **_: Any
+) -> int:
+    from somi.core.workspace import scene_space
+
+    _import_assemble()
+    import assembly
+
+    assembly.run(gui, space=scene_space("relay", space), hold_seconds=hold_seconds)
+    return 0

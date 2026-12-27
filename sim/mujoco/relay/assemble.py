@@ -222,10 +222,26 @@ def build(parked=False, travel=False, quality="fast"):
     props = ET.fromstring(bench(aligned=parked or travel))
     for body in props.findall("worldbody/body"):
         cup = body.get("name") == "cup"
+        if cup:
+            for wall in list(body.findall("geom"))[1:]:
+                x, y, _ = wall.get("pos").split()
+                dx, dy, _ = wall.get("size").split()
+                ET.SubElement(
+                    body,
+                    "geom",
+                    type="box",
+                    pos=f"{x} {y} .085",
+                    euler=wall.get("euler"),
+                    size=f"{dx} {dy} .0001",
+                    rgba="1 0 0 1",
+                    contype="0",
+                    conaffinity="0",
+                    mass="0",
+                )
         if parked or travel:
             body.set("pos", numbers((*(END if parked else (0, 0)), 0.6801 if cup else 0.7453)))
         else:
-            body.set("pos", f"-.26 {0.46 if cup else -0.46} {0.6801 if cup else 0.741}")
+            body.set("pos", f".18 {0.38 if cup else -0.38} {0.6801 if cup else 0.741}")
         world.append(body)
     ET.indent(root)
     return ET.tostring(root, encoding="unicode")

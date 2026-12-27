@@ -138,6 +138,9 @@ class MuJoCoVX300SBackend(TabletopBackend):
     def embodiment_id(self) -> str:
         return "sim_vx300s_v1"
 
+    def _duration_steps(self, seconds: float) -> int:
+        return max(4, round(seconds / float(self._model.opt.timestep)))
+
     def _step(self, n: int = 1) -> None:
         def check() -> None:
             self.check_cancelled()
@@ -533,7 +536,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
 
         if not self._estopped:
             self._apply_gravity_ff(q_target)
-            self._step(80)
+            self._step(self._duration_steps(0.16))
             self._update_zone_occupancy()
 
         ee_local = self._ee_pos()
@@ -575,7 +578,7 @@ class MuJoCoVX300SBackend(TabletopBackend):
             [_GRIPPER_OPEN if state == "open" else _GRIPPER_CLOSE],
         )
         contacts = []
-        self._step(147 if state == "close" else 150)
+        self._step(self._duration_steps(0.30) - (3 if state == "close" else 0))
         if state == "close":
             for _ in range(3):
                 self._step()
@@ -715,7 +718,8 @@ class MuJoCoVX300SBackend(TabletopBackend):
             ori_err = self._orientation_error_rad(yaw_world)
             return {
                 "reachable": True,
-                "nominal_duration_s": (steps + 80) * float(self._model.opt.timestep),
+                "nominal_duration_s": (steps + self._duration_steps(0.16))
+                * float(self._model.opt.timestep),
                 "target_pos_m": [round(x, 4), round(y, 4), round(z, 4)],
                 "yaw_rad": round(yaw_rad, 4) if yaw_rad is not None else None,
                 "estimated_error_m": err,

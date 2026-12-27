@@ -37,13 +37,13 @@ def observe(renderer, model, data, camera):
     return (centers[0] + centers[1]) / 2
 
 
-def guided_trip(*, blackout=False):
+def guided_trip(*, blackout=False, world=None):
     """Advance the nominal lane clock only while peers confirm tracking."""
     import mujoco
     from assemble import load
     from road import DURATION, END, command, pose
 
-    model, data = load(travel=True)
+    model, data = load(travel=True) if world is None else (world.model, world.data)
     dt = model.opt.timestep
     clock = 0.0
     rate = 0.0
@@ -56,9 +56,10 @@ def guided_trip(*, blackout=False):
     last_seen = -1.0
     with mujoco.Renderer(model, 360, 640) as renderer:
         for i in range(round((DURATION + 4) / dt)):
+            elapsed = i * dt
             if i % round(0.2 / dt) == 0:
                 consent = False
-                if not (blackout and data.time >= outage):
+                if not (blackout and elapsed >= outage):
                     for camera in (
                         "head_rgbd",
                         "arm_left__dock",
@@ -71,19 +72,22 @@ def guided_trip(*, blackout=False):
                         error = np.linalg.norm(estimate - pose(clock)[:2])
                         if error < 0.045:
                             observers.add(camera)
-                            last_seen = data.time
+                            last_seen = elapsed
                             consent = True
                             break
-                if not consent and data.time - last_seen > 0.42 and data.time > 0.4:
+                if not consent and elapsed - last_seen > 0.42 and elapsed > 0.4:
                     halted = True
                 if not consent and not halted:
-                    print("miss", round(data.time, 2))
+                    print("miss", round(elapsed, 2))
             # Bound braking acceleration by slewing the path speed over 0.6 s.
-            permitted = consent and not halted and data.time - last_seen < 0.25
+            permitted = consent and not halted and elapsed - last_seen < 0.25
             rate = max(0, min(1, rate + (1 if permitted else -1) * dt / 0.6))
             clock += rate * dt
             command(data, clock)
-            mujoco.mj_step(model, data)
+            if world is None:
+                mujoco.mj_step(model, data)
+            else:
+                world.step()
             # Evaluation only. Neither controller nor cameras receive these measurements.
             if i % 20 == 0:
                 slip = max(
