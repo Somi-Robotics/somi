@@ -1,0 +1,33 @@
+schema: somi.interface/v1
+plugin:
+  id: relay_g1
+  kind: driver
+  version: 0.1.0
+  embodiment_id: sim_relay_g1_v1
+tools:
+- name: get_body_state
+  summary: Report local controller state and active sensors.
+  params: {}
+  safety:
+    read_only: true
+- name: grasp_shell
+  summary: Grasp the outer shell with both hands at the stationary dock and lift.
+  params: {}
+  safety:
+    read_only: false
+- name: turn_around
+  summary: Rotate waist 180 degrees while carrying the assembly.
+  params: {}
+  safety:
+    read_only: false
+- name: inspect_tray
+  summary: Check the empty rear tray placement area before release with head_rgbd.
+  params: {}
+  safety:
+    read_only: true
+- name: place_on_tray
+  summary: Lower the held assembly onto a visually confirmed rear tray, release and
+    withdraw both hands.
+  params: {}
+  safety:
+    read_only: false

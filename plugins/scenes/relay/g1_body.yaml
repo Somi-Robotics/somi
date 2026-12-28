@@ -1,0 +1,20 @@
+schema: somi.body/v1
+identity:
+  embodiment_id: sim_relay_g1_v1
+  type: humanoid
+  environment: simulation
+structure:
+  degrees_of_freedom: 31
+  base_frame: base_link
+  end_effector: two_dexterous_hands
+motion:
+  control_mode: calibrated_motion
+  inverse_kinematics: true
+sensors:
+- id: head_rgbd
+  type: rgbd
+capabilities:
+- grasp_shell
+- turn_around
+- inspect_tray
+- place_on_tray

@@ -20,13 +20,34 @@ scenes:
 demos:
   - id: relay
     robots: 4
-    supports_llm: false
+    supports_llm: true
     assets: [vx300s, g1]
     entrypoint: scene.py:demo
-    summary: Scripted cup assembly, peer-guided delivery and two-hand transfer
+    summary: Scripted or model-coordinated cup assembly, peer-guided delivery and two-hand transfer
   - id: relay_learning
     robots: 4
     supports_llm: false
     assets: [vx300s, g1]
     entrypoint: scene.py:learning
     summary: Offline camera selection with measured observations and optional service plugins
+robots:
+  - id: relay_cart
+    embodiment_id: sim_relay_cart_v1
+    name: Relay cart
+    robot_type: mobile_base
+    dof: 3
+    body: cart_body.yaml
+    interface: cart_interface.yaml
+    entrypoint: scene.py:cart_driver
+    assets: [vx300s, g1]
+    summary: Shared Relay simulation only
+  - id: relay_g1
+    embodiment_id: sim_relay_g1_v1
+    name: Relay g1
+    robot_type: humanoid
+    dof: 31
+    body: g1_body.yaml
+    interface: g1_interface.yaml
+    entrypoint: scene.py:g1_driver
+    assets: [vx300s, g1]
+    summary: Shared Relay simulation only

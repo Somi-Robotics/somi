@@ -86,14 +86,26 @@ def launch(
 
 
 def demo(
-    *, gui: bool = False, hold_seconds: float | None = None, space: Any = None, **_: Any
+    *,
+    gui: bool = False,
+    hold_seconds: float | None = None,
+    space: Any = None,
+    llm: bool = False,
+    max_turns: int = 40,
+    task: str | None = None,
+    **_: Any,
 ) -> int:
-    from somi.core.workspace import scene_space
+    from somi.core.workspace import env_file, scene_space
+    from somi.plugins.brains.factory import resolve_brain_config
+
+    config = resolve_brain_config("required" if llm else "disabled", env_file(), max_turns)
 
     _import_assemble()
     import assembly
 
-    assembly.run(gui, space=scene_space("relay", space), hold_seconds=hold_seconds)
+    assembly.run(
+        gui, space=scene_space("relay", space), hold_seconds=hold_seconds, config=config, task=task
+    )
     return 0
 
 
@@ -115,3 +127,22 @@ def learning(*, gui: bool = False, space: Any = None, **_: Any) -> int:
     ):
         selection.compare(learner, planner)
     return 0
+
+
+def _driver(role, world):
+    from somi.core.errors import ConfigError
+
+    if world is None:
+        raise ConfigError("Shared Relay world required. Use somi demo run relay")
+    _import_assemble()
+    from relay_control import RelayBackend
+
+    return RelayBackend(role, world)
+
+
+def cart_driver(*, world=None, gui=False):
+    return _driver("cart", world)
+
+
+def g1_driver(*, world=None, gui=False):
+    return _driver("g1", world)

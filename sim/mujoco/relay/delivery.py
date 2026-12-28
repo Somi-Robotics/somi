@@ -47,7 +47,8 @@ def solve(m, d, x, z, gap, waist=0.42):
             raise RuntimeError(v)
 
 
-def deliver(world):
+def motions(world):
+    """Yield control at physically stable boundaries between operator requests."""
     m, d = world.model, world.data
     if abs(m.opt.timestep - 0.0005) > 1e-9:
         raise ValueError("Unexpected Relay clock")
@@ -101,9 +102,10 @@ def deliver(world):
     verify_grip()
     move([0.53, 0.9, 0.023, math.pi / 2], 1.2)
     verify_grip()
+    yield "lifted"
     move([0.5, 0.9, 0.023, -math.pi / 2], 4.0)
     verify_grip()
-    confirm_tray(m, d)
+    yield "turned"
     move([0.477, 0.9, 0.023, -math.pi / 2], 0.8)
     move([0.477, 0.839, 0.023, -math.pi / 2], 0.8)
     move([0.477, 0.839, 0.085, -math.pi / 2], 0.6)
@@ -119,7 +121,7 @@ def deliver(world):
         ):
             raise RuntimeError("Unstable support on rear tray")
 
-    print("Rear tray supported", d.body("cup").xpos, flush=True)
+    yield "released"
 
 
 def confirm_tray(m, d):

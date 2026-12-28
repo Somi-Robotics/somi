@@ -135,6 +135,8 @@ Drag the Studio clock slider to inspect roughly two minutes of simulated history
 
 With VX300S and G1 assets installed, run `somi demo run relay --gui` for a continuous scripted simulation. The arms use calibrated pickup positions, the receiving arm uses a peer view of the cup rim, and the cart requires visual confirmation along its preset route. Both hands transfer the assembly after docking. See the [scenario and limits](sim/mujoco/relay/README.md).
 
+For model coordination, run `somi demo run relay --llm --model flash --max-turns 100` with a configured API key. One model chooses station skills for four runtimes over the local bus. Each robot checks actions and records the shared task ID. Only the simulated contacts, alignment and support determine physical success. Model calls can incur charges.
+
 Run `somi demo run relay_learning` headlessly for an offline view selection comparison. The optional `rl` and `dream` services perform tabular Q-learning and empirical model planning. They run only on explicit invocation, require no model key, and return unverified candidates without executing them. Use `somi plugin disable dream` to block planning, or `somi plugin enable dream` to restore it. See [input format](plugins/services/README.md).
 
 ## Workspaces

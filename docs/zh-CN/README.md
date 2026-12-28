@@ -129,6 +129,8 @@ Studio 中打开「感知权限」，或在 TUI 输入 `/cameras arm_left=wrist_
 
 安装 VX300S 和 G1 资产后运行 `somi demo run relay --gui`。脚本使用标定取料位，右臂根据左臂拍到的筒口插装，小车在预设路线获得同伴视觉许可后行驶，停稳后由半身机器人双手接力。[场景和限制](../../sim/mujoco/relay/README.md)
 
+配置模型密钥后可运行 `somi demo run relay --llm --model flash --max-turns 100`。一个模型通过本地总线选择四台机器人的工位技能，每台机器人独立仲裁并记录同一任务 ID。仿真根据接触、装配和支撑情况判分。在线调用可能产生费用。
+
 运行 `somi demo run relay_learning` 可离线比较不同选相机策略。可选服务 `rl` 提供表格 Q 学习，`dream` 用观测到的状态转移做虚拟推演。只有显式调用才运行，无需模型密钥，输出的候选策略未经验证，不会自动执行。可用 `somi plugin disable dream` 停用，`somi plugin enable dream` 恢复。[输入格式](../../plugins/services/README.md)
 
 ## 工作空间

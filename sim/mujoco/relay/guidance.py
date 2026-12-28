@@ -37,7 +37,7 @@ def observe(renderer, model, data, camera):
     return (centers[0] + centers[1]) / 2
 
 
-def guided_trip(*, blackout=False, world=None):
+def guided_trip(*, blackout=False, world=None, observe_peer=None):
     """Advance the nominal lane clock only while peers confirm tracking."""
     import mujoco
     from assemble import load
@@ -66,7 +66,11 @@ def guided_trip(*, blackout=False, world=None):
                         "arm_right__load",
                         "arm_left__load",
                     ):
-                        estimate = observe(renderer, model, data, camera)
+                        estimate = (
+                            observe_peer(renderer, camera)
+                            if observe_peer
+                            else observe(renderer, model, data, camera)
+                        )
                         if estimate is None:
                             continue
                         error = np.linalg.norm(estimate - pose(clock)[:2])
@@ -117,6 +121,7 @@ def guided_trip(*, blackout=False, world=None):
         raise RuntimeError("unexpected motion or premature loss of guidance")
     if not blackout and np.linalg.norm(data.body("cart_01").xpos[:2] - END) > 0.005:
         raise RuntimeError("missed dock")
+    return sorted(observers)
 
 
 if __name__ == "__main__":

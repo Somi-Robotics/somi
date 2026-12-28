@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Four Relay runtimes with local arbitration, shared task audit and optional model coordination.
 - Optional discrete offline learning and empirical planning services with a Relay view-selection comparison.
 - Scripted four-robot Relay assembly, transport, and rear-tray transfer with onboard visual checks.
 - Per-robot body telemetry controls, read-only Studio replay and opt-in concurrent observation planning.

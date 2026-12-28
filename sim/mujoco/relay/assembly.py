@@ -8,8 +8,6 @@ from tempfile import TemporaryDirectory
 import mujoco
 import numpy as np
 from assemble import load
-from delivery import deliver
-from guidance import guided_trip
 
 from somi.core.identity import MountPose
 from somi.core.runtime import SomiRuntime
@@ -62,46 +60,6 @@ def attach(world, space, stack, sign):
     return rt, station
 
 
-def transfer(world, arm, peg, target):
-    rt, station = arm
-
-    def move(x, y, z):
-        xx, yy, zz = station.world_to_local_pos([x, y, z + 0.68])
-        args = dict(
-            x=float(xx),
-            y=float(yy),
-            z=round(float(zz), 6),
-            yaw_rad=station.world_to_local_yaw(0 if peg else math.pi),
-            speed_scale=0.5,
-        )
-        rt.arbiter.dispatch("move_to_pose", args)
-        world.step(400)
-
-    def grip(state):
-        res = rt.arbiter.dispatch("set_gripper", dict(state=state, force_limit=25))
-        if state == "close" and (
-            not res["sustained_contact"]
-            or res["grasp_state"]["object_id"] != ("peg" if peg else "cup")
-        ):
-            raise RuntimeError("failed bilateral grip")
-        world.step(200)
-
-    y = -0.38 if peg else 0.38
-    move(0.18, y, 0.185)
-    move(0.18, y, 0.097 if peg else 0.05)
-    grip("close")
-    move(0.18, y, 0.21)
-    move(0, 0, 0.21)
-    if peg:
-        move(*target, 0.188)
-        move(*target, 0.17)
-    else:
-        move(0, 0, 0.058)
-    grip("open")
-    move(0, 0, 0.21)
-    move(0.18, y, 0.24)
-
-
 def check(data):
     cup, peg = data.body("cup"), data.body("peg")
     error = np.linalg.norm(cup.xpos[:2] - peg.xpos[:2])
@@ -111,30 +69,36 @@ def check(data):
         raise RuntimeError("assembly not seated")
 
 
-def run(gui=False, *, space=None, hold_seconds=None):
+def build(space, gui=False, config=None, client=None):
+    from relay_control import Cell
+
     with ExitStack() as stack:
-        space = space or Path(stack.enter_context(TemporaryDirectory()))
         model, data = load()
         world = SharedMuJoCoWorld(model, world_id="relay", gui=gui)
         stack.callback(world.close)
         world.data.qpos[:] = data.qpos
         world.data.ctrl[:] = data.ctrl
         world.forward()
-        left, right = [attach(world, space, stack, sign) for sign in (1, -1)]
-        task = left[0].identity.new_run().task_id
-        for rt, _ in (left, right):
-            ids = stack.enter_context(rt.identity.run(task_id=task))
-            stack.enter_context(rt.arbiter.task_context(task, ids.run_id))
-        transfer(world, left, False, None)
-        target = rim(world)
-        transfer(world, right, True, target)
-        check(world.data)
-        guided_trip(world=world)
-        check(world.data)
-        deliver(world)
-        check(world.data)
-        if gui:
-            world.hold_viewer(hold_seconds)
+        arms = [attach(world, space, stack, sign) for sign in (1, -1)]
+        cell = Cell(world, space, arms, stack, rim, check)
+        session = cell.session(config, client, lambda: cell.resources.close())
+        # Transfer lifetime to the session, including every bus node.
+        cell.resources = stack.pop_all()
+        return session, cell
+
+
+def run(gui=False, *, space=None, hold_seconds=None, config=None, task=None, client=None):
+    from relay_control import run_task
+
+    with ExitStack() as stack:
+        space = space or Path(stack.enter_context(TemporaryDirectory()))
+        session, cell = build(space, gui, config, client)
+        stack.callback(session.close)
+        try:
+            return run_task(session, cell, task)
+        finally:
+            if gui:
+                cell.world.hold_viewer(hold_seconds)
 
 
 if __name__ == "__main__":
