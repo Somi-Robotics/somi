@@ -60,3 +60,10 @@ Changes to `interface.yaml`, `charter.yaml`, experience files or the capability 
 ## License
 
 By contributing you agree your contributions are licensed under Apache-2.0.
+
+## Runtime boundaries
+
+- Put replaceable features in plugins. Explain why a new core responsibility or base dependency is necessary in the PR. Keep authorization, arbitration, guard checks and audit on every action path.
+- Core, safety, contracts and SDK code must not import concrete plugins or CLI modules. Use contracts and injected factories. The default brain is resolved from the installed Somi distribution only when requested. Refresh editable installs after entry point changes.
+- Keep `SomiRuntime.build(space_dir=path, body=driver, minimal=True)` usable with a standalone driver. Minimal mode excludes brain, memory, experience tools and perception services. A driver requiring extra capabilities must fail explicitly.
+- Run `pytest -q tests/architecture`. The architecture CI job also installs the base wheel in a fresh environment and checks offline movement, rejection, takeover, audit and shutdown. Add regression coverage for new optional services.

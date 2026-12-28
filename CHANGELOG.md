@@ -5,6 +5,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Driver-only runtime mode via `SomiRuntime.build(minimal=True, ...)` and a dedicated CI check for dependency boundaries and offline startup. Refresh editable installations to register the default brain entry point.
 - Four Relay runtimes with local arbitration, shared task audit and optional model coordination.
 - Optional discrete offline learning and empirical planning services with a Relay view-selection comparison.
 - Scripted four-robot Relay assembly, transport, and rear-tray transfer with onboard visual checks.

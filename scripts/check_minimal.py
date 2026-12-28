@@ -8,7 +8,16 @@ from tempfile import TemporaryDirectory
 
 
 def main() -> None:
-    for package in ("mujoco", "openai", "textual"):
+    for package in (
+        "mujoco",
+        "openai",
+        "textual",
+        "torch",
+        "cv2",
+        "jax",
+        "tensorflow",
+        "gymnasium",
+    ):
         assert find_spec(package) is None, package
 
     def offline(event: str, args: tuple[object, ...]) -> None:
@@ -36,9 +45,11 @@ def main() -> None:
         assert PluginCatalog.discover().get_plugin("tui").missing_modules == ["textual"]
         assert "somi.plugins.tui.app" not in sys.modules
         install_plugin(scaffold_plugin(root / "source", "minimal_arm"))
-        rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", brain_mode="disabled")
+        rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", minimal=True)
         try:
             assert rt.brain is None
+            assert rt._exp_engine is None and rt._memory is None
+            assert not any("experience" in tool.name for tool in rt.registry.list_tools())
             target = {"x": 0.1, "y": 0.1, "z": 0.2}
             assert rt.arbiter.dispatch("move_to_pose", target)["reached_pos_m"] == [0.1, 0.1, 0.2]
             for takeover in (False, True):
@@ -54,7 +65,7 @@ def main() -> None:
             assert any(e.tool == "move_to_pose" and e.outcome == "ok" for e in events)
         finally:
             rt.close()
-        assert "somi.plugins.brains.openai_brain" not in sys.modules
+        assert not any(name.startswith("somi.plugins.") for name in sys.modules)
         print("Minimal runtime OK")
 
 

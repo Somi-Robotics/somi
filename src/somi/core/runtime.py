@@ -5,7 +5,9 @@ from __future__ import annotations
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import cached_property
+from importlib.metadata import distribution
 from pathlib import Path
+from types import ModuleType
 
 from somi.contracts.body import BodyProfile
 from somi.contracts.brain import Brain, BrainConfig, BrainContext, BrainFactory, BrainMode
@@ -31,9 +33,18 @@ from somi.core.scheduler.leases import Leases
 from somi.core.sensor_access import CameraAccess, SignalAccess
 from somi.core.skills import Skills
 from somi.core.workspace import ensure_vault
-from somi.plugins.brains.factory import build_brain, resolve_brain_config
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
+
+
+def default_brain_provider() -> ModuleType:
+    """Only resolve the host distribution's own entry point, never third-party namesakes."""
+    for entry in distribution("somi").entry_points:
+        if entry.group == "somi.brains" and entry.name == "default":
+            provider = entry.load()
+            if isinstance(provider, ModuleType):
+                return provider
+    raise ConfigError("Missing default brain provider. Reinstall Somi.")
 
 
 @dataclass
@@ -49,8 +60,8 @@ class SomiRuntime:
     backend: RobotBackend
     guard: Guard
     arbiter: Arbiter
-    memory: BrainMemory
-    exp_engine: ExperienceEngine
+    _memory: BrainMemory | None
+    _exp_engine: ExperienceEngine | None
     brain: Brain | None
     brain_config: BrainConfig | None
     catalog: PluginCatalog = field(default_factory=PluginCatalog.discover)
@@ -58,6 +69,18 @@ class SomiRuntime:
     builtin_simulation: bool = field(default=False, init=False)
     _closed: bool = field(default=False, init=False)
     _plugins: dict[str, tuple[str, set[str], ExitStack]] = field(default_factory=dict, init=False)
+
+    @property
+    def memory(self) -> BrainMemory:
+        if self._memory is None:
+            raise ConfigError("Memory disabled in minimal mode")
+        return self._memory
+
+    @property
+    def exp_engine(self) -> ExperienceEngine:
+        if self._exp_engine is None:
+            raise ConfigError("Experience disabled in minimal mode")
+        return self._exp_engine
 
     @property
     def cameras(self) -> CameraAccess:
@@ -91,6 +114,7 @@ class SomiRuntime:
         space_dir: Path,
         body: str = "arm6dof",
         gui: bool = False,
+        minimal: bool = False,
         vision: bool = True,
         vision_detector: RGBDDetector | None = None,
         topic_store: TopicStore | None = None,
@@ -117,6 +141,23 @@ class SomiRuntime:
         """
         cat = catalog if catalog is not None else PluginCatalog.discover()
         robot = cat.get_robot(body)
+        if minimal:
+            if (
+                robot.spec.capabilities
+                or brain_mode not in (None, "disabled")
+                or any(
+                    item is not None
+                    for item in (
+                        brain_factory,
+                        brain_memory,
+                        topic_store,
+                        experience_scorer,
+                        vision_detector,
+                    )
+                )
+            ):
+                raise ConfigError("Minimal mode accepts a driver without optional capabilities")
+            brain_mode = "disabled"
         ensure_vault(space_dir)
 
         mode: BrainMode = (
@@ -124,18 +165,20 @@ class SomiRuntime:
         )
         if mode not in ("required", "auto", "disabled"):
             raise ConfigError(f"Invalid brain mode: {mode}")
-        brain_config = (
-            None
-            if brain_factory is not None
-            else resolve_brain_config(mode, dotenv_path, max_turns)
-        )
+        brain_config: BrainConfig | None = None
+        if mode != "disabled" and brain_factory is None:
+            provider = default_brain_provider()
+            brain_config = provider.resolve_brain_config(mode, dotenv_path, max_turns)
+            if brain_config is not None:
+                brain_factory = provider.build_brain
 
         driver_if, body_yaml = robot.interface_path, robot.body_path
         body_profile = BodyProfile.from_yaml(body_yaml)
         has_rgbd = any(s.type == "rgbd" for s in body_profile.sensors)
         registry = CapabilityRegistry()
         registry.load_yaml(
-            driver_if, exclude_tools={"get_scene_objects"} if vision and has_rgbd else None
+            driver_if,
+            exclude_tools={"get_scene_objects"} if minimal or (vision and has_rgbd) else None,
         )
         telemetry = body_profile.identity.environment == "hardware"
         if telemetry:
@@ -157,7 +200,7 @@ class SomiRuntime:
         selected = []
         experience_tools: set[str] = set()
         for cap in cat.capabilities.values():
-            if telemetry or cap.plugin.source != "builtin":
+            if minimal or telemetry or cap.plugin.source != "builtin":
                 continue
             if cap.spec.builtin_kind == "experience":
                 spec = registry.load_yaml(cap.interface_path)
@@ -232,14 +275,18 @@ class SomiRuntime:
             )
             guard = Guard(charter, audit=audit, embodiment_id=backend.embodiment_id)
             arbiter = Arbiter(backend=backend, guard=guard, registry=registry, audit=audit)
-            exp_engine = ExperienceEngine(
-                space_dir,
-                embodiment_id=backend.embodiment_id,
-                identity=identity,
-                topic_store=topic_store,
-                scorer=experience_scorer,
+            exp_engine = (
+                None
+                if minimal
+                else ExperienceEngine(
+                    space_dir,
+                    embodiment_id=backend.embodiment_id,
+                    identity=identity,
+                    topic_store=topic_store,
+                    scorer=experience_scorer,
+                )
             )
-            if experience_tools:
+            if experience_tools and exp_engine is not None:
                 experience_handlers = exp_engine.as_tool_handlers()
                 if set(experience_handlers) != experience_tools:
                     raise ConfigError("Experience tools must match the built-in interface")
@@ -252,6 +299,7 @@ class SomiRuntime:
                         capture=getattr(backend, "render_rgbd", None), detector=vision_detector
                     )
                 elif cap.spec.permissions is not None:
+                    assert exp_engine is not None
                     host = CapabilityHost(cap, backend, audit, exp_engine)
                     if grants[cap.id].execution in ("process", "isolated"):
                         instance = process_handlers(
@@ -285,12 +333,14 @@ class SomiRuntime:
                     start_provider()
                 arbiter.register_handlers(handlers)
                 plugins[cap.id] = (interface_id, expected, cleanup)
-            memory = brain_memory if brain_memory is not None else MemoryStore(space_dir)
+            memory = brain_memory
+            if not minimal and memory is None:
+                memory = MemoryStore(space_dir)
             traj_dir = space_dir / "cache" / "trajectories"
 
             brain = None
-            if mode != "disabled":
-                brain = build_brain(
+            if mode != "disabled" and brain_factory is not None:
+                brain = brain_factory(
                     BrainContext(
                         config=brain_config,
                         registry=registry,
@@ -301,7 +351,6 @@ class SomiRuntime:
                         charter=charter,
                         include_task_hints=include_task_hints,
                     ),
-                    brain_factory,
                 )
                 if brain is not None:
                     rollback.callback(brain.close)
@@ -319,8 +368,8 @@ class SomiRuntime:
                 backend=backend,
                 guard=guard,
                 arbiter=arbiter,
-                memory=memory,
-                exp_engine=exp_engine,
+                _memory=memory,
+                _exp_engine=exp_engine,
                 brain=brain,
                 brain_config=brain_config,
             )

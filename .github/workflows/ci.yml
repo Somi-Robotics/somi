@@ -38,13 +38,17 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest --cov=somi --cov-report=xml
 
-  wheel:
+  architecture:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.11" }
       - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+      - name: Enforce dependency boundaries
+        run: |
+          pip install -e ".[dev]"
+          pytest -q tests/architecture
       - name: Verify minimal wheel without simulators, model SDK or TUI
         working-directory: ${{ runner.temp }}
         run: |
@@ -53,6 +57,14 @@ jobs:
           minimal/bin/python -m pip check
           minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_minimal.py"
           minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_extension.py"
+
+  wheel:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
       - run: python -m pip install "$(echo "$RUNNER_TEMP"/dist/somi-*.whl)[all]"
       - name: Test installed wheel outside checkout
         working-directory: ${{ runner.temp }}
@@ -92,7 +104,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Restore macos-latest when hosted runner capacity recovers.
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

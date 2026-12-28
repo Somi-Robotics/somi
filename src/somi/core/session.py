@@ -19,8 +19,7 @@ from somi.core.identity import IdentityScope, RobotIdentity, RunIds
 from somi.core.memory import ExperienceEngine
 from somi.core.reflect import ReplayResult, try_replay_cached
 from somi.core.registry import CapabilityRegistry
-from somi.core.runtime import SomiRuntime
-from somi.plugins.brains.factory import build_brain
+from somi.core.runtime import SomiRuntime, default_brain_provider
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter
 
@@ -31,8 +30,14 @@ class Member:
     arbiter: Arbiter
     charter: Charter
     space_dir: Path
-    exp_engine: ExperienceEngine
+    _exp_engine: ExperienceEngine | None
     profile: BodyProfile | None = None
+
+    @property
+    def exp_engine(self) -> ExperienceEngine:
+        if self._exp_engine is None:
+            raise ConfigError("Experience disabled in minimal mode")
+        return self._exp_engine
 
     @property
     def name(self) -> str:
@@ -40,7 +45,9 @@ class Member:
 
     @classmethod
     def from_runtime(cls, rt: SomiRuntime) -> Member:
-        return cls(rt.backend, rt.arbiter, rt.charter, rt.space_dir, rt.exp_engine, rt.body_profile)
+        return cls(
+            rt.backend, rt.arbiter, rt.charter, rt.space_dir, rt._exp_engine, rt.body_profile
+        )
 
     def describe(self) -> str:
         identity = self.arbiter.identity.robot
@@ -120,7 +127,10 @@ class SomiSession:
             ]
             for member in members:
                 context.extend((member.describe(), member.charter.to_prompt_summary()))
-            session.brain = build_brain(
+            if brain_factory is None:
+                brain_factory = default_brain_provider().build_brain
+            assert brain_factory is not None
+            session.brain = brain_factory(
                 BrainContext(
                     config=config,
                     registry=registry,
@@ -130,7 +140,6 @@ class SomiSession:
                     session_description="\n".join(context),
                     client=client,
                 ),
-                brain_factory,
             )
         for member in members:
             member.arbiter.add_takeover_listener(session._interrupted)
