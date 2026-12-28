@@ -736,6 +736,25 @@ def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, re
         pair.close()
 
 
+def test_wrist_survey_rendering(tmp_path, require_offscreen_gl):
+    from somi.plugins.scenes.dual_handover import HandoverLayout, handover_session
+
+    pair = build_dual_vx300s_runtimes(tmp_path, layout=HandoverLayout(wrist_only=True))
+    session = handover_session(pair, None)
+    try:
+        token = session.token
+        with session.task(session.identity.new_run(), token):
+            for camera in ("wrist_cam", "top_cam"):
+                if camera == "top_cam":
+                    session.configure_cameras(["arm_left=top_cam"])
+                result = session.dispatch(
+                    "arm_left__detect_objects_vision", {"camera": camera}, token=token
+                )
+                assert result["camera"] == camera
+    finally:
+        session.close()
+
+
 def test_wrist_survey_camera_grants(tmp_path):
     from somi.core.errors import ConfigError
     from somi.plugins.scenes.dual_handover import HandoverLayout, handover_session
@@ -759,9 +778,7 @@ def test_wrist_survey_camera_grants(tmp_path):
 
             with pytest.raises(GuardRejectionError):
                 read("top_cam")
-            assert read("wrist_cam")["camera"] == "wrist_cam"
             session.configure_cameras(["arm_left=top_cam"])
-            assert read("top_cam")["camera"] == "top_cam"
             version = left.cameras.require("top_cam")
             session.configure_cameras(["arm_left=none"])
             with pytest.raises(GuardRejectionError):
