@@ -15,6 +15,8 @@ from somi.core.events.timeline import CLOCK_DOMAIN
 from somi.core.identity import IdentityScope
 
 AuditEventType = Literal[
+    "camera_access",
+    "signal_access",
     "peer_observation",
     "tool_call",
     "guard_allow",

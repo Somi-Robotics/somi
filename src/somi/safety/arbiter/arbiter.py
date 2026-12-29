@@ -399,6 +399,13 @@ class Arbiter:
                     if watchdog is not None:
                         watchdog()
                     sampled = monotonic_ns()
+                    signals = self._backend.signal_access
+                    before = signals.versions() if signals else {}
+                    access = self._backend.camera_access
+                    camera = args.get("camera", "top_cam")
+                    version = None
+                    if tool_name == "detect_objects_vision" and access is not None:
+                        version = access.require(camera)
                     handler = self._handlers.get(tool_name)
                     if handler is not None:
                         with self._activity:
@@ -420,9 +427,12 @@ class Arbiter:
                                 "reason": str(exc),
                                 "failure_kind": exc.rule,
                             }
+                    if version is not None and access is not None:
+                        access.require(camera, version)
                     if tool_name == "get_body_state":
                         result = {
                             **result,
+                            **({"cameras": list(access.allowed)} if access is not None else {}),
                             "body_seq": self.action_seq,
                             "sampled_ns": sampled,
                             "clock_domain": CLOCK_DOMAIN,
@@ -494,6 +504,8 @@ class Arbiter:
                             and type(result.get("sustained_contact")) is bool
                         ):
                             confirmed = result["sustained_contact"]
+                    if signals and isinstance(result, dict):
+                        result = signals.filter(result, before)
                     return result
                 except BaseException:
                     self._backend.estop()

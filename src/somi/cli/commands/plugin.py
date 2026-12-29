@@ -162,7 +162,7 @@ def disable(plugin_id: str) -> None:
     toggle(plugin_id, False)
 
 
-@app.command("run", help="Run an isolated external service / 隔离执行外部服务")
+@app.command("run", help="Run a local offline or isolated external service / 运行离线或隔离服务")
 def run_service(
     plugin_id: str,
     command: str,
@@ -171,7 +171,7 @@ def run_service(
 ) -> None:
     import json
 
-    from somi.core.workspace import resolve_space
+    from somi.core.workspace.paths import resolve_space
 
     with cli_errors():
         try:

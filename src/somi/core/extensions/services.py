@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from contextlib import ExitStack
 from pathlib import Path
@@ -16,8 +17,8 @@ from somi.core.extensions.catalog import PluginCatalog, RegisteredPlugin, valida
 from somi.core.extensions.lifecycle import prepare_provider
 from somi.core.extensions.permissions import load_grants
 from somi.core.extensions.process import worker_handlers
-from somi.core.files import atomic_write
-from somi.core.workspace import home
+from somi.core.workspace.files import atomic_write
+from somi.core.workspace.paths import home
 from somi.safety.guard import Charter
 
 
@@ -127,13 +128,44 @@ class ServiceSession:
         Charter.from_yaml(self.space / "charter.yaml")
 
     def call(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
-        if not self._active or self.reg.source == "builtin" or command not in self._handlers:
-            raise PluginError("Inactive service or unknown isolated operation")
-        self._check()
+        if not self._active:
+            raise PluginError("Inactive service")
+        builtin = self.reg.source == "builtin"
+        if builtin:
+            spec = self.reg.manifest.service
+            operation = getattr(self.provider, "run_offline", None)
+            if (
+                self.reg.manifest.kind != "service"
+                or not spec
+                or spec.permissions
+                or command not in spec.commands
+                or not callable(operation)
+            ):
+                raise PluginError("Unknown offline service operation")
+            require_enabled(self.reg)
+            self._audit = AuditLogger(self.space / "audit" / "services.jsonl")
+        elif command not in self._handlers:
+            raise PluginError("Unknown isolated operation")
+        else:
+            self._check()
+        spec = self.reg.manifest.service
+        if not spec:
+            raise PluginError("Missing service declaration")
+        try:
+            size = len(json.dumps(args, allow_nan=False).encode())
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ConfigError("Expected finite JSON input") from exc
+        if size > (spec.max_input_bytes or 1024**2):
+            raise ConfigError("Input exceeds plugin budget")
         success = False
         try:
-            result = self._handlers[command](args)
-            self._check()
+            if builtin:
+                assert callable(operation)
+                result: dict[str, Any] = operation(command, args)
+                require_enabled(self.reg)
+            else:
+                result = self._handlers[command](args)
+                self._check()
             success = True
             return result
         finally:

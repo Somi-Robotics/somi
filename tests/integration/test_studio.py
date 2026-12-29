@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from somi.core.extensions.catalog import PluginCatalog
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
-from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
-from somi.plugins.studio.server import Handler, Studio
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
+from somi.plugins.interfaces.studio.server import Handler, Studio
+from somi.plugins.scenes.dual_handover.world import build_dual_vx300s_runtimes, handover_session
 
 pytestmark = pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets missing")
 
@@ -91,7 +91,7 @@ def test_orbit_cache_is_view_specific_and_bounded(ui):
     frames = ui.frames
     view = [90, -35, 1.6, 0, 0, 0]
     assert frames.get("overview", view) is None
-    frames.images[("overview", tuple(view))] = (2, b"first")
+    frames.images[("overview", tuple(view), None)] = (2, b"first")
     assert frames.get("overview", view) == (2, b"first")
     for i in range(30):
         assert frames.get("overview", [i, *view[1:]]) is None
@@ -139,7 +139,7 @@ def test_partial_content_before_completion(ui):
 
 
 def test_workspace_scopes_and_pending_review(ui):
-    from somi.plugins.studio.library import library_items
+    from somi.plugins.interfaces.studio.library import library_items
 
     left, right = ui.session.members.values()
     engine = right.exp_engine
@@ -156,3 +156,138 @@ def test_workspace_scopes_and_pending_review(ui):
     )
     assert library_items(left, "guard")
     assert library_items(left, "caches") == []
+
+
+def test_display_cameras_independent_of_operator_grants(ui):
+    snap = ui.state("a")
+    cmd = dict(action="camera_access", robot="arm_left", cameras=[], revision=snap["revision"])
+    with pytest.raises(ValueError):
+        ui.command("b", cmd)
+    ui.command("a", cmd)
+    state = ui.state("a")
+    assert not state["robots"]["arm_left"]["cameras"]
+    assert "arm_left__top_cam" in ui.meta["cameras"]
+    assert state["robots"]["arm_right"]["cameras"]
+
+
+def test_timeline_isolated_and_takeover_available(ui):
+    import mujoco
+    import numpy as np
+
+    ui.state("a")
+    ui.frames.history.capacity = 3
+    world = ui.world
+    step = ui.frames.history.stride
+    world.step(step * 3)
+    assert len(ui.frames.history.frames) == 3
+    for invalid in (0, True, 0.5, -1, "1", step + 1):
+        with pytest.raises(ValueError):
+            ui.seek("a", invalid)
+    ui.seek("b", step)
+    assert not ui.replaying
+    before = world.data.qpos.copy()
+    snapshot = ui.seek("a", step)
+    assert snapshot["sim_time"] < world.data.time
+    assert set(snapshot["robots"]) == set(ui.session.members)
+    scratch = mujoco.MjData(world.model)
+    ui.frames.history.get(step).project(scratch)
+    assert scratch.time == snapshot["sim_time"]
+    assert np.array_equal(before, world.data.qpos)
+    with pytest.raises(ValueError):
+        ui.command("a", dict(action="task", text="/state", channel="c", revision=ui.revision))
+    ui.command("a", dict(action="takeover", revision=ui.revision))
+    assert ui.session.human_active
+    live = ui.seek("a", None)
+    assert not ui.replaying and live["revision"] == ui.revision > snapshot["revision"]
+    ui.command("a", dict(action="release", revision=live["revision"]))
+    assert not ui.session.human_active
+
+
+def test_signal_grants_through_arbiter(ui):
+    session = ui.session
+    robot = session.members["arm_left"]
+    session.configure_signals(["arm_left=joints"])
+    observed = robot.arbiter.dispatch("get_body_state", {})
+    assert "joints" in observed and "gripper" not in observed and "end_effector" not in observed
+    assert "gripper" in session.members["arm_right"].arbiter.dispatch("get_body_state", {})
+    state = ui.state("a")
+    assert state["robots"]["arm_left"]["xyz"]
+    assert state["robots"]["arm_left"]["signals"] == ["joints"]
+    ui.command(
+        "a", dict(action="signal_access", robot="arm_left", signals=[], revision=state["revision"])
+    )
+    assert "joints" not in robot.arbiter.dispatch("get_body_state", {})
+    session.configure_signals(["arm_left=all"])
+    assert "gripper" in robot.arbiter.dispatch("get_body_state", {})
+
+
+@pytest.mark.parametrize("grant", ["joints", "none", "end_effector"])
+def test_partial_state_and_motion_receipt(ui, grant, monkeypatch):
+    ui.session.configure_signals(["arm_left=" + grant])
+
+    def send(cmd):
+        old = len(ui.messages)
+        ui.command(
+            "a", dict(action="task", channel="chat", text=cmd, revision=ui.state("a")["revision"])
+        )
+        ui.job.join(5)
+        return list(ui.messages)[old + 1 :]
+
+    replies = send("/state")
+    assert len(replies) == 2 and all(r["role"] == "reply" for r in replies)
+    assert "arm_right" in replies[1]["text"]
+    original = ui.session.dispatch
+    calls = []
+
+    def dispatch(name, *args, **kwargs):
+        calls.append(name)
+        if name.endswith("get_body_state") and grant == "end_effector":
+            raise TimeoutError
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(ui.session, "dispatch", dispatch)
+    reply = send("/move arm_left 0.25 0.12 0.23")
+    assert "已执行" in reply[0]["text"] and "未验证" in reply[0]["text"]
+    assert calls.count("arm_left__move_to_pose") == 1
+    assert (
+        sum(
+            e.tool == "move_to_pose" and e.event_type == "tool_call" and e.outcome == "ok"
+            for e in ui.session.current.arbiter._audit.read_all()
+        )
+        == 1
+    )
+    rejected = send("/move arm_left 99 0 0")
+    assert rejected[0]["role"] == "error"
+    assert calls.count("arm_left__move_to_pose") == 2
+
+
+def test_motion_response_lost_does_not_retry(ui, monkeypatch):
+    original = ui.session.dispatch
+    calls = []
+
+    def lose_response(name, *args, **kwargs):
+        calls.append(name)
+        original(name, *args, **kwargs)
+        raise TimeoutError
+
+    monkeypatch.setattr(ui.session, "dispatch", lose_response)
+    ui.command(
+        "a",
+        dict(
+            action="task",
+            channel="chat",
+            text="/move arm_left 0.25 0.12 0.23",
+            revision=ui.state("a")["revision"],
+        ),
+    )
+    ui.job.join(5)
+    assert calls == ["arm_left__move_to_pose"]
+    assert "结果未知" in ui.messages[-1]["text"]
+    events = ui.session.current.arbiter._audit.read_all()
+    assert (
+        sum(
+            e.tool == "move_to_pose" and e.event_type == "tool_call" and e.outcome == "ok"
+            for e in events
+        )
+        == 1
+    )

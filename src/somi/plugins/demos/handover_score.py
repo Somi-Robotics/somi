@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from somi.contracts.evaluation import Evaluator, evaluate, require_all
-from somi.plugins.mujoco.world import SharedMuJoCoWorld
+from somi.plugins.simulators.mujoco.world import SharedMuJoCoWorld
 
 
 class HandoverJudge:

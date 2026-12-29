@@ -38,13 +38,18 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest --cov=somi --cov-report=xml
 
-  wheel:
+  architecture:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.11" }
       - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+      - run: python scripts/check_wheel.py "$RUNNER_TEMP"/dist/somi-*.whl
+      - name: Enforce dependency boundaries
+        run: |
+          pip install -e ".[dev]"
+          pytest -q tests/architecture
       - name: Verify minimal wheel without simulators, model SDK or TUI
         working-directory: ${{ runner.temp }}
         run: |
@@ -53,6 +58,16 @@ jobs:
           minimal/bin/python -m pip check
           minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_minimal.py"
           minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_extension.py"
+          minimal/bin/python -I "$GITHUB_WORKSPACE/scripts/check_device.py"
+
+  wheel:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+      - run: python scripts/check_wheel.py "$RUNNER_TEMP"/dist/somi-*.whl
       - run: python -m pip install "$(echo "$RUNNER_TEMP"/dist/somi-*.whl)[all]"
       - name: Test installed wheel outside checkout
         working-directory: ${{ runner.temp }}
@@ -78,10 +93,10 @@ jobs:
       - run: pip install -e ".[dev]"
       - uses: actions/cache@v6
         with:
-          path: sim/mujoco/relay/vendor/trossen_vx300s
-          key: vx300s-${{ hashFiles('sim/mujoco/relay/menagerie.lock.json') }}
-      - run: python sim/mujoco/relay/fetch.py --model vx300s
-      - run: test -s sim/mujoco/relay/vendor/trossen_vx300s/vx300s.xml
+          path: assets/menagerie/trossen_vx300s
+          key: vx300s-${{ hashFiles('src/somi/core/assets/menagerie.lock.json') }}
+      - run: somi asset fetch vx300s
+      - run: test -s assets/menagerie/trossen_vx300s/vx300s.xml
       - run: pytest -q tests/integration/test_vx300s_demo.py tests/integration/test_shared_world_handover.py tests/integration/test_platform_handover.py
 
   cross-platform:
@@ -92,17 +107,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Restore macos-latest when hosted runner capacity recovers.
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.11" }
       - run: pip install -e ".[dev]"
       - run: python scripts/check_public_tree.py
-      - run: python sim/mujoco/relay/fetch.py --model vx300s
+      - run: somi asset fetch vx300s
       - name: Verify macOS launcher
         if: runner.os == 'macOS'
-        run: mjpython -c "from somi.plugins.mujoco.viewer_support import is_macos_mjpython_active; assert is_macos_mjpython_active()"
+        run: mjpython -c "from somi.plugins.simulators.mujoco.viewer_support import is_macos_mjpython_active; assert is_macos_mjpython_active()"
       - run: pytest -q -rs --junitxml=platform-results.xml
       - name: Report skipped tests
         if: always()

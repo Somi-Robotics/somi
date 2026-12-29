@@ -12,10 +12,10 @@ from somi.core.audit.logger import AuditEvent
 from somi.core.bus.base import SomiBus
 from somi.core.bus.models import BusMessage, NodeDescriptor
 from somi.core.errors import ConfigError, GuardRejectionError, SomiError
-from somi.core.lifecycle import startup
+from somi.core.runtime.lifecycle import startup
 
 if TYPE_CHECKING:
-    from somi.core.runtime import SomiRuntime
+    from somi.core.runtime.assembly import SomiRuntime
 
 
 class SomiNode:

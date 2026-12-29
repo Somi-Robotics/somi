@@ -10,14 +10,16 @@ from rich.table import Table
 
 from somi.cli.context import cli_errors, console
 from somi.cli.review import handle_review_command
-from somi.core.memory import ExperienceEngine
-from somi.core.workspace import resolve_space
+from somi.contracts.memory import Experience
+from somi.core.extensions.loader import builtin_provider
+from somi.core.workspace.paths import resolve_space
 
 app = typer.Typer(no_args_is_help=True, help="Experience knowledge / 经验管理")
 
 
-def _engine(space: Path) -> ExperienceEngine:
-    return ExperienceEngine(space, embodiment_id="cli")
+def _engine(space: Path) -> Experience:
+    engine: Experience = builtin_provider("experience")(space, embodiment_id="cli")
+    return engine
 
 
 @app.command("list", help="List topic experience entries / 列出经验条目")

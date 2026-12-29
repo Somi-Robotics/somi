@@ -6,8 +6,8 @@ import math
 from typing import Any
 
 from somi.plugins.demos.handover_score import HandoverJudge
-from somi.plugins.mujoco.world import SharedMuJoCoWorld
-from somi.plugins.scenes.dual_handover import LEFT_STATION, HandoverLayout
+from somi.plugins.scenes.dual_handover.world import LEFT_STATION, HandoverLayout
+from somi.plugins.simulators.mujoco.world import SharedMuJoCoWorld
 
 
 class PlatformJudge(HandoverJudge):

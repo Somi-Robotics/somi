@@ -44,7 +44,7 @@ Somi 将高层任务推理、可验证闭环能力、确定性安全裁决、实
 | 层 | 职责 | 包 |
 | :-- | :-- | :-- |
 | L5 交互 | 命令行、全屏 Textual TUI、人工抢占、细粒度经验审批 | `somi.cli`、`somi.cli.review` |
-| L4 认知 | LLM 大脑、经验引擎（`somi.topic/v1`）、轨迹回放缓存 | `somi.plugins.brains`、`somi.core.memory`、`somi.core.reflect` |
+| L4 认知 | LLM 大脑、经验引擎（`somi.topic/v1`）、轨迹回放缓存 | `somi.plugins.brains`、`somi.plugins.memory`、`somi.plugins.memory.reflect` |
 | L3 接口与契约 | 能力注册表、`interface.yaml`、运行时绑定契约、OpenAI / MCP Schema 导出 | `somi.contracts`, `somi.core.registry` |
 | L2 安全与仲裁 | 确定性 Guard、控制权仲裁、JSONL 审计黑匣子 | `somi.safety.guard`、`somi.safety.arbiter`、`somi.core.audit` |
 | L1 执行与控制 | Driver、`body.yaml`、本体感知、纯视觉、Controller 边界、MuJoCo HAL、可选 `SomiBus` | `somi.plugins`、`somi.contracts.driver`、`somi.core.bus` |
@@ -168,9 +168,9 @@ Somi 统一**空间表达协议**，但不强求所有机器人共享统一的�
 
 ## 仿真驱动与场景边界
 
-根目录 `plugins/drivers/` 和 `plugins/scenes/` 保存可发现的清单和工厂入口。可选的 [MuJoCo 实现](../../../src/somi/plugins/mujoco/) 随 Python 包分发，Cartesian、Arm6DOF 和 VX300S 共用桌面工具分发。VX300S 驱动独立处理偏航参数。双臂站位、场景 XML、总线和运行时装配集中在 [双臂场景](../../../src/somi/plugins/scenes/dual_handover.py)。
+`src/somi/plugins/drivers/` 和 `src/somi/plugins/scenes/` 保存可发现的清单和工厂入口。可选的 [MuJoCo 实现](../../../src/somi/plugins/simulators/mujoco/) 随 Python 包分发，Cartesian、Arm6DOF 和 VX300S 共用桌面工具分发。VX300S 驱动独立处理偏航参数。双臂站位、场景 XML、总线和运行时装配集中在 [双臂场景](../../../src/somi/plugins/scenes/dual_handover/world.py)。
 
-基础安装可直接使用 `somi.core.station.StationPose` 和 `somi.safety.guard.shared_zone.SharedZoneCoordinator`。前者只支持静态平移和绕竖直轴的旋转。后者假设调用方已将端点和区域放在同一参考系，按闭线段与轴对齐包围盒求交，边界接触也拒绝。旧参数 `samples` 保留但不影响判定。检查范围限于调用方提交的线段，完整连杆体积与动态碰撞仍需独立验证。
+基础安装可直接使用 `somi.common.station.StationPose` 和 `somi.safety.guard.shared_zone.SharedZoneCoordinator`。前者只支持静态平移和绕竖直轴的旋转。后者假设调用方已将端点和区域放在同一参考系，按闭线段与轴对齐包围盒求交，边界接触也拒绝。旧参数 `samples` 保留但不影响判定。检查范围限于调用方提交的线段，完整连杆体积与动态碰撞仍需独立验证。
 
 ## 自定义能力授权
 
@@ -269,7 +269,7 @@ sample:
 
 ## Python 导入迁移
 
-已删除旧模块转发入口。外部代码可使用以下公共导入。创建仿真驱动时，优先向 SomiRuntime.build 传入 body 名称。需要直接操作模拟器的测试可从 somi.plugins.mujoco 下的具体模块导入实现。命令行、工作空间和经验文件格式保持不变。
+已删除旧模块转发入口。外部代码可使用以下公共导入。创建仿真驱动时，优先向 SomiRuntime.build 传入 body 名称。需要直接操作模拟器的测试可从 somi.plugins.simulators.mujoco 下的具体模块导入实现。命令行、工作空间和经验文件格式保持不变。
 
 ```python
 from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
@@ -299,9 +299,9 @@ calc: {plugin: calc, version: "1", permissions: [], execution: isolated}
 
 ## 本地服务、事件和身体历史
 
-工作空间初始化属于 `somi.core.workspace`，人工审核命令属于 `somi.cli.review`。空闲调度与资源租约位于 `somi.core.scheduler`，时钟域与事件分发位于 `somi.core.events`。旧内部路径不再提供转发。
+工作空间初始化属于 `somi.core.workspace.paths`，人工审核命令属于 `somi.cli.review`。空闲调度与资源租约位于 `somi.core.scheduler`，时钟域与事件分发位于 `somi.core.events`。旧内部路径不再提供转发。
 
-`plugins/services/` 的清单由 PluginCatalog 发现，Python 实现在 `src/somi/plugins/` 中。宿主进程仅加载内置服务。第三方无状态服务必须通过隔离进程执行。清单列出权限需求和资源上限，不能给外部代码授权。只有声明可切换的服务支持 enable 和 disable。睡眠复盘默认关闭，启用后仅本地运行；TUI 的空闲等待仍须通过 `somi sleep on --idle-after 300` 单独开启。
+PluginCatalog 在 `src/somi/plugins/` 中按目录发现服务清单及同目录实现。宿主进程仅加载内置服务。第三方无状态服务必须通过隔离进程执行。清单列出权限需求和资源上限，不能给外部代码授权。只有声明可切换的服务支持 enable 和 disable。睡眠复盘默认关闭，启用后仅本地运行；TUI 的空闲等待仍须通过 `somi sleep on --idle-after 300` 单独开启。
 
 ```bash
 somi plugin info sleep
@@ -359,3 +359,16 @@ somi plugin run count_local count --args '{"values":[1,2]}'
 接入 SomiBus 后，节点通过独立线程把运行时通知送到 `worlds/<world_id>/robots/<robot_id>/events`。消息包含 event、节点 generation、累计 dropped 和 errors。按节点代次和事件序号区分重连与缺口。通知可能丢失，不能用于授权或联停。当前验证使用进程内总线。
 
 已复核的 MotionSkill 可声明 `history_speed=True`，默认关闭。首版仅限内置空爪仿真控制器。按 PerformanceKey 和目标所在的 10 cm 网格读取最近至多五个不同运行，每次取最大位置残差。至少三次且中位数达到容差的 75% 时，速度减半，最低 0.05。调整后的速度同时用于预检和执行。阈值属于仿真实验策略，未验证实际收益。任务日志 preflight 保留依据，普通工具调用不启用此策略。
+
+## 可选装配与操作者视图
+
+`SomiRuntime.build(brain_mode="disabled", experience=False, memory_enabled=False)` 保留驱动仲裁和审计。
+反思默认要求经验和记忆同时启用，也可以单独用 `reflection=False` 关闭反思及回放复用。
+`minimal=True` 只装配驱动。可通过受信的 `controller_factory(runtime)` 替换按需装配的控制器。
+内置实现通过宿主安装包的入口元数据解析。
+
+参考 [SDK 外部设备夹具](../../../scripts/check_device.py)。在 `display_signals()` 返回一组
+`somi.sdk.Signal`，在 `display_state()` 提供非阻塞快照。group 对应顶层状态字段，
+key 选取子字段，scale 换算显示单位，axes 标注向量分量。读数不能推进设备。
+可选的 `ViewSource` 提供帧和时钟。没有视图时使用宿主经过时间，禁用回放。
+机器人授权过滤工具反馈，操作者拥有独立查看权限，禁止把操作者画面作为模型的观测补值。

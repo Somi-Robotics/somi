@@ -10,7 +10,7 @@ from rich.table import Table
 from somi import i18n
 from somi.cli.context import cli_errors, console
 from somi.contracts.brain import BrainConfig
-from somi.core.models import (
+from somi.core.workspace.models import (
     aliases,
     complete_model,
     effective_model,
@@ -20,7 +20,7 @@ from somi.core.models import (
     save_choice,
     validate_model_id,
 )
-from somi.core.workspace import env_file
+from somi.core.workspace.paths import env_file
 
 app = typer.Typer(no_args_is_help=True, help="Model selection / 模型选择")
 

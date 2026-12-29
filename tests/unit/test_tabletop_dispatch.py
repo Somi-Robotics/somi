@@ -5,9 +5,9 @@ from unittest.mock import Mock
 import pytest
 
 from somi.core.errors import PluginError
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
-from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_vx300s.driver import MuJoCoVX300SBackend
 
 
 @pytest.mark.parametrize(

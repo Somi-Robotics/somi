@@ -9,6 +9,7 @@ from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_asset_id, console
 from somi.core.assets.menagerie import fetch_assets, list_assets, verify_assets
+from somi.core.extensions.loader import builtin_provider
 
 app = typer.Typer(no_args_is_help=True, help="Simulation assets / 模型资产管理")
 
@@ -63,9 +64,9 @@ def asset_check(
     compile_model: bool = typer.Option(True, "--compile/--no-compile"),
 ) -> None:
     with cli_errors():
-        from somi.plugins.mujoco.validation import compile_and_step
-
-        res = verify_assets(model, compile_model=compile_and_step if compile_model else None)
+        res = verify_assets(
+            model, compile_model=builtin_provider("compile_and_step") if compile_model else None
+        )
         console.print(json.dumps(res, ensure_ascii=False, indent=2), markup=False)
         if not res["ok"]:
             raise typer.Exit(code=1)

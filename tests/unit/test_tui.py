@@ -4,17 +4,17 @@ import asyncio
 from pathlib import Path
 
 from somi.core.audit import AuditLogger
-from somi.core.memory import MemoryStore
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
-from somi.plugins.tui.app import SomiTUI
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.interfaces.tui.app import SomiTUI
+from somi.plugins.memory import MemoryStore
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
-ARM6DOF_YAML = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
+ARM6DOF_YAML = ROOT / "src/somi/plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
+VISION_YAML = ROOT / "src/somi/plugins" / "perception" / "vision_tabletop" / "interface.yaml"
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
@@ -60,3 +60,29 @@ def test_tui_mounts_and_takeover_binding(tmp_path: Path) -> None:
 
     asyncio.run(_run())
     tui._refresh_status()
+
+
+def test_camera_commands_change_runtime_permissions(tmp_path: Path) -> None:
+    from somi.core.runtime.assembly import SomiRuntime
+    from somi.core.runtime.session import SomiSession
+
+    rt = SomiRuntime.build(
+        space_dir=tmp_path / "vault", body="arm6dof", vision=True, brain_mode="disabled"
+    )
+    session = SomiSession.single(rt)
+    tui = SomiTUI(session=session, model_name="offline", vision_mode=True)
+
+    async def run() -> None:
+        async with tui.run_test():
+            tui._session_command(f"/cameras {session.focus}=side_cam")
+            assert rt.cameras.allowed == ("side_cam",)
+            tui._session_command("/sensors")
+            tui._session_command(f"/cameras {session.focus}=none")
+            assert not rt.cameras.allowed
+            tui._session_command(f"/cameras {session.focus}=all")
+            assert rt.cameras.allowed == rt.cameras.installed
+
+    try:
+        asyncio.run(run())
+    finally:
+        session.close()

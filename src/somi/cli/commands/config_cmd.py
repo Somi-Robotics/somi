@@ -8,9 +8,9 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, console
-from somi.core.config import Settings
-from somi.core.models import dotenv_values, effective_model
-from somi.core.workspace import env_file
+from somi.core.workspace.config import Settings
+from somi.core.workspace.models import dotenv_values, effective_model
+from somi.core.workspace.paths import env_file
 
 app = typer.Typer(no_args_is_help=True, help="Configuration inspection / 配置管理")
 

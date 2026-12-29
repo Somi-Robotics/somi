@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from somi.cli.main import app
 from somi.core.errors import ConfigError
 from somi.core.extensions.catalog import validate_plugin_dir
-from somi.core.workspace import ensure_vault
+from somi.core.workspace.paths import ensure_vault
 
 
 @pytest.fixture

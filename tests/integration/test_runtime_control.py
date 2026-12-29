@@ -7,8 +7,8 @@ from somi.contracts.evaluation import Evaluation
 from somi.contracts.skill import MotionSkill
 from somi.core.bus import BusToolRouter, InMemoryBus
 from somi.core.errors import GuardRejectionError, PluginError
-from somi.core.runtime import SomiRuntime
-from somi.core.tasks import Task
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.runtime.tasks import Task
 
 
 @pytest.fixture
@@ -420,7 +420,7 @@ def test_rebind_profile_and_knowledge_after_body_change(tmp_path):
 
 def test_derived_recipe_rechecked_at_motion(rt):
     from somi.contracts.skill import DerivedRecipe, ExperienceRef
-    from somi.core.skills import Skills
+    from somi.core.runtime.skills import Skills
 
     install(rt)
     skill = rt.skills.current("shift").model_copy(update={"name": "derived"})
@@ -531,7 +531,7 @@ def test_history_speed_policy_uses_matched_runs(rt):
 
 def test_speed_provider_cannot_raise_approved_speed(rt, monkeypatch):
     from somi.contracts.skill import SpeedAdvice
-    from somi.plugins.body_history import BodyHistory
+    from somi.plugins.services.body_history.service import BodyHistory
 
     install(rt)
     skill = rt.skills.current("shift").model_copy(update={"revision": 3, "history_speed": True})

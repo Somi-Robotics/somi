@@ -5,7 +5,7 @@ import pytest
 
 from somi.contracts.brain import BrainConfig, BrainContext
 from somi.core.errors import ConfigError, GuardRejectionError
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
 from somi.plugins.brains.factory import build_brain, resolve_brain_config
 from somi.plugins.brains.openai_brain import OpenAIBrain
 

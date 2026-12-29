@@ -13,11 +13,11 @@ from pydantic import TypeAdapter, ValidationError
 
 from somi.contracts.driver import RobotBackend
 from somi.contracts.memory import ExperienceProposer
+from somi.core.access.permissions import CapabilityGrant, Permission, PluginPolicy
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, PluginError
 from somi.core.extensions.catalog import RegisteredCapability
 from somi.core.extensions.lifecycle import Handlers
-from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
 
 
 def load_grants(space: Path) -> dict[str, CapabilityGrant]:
@@ -95,7 +95,7 @@ class CapabilityHost:
         cap: RegisteredCapability,
         backend: RobotBackend,
         audit: AuditLogger,
-        engine: ExperienceProposer,
+        engine: ExperienceProposer | None,
     ):
         self.cap = cap
         self.audit = audit
@@ -118,7 +118,10 @@ class CapabilityHost:
 
         def observe() -> dict[str, Any]:
             check("robot.observe")
-            return deepcopy(backend.state())
+            policy = backend.signal_access
+            before = policy.versions() if policy else {}
+            snapshot = deepcopy(backend.state())
+            return policy.filter(snapshot, before) if policy else snapshot
 
         def read_audit() -> list[dict[str, Any]]:
             check("audit.read")
@@ -131,6 +134,8 @@ class CapabilityHost:
 
         def propose(topic: str, title: str, lesson: str) -> dict[str, Any]:
             check("experience.propose")
+            if engine is None:
+                raise PluginError("Experience disabled")
             return engine.propose(topic=topic, title=title, lesson=lesson)
 
         self.context = CapabilityContext(observe, read_audit, propose)

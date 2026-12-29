@@ -1,0 +1,15 @@
+schema: somi.body/v1
+identity:
+  embodiment_id: sim_relay_cart_v1
+  type: mobile_base
+  environment: simulation
+structure:
+  degrees_of_freedom: 3
+  base_frame: base_link
+  end_effector: tray
+motion:
+  control_mode: calibrated_motion
+  inverse_kinematics: false
+sensors: []
+capabilities:
+- drive_to_dock

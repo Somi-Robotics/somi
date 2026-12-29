@@ -11,12 +11,12 @@ from typing import Any
 
 from somi.contracts.evaluation import evaluate, require_all
 from somi.core.errors import ConfigError, SomiError
-from somi.core.files import atomic_write
 from somi.core.identity import RunIds
-from somi.core.tasks import Task
+from somi.core.runtime.tasks import Task
+from somi.core.workspace.files import atomic_write
 from somi.plugins.demos.platform_handover import Transfer
 from somi.plugins.demos.platform_score import PlatformJudge
-from somi.plugins.scenes.dual_handover import HandoverLayout, build_dual_vx300s_runtimes
+from somi.plugins.scenes.dual_handover.world import HandoverLayout, build_dual_vx300s_runtimes
 
 
 def trial(

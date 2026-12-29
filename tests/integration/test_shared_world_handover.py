@@ -14,8 +14,8 @@ import mujoco
 import pytest
 
 from somi.core.errors import GuardRejectionError, PluginError
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
-from somi.plugins.scenes.dual_handover import (
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
+from somi.plugins.scenes.dual_handover.world import (
     LEFT_STATION,
     MIDAIR_HANDOVER_WORLD,
     RED_CUBE_INIT_WORLD,
@@ -26,7 +26,7 @@ from somi.plugins.scenes.dual_handover import (
 
 pytestmark = pytest.mark.skipif(
     not VX300S_VENDOR_XML.exists(),
-    reason="VX300S vendor assets not downloaded (run sim/mujoco/relay/fetch.py --model vx300s)",
+    reason="VX300S vendor assets not downloaded (run somi asset fetch vx300s)",
 )
 
 
@@ -259,7 +259,7 @@ def test_shared_session_prompt_tools_and_run_binding(tmp_path: Path, monkeypatch
     from unittest.mock import Mock
 
     from somi.contracts.brain import BrainConfig
-    from somi.plugins.scenes.dual_handover import handover_session
+    from somi.plugins.scenes.dual_handover.world import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -310,8 +310,8 @@ def test_dual_tui_preempts_delayed_reply(tmp_path: Path, monkeypatch) -> None:
     from unittest.mock import Mock
 
     from somi.contracts.brain import BrainConfig
-    from somi.plugins.scenes.dual_handover import handover_session
-    from somi.plugins.tui.app import SomiTUI
+    from somi.plugins.interfaces.tui.app import SomiTUI
+    from somi.plugins.scenes.dual_handover.world import handover_session
 
     monkeypatch.setenv("SOMI_LLM_API_KEY", "")
     pair = build_dual_vx300s_runtimes(tmp_path / "pair")
@@ -550,7 +550,7 @@ def test_unverified_excluded_from_benchmark_rates_and_pairs(tmp_path, monkeypatc
 @pytest.mark.parametrize("operation", ["close", "release"])
 @pytest.mark.usefixtures("require_offscreen_gl")
 def test_lost_receipt_never_replays_gripper(tmp_path: Path, operation: str) -> None:
-    from somi.core.tasks import Task
+    from somi.core.runtime.tasks import Task
     from somi.plugins.demos.handover import run_scripted_handover
 
     pair = build_dual_vx300s_runtimes(tmp_path)
@@ -603,7 +603,7 @@ def test_peer_wrist_measurement_and_negative_controls(tmp_path: Path) -> None:
 
     assert run(output=tmp_path, fixed=True) == 0
     report = json.loads(next(tmp_path.glob("peer-*/report.json")).read_text())
-    from somi.plugins.body_history import history
+    from somi.plugins.services.body_history.service import history
 
     profiles = history(tmp_path)["profiles"]
     right = next(r for r in profiles if r["robot_id"] == "arm_right")
@@ -675,7 +675,7 @@ def test_independent_benchmark_rates():
 def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, require_offscreen_gl):
     from somi.contracts import RecoverySnapshot, Subgoal, TaskPlan
     from somi.core.events.timeline import CLOCK_DOMAIN
-    from somi.core.tasks import Task
+    from somi.core.runtime.tasks import Task
 
     pair = build_dual_vx300s_runtimes(tmp_path / "lab")
     try:
@@ -734,3 +734,143 @@ def test_restart_after_operator_moves_cube_requires_new_observation(tmp_path, re
         assert restored.state == "interrupted" and pair.world.tick == tick
     finally:
         pair.close()
+
+
+def test_wrist_survey_rendering(tmp_path, require_offscreen_gl):
+    from somi.plugins.scenes.dual_handover.world import HandoverLayout, handover_session
+
+    pair = build_dual_vx300s_runtimes(tmp_path, layout=HandoverLayout(wrist_only=True))
+    session = handover_session(pair, None)
+    try:
+        token = session.token
+        with session.task(session.identity.new_run(), token):
+            for camera in ("wrist_cam", "top_cam"):
+                if camera == "top_cam":
+                    session.configure_cameras(["arm_left=top_cam"])
+                result = session.dispatch(
+                    "arm_left__detect_objects_vision", {"camera": camera}, token=token
+                )
+                assert result["camera"] == camera
+    finally:
+        session.close()
+
+
+def test_wrist_survey_camera_grants(tmp_path):
+    from somi.core.errors import ConfigError
+    from somi.plugins.scenes.dual_handover.world import HandoverLayout, handover_session
+
+    pair = build_dual_vx300s_runtimes(tmp_path, layout=HandoverLayout(wrist_only=True))
+    session = handover_session(pair, None)
+    try:
+        left = pair.arm_left
+        assert left.cameras.allowed == ("wrist_cam",)
+        with pytest.raises(ConfigError):
+            session.configure_cameras(["arm_left=overview"])
+        with pytest.raises(GuardRejectionError):
+            left.backend.render_rgbd("top_cam")
+        token = session.token
+        with session.task(session.identity.new_run(), token):
+
+            def read(camera):
+                return session.dispatch(
+                    "arm_left__detect_objects_vision", {"camera": camera}, token=token
+                )
+
+            with pytest.raises(GuardRejectionError):
+                read("top_cam")
+            session.configure_cameras(["arm_left=top_cam"])
+            version = left.cameras.require("top_cam")
+            session.configure_cameras(["arm_left=none"])
+            with pytest.raises(GuardRejectionError):
+                read("top_cam")
+            assert session.dispatch("arm_left__get_body_state", {}, token=token)["cameras"] == []
+            assert pair.arm_right.cameras.allowed == ("wrist_cam",)
+            session.configure_cameras(["arm_left=all"])
+            with pytest.raises(GuardRejectionError):
+                left.cameras.require("top_cam", version)
+        assert any(e.event_type == "camera_access" for e in left.audit.read_all())
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_concurrent_observation_during_dual_motion(tmp_path, interrupt):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from somi.contracts.brain import BrainConfig
+    from somi.plugins.scenes.dual_handover.world import handover_session
+
+    client = Mock()
+    pair = build_dual_vx300s_runtimes(tmp_path / "dual")
+    started = Event()
+    release = Event()
+    motion = Event()
+
+    def at_tick(tick):
+        if not motion.is_set():
+            motion.set()
+            assert started.wait(2)
+
+    pair.world.tick_observer = at_tick
+
+    def response(name=None, **args):
+        calls = []
+        if name:
+            calls.append(
+                SimpleNamespace(
+                    id=name, function=SimpleNamespace(name=name, arguments=json.dumps(args))
+                )
+            )
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="" if name else "ok", tool_calls=calls)
+                )
+            ]
+        )
+
+    def complete(**kwargs):
+        n = client.chat.completions.create.call_count
+        if n == 1:
+            return response("arm_left__move_to_pose", x=-0.24, y=0.16, z=0.1)
+        if n == 2:
+            assert motion.wait(2)
+            started.set()
+            if interrupt:
+                assert release.wait(6)
+            return response("arm_right__get_body_state")
+        return response()
+
+    client.chat.completions.create.side_effect = complete
+    session = handover_session(
+        pair, BrainConfig(api_key="mock", max_turns=3, overlap_observation=True), client=client
+    )
+    ids = session.identity.new_run()
+
+    def task():
+        with session.task(ids, session.token):
+            return session.brain.run("move")
+
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            work = pool.submit(task)
+            try:
+                assert started.wait(3)
+                if interrupt:
+                    session.takeover(ids, everyone=True)
+                    with pytest.raises((GuardRejectionError, PluginError)):
+                        work.result(timeout=2)
+                    assert client.chat.completions.create.call_count == 2
+                else:
+                    result = work.result(timeout=5)
+                    assert result.completed
+                    assert [c["tool"] for c in result.tool_calls] == [
+                        "arm_left__move_to_pose",
+                        "arm_right__get_body_state",
+                    ]
+                    assert result.tool_calls[-1]["payload"]["result"]["tick"] == pair.world.tick
+            finally:
+                release.set()
+    finally:
+        session.close()

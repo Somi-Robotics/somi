@@ -13,9 +13,9 @@ from somi.contracts.note import ExperienceNote
 from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError, PluginError
 from somi.core.identity import RobotIdentity
-from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.core.runtime import SomiRuntime
-from somi.core.workspace import ensure_vault
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.paths import ensure_vault
+from somi.plugins.memory.reflect import approve_experience, reflect_and_save, try_replay_cached
 
 
 @pytest.fixture
@@ -24,7 +24,9 @@ def build(tmp_path):
     ensure_vault(space)
     with (
         ExitStack() as stack,
-        patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
+        patch(
+            "somi.core.runtime.assembly.BrainConfig.from_env", side_effect=ConfigError("offline")
+        ),
     ):
 
         def create(**kwargs):

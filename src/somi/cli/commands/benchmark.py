@@ -11,8 +11,8 @@ import typer
 from somi.cli.context import cli_errors, get_catalog
 from somi.core.errors import ConfigError, SomiError
 from somi.core.extensions.catalog import RegisteredDemo
-from somi.core.models import complete_model, model_choice
-from somi.core.workspace import home, resolve_space
+from somi.core.workspace.models import complete_model, model_choice
+from somi.core.workspace.paths import home, resolve_space
 from somi.i18n import get_lang
 
 app = typer.Typer(no_args_is_help=True, help="Repeatable experiments / 可复现实验")

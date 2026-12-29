@@ -18,18 +18,18 @@ from somi.core import GuardRejectionError
 from somi.core.audit import AuditLogger
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
-from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_vx300s.driver import MuJoCoVX300SBackend
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 from somi.sdk import RobotBackend
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERFACES = {
-    "cartesian": ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml",
-    "arm6dof": ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml",
-    "vx300s": ROOT / "plugins" / "drivers" / "mujoco_vx300s" / "interface.yaml",
+    "cartesian": ROOT / "src/somi/plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml",
+    "arm6dof": ROOT / "src/somi/plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml",
+    "vx300s": ROOT / "src/somi/plugins" / "drivers" / "mujoco_vx300s" / "interface.yaml",
 }
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
@@ -124,7 +124,7 @@ def main() -> None:
         help="Optional JSONL audit log path",
     )
     args = parser.parse_args()
-    from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
+    from somi.plugins.simulators.mujoco.viewer_support import maybe_reexec_under_mjpython
 
     maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
     run_demo(body=args.body, gui=args.gui, audit_path=args.audit_path)

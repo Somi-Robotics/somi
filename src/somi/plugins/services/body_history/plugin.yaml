@@ -1,0 +1,10 @@
+schema: somi.plugin/v1
+kind: service
+id: body_history
+name: Body performance history
+version: 0.1.0
+summary: Aggregate measured motion and grip feedback from local audits
+service:
+  entrypoint: somi.plugins.services.body_history.service:service
+  commands: [robot history]
+  permissions: [audit.read]

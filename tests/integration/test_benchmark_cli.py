@@ -120,7 +120,7 @@ def test_no_motion_cannot_pass():
     from contextlib import closing
 
     from somi.plugins.demos.manipulation import measure
-    from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+    from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
 
     with closing(MuJoCoTabletopBackend()) as backend:
         result = measure(backend)

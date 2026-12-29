@@ -33,3 +33,16 @@ def test_public_index_policy(tmp_path):
         assert content.encode() not in result.stderr
     git("add", "notes.md")
     assert scan().returncode == 0
+    git("config", "user.name", "Reviewer")
+    git("config", "user.email", "review@example.org")
+    git("commit", "-qm", "start")
+    doc.write_text("example-private-term", encoding="utf8")
+    git("commit", "-qam", "temporary")
+    doc.write_text("clean", encoding="utf8")
+    git("commit", "-qam", "clean")
+    assert scan().returncode == 0
+    result = subprocess.run(
+        [sys.executable, str(script), "--range", "HEAD~2..HEAD"], cwd=tmp_path, capture_output=True
+    )
+    assert result.returncode == 1 and b"object" in result.stderr
+    assert b"example-private-term" not in result.stderr

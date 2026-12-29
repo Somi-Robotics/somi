@@ -87,6 +87,8 @@
   "cmd.scene": "Current session",
   "cmd.focus": "Select robot",
   "cmd.body": "Body profile",
+  "cmd.signals": "Body telemetry access",
+  "cmd.cameras": "Allowed cameras",
   "cmd.sensors": "Sensors",
   "cmd.resume": "Clear pause without replay",
   "cmd.caches": "List trajectories",

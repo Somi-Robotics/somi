@@ -12,15 +12,15 @@ from tempfile import mkdtemp
 from time import monotonic_ns
 from typing import Any
 
+from somi.common.station import StationPose
 from somi.contracts.observation import Observation
 from somi.core.audit import AuditEvent
 from somi.core.errors import ConfigError, SomiError
-from somi.core.evidence import Anchor, EvidenceStore
-from somi.core.files import atomic_write
 from somi.core.identity import RunIds
-from somi.core.station import StationPose
-from somi.plugins.peer_vision import CALIBRATION, SUBJECT
-from somi.plugins.scenes.dual_handover import (
+from somi.core.runtime.evidence import Anchor, EvidenceStore
+from somi.core.workspace.files import atomic_write
+from somi.plugins.perception.peer_vision import CALIBRATION, SUBJECT
+from somi.plugins.scenes.dual_handover.world import (
     DualVX300SSession,
     HandoverLayout,
     build_dual_vx300s_runtimes,

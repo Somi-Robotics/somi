@@ -1,5 +1,0 @@
-recursive-include plugins *.yaml *.py
-include scripts/build_resources.py
-include sim/mujoco/scenes/*.xml
-include sim/mujoco/relay/menagerie.lock.json
-include sim/mujoco/relay/assemble.py sim/mujoco/relay/road.py sim/mujoco/relay/fixture.py

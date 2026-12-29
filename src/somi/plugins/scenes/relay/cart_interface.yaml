@@ -1,0 +1,18 @@
+schema: somi.interface/v1
+plugin:
+  id: relay_cart
+  kind: driver
+  version: 0.1.0
+  embodiment_id: sim_relay_cart_v1
+tools:
+- name: get_body_state
+  summary: Report local controller state and active sensors.
+  params: {}
+  safety:
+    read_only: true
+- name: drive_to_dock
+  summary: Transport a seated assembly to the remote dock along the marked lane with
+    peer visual permits and brake to rest.
+  params: {}
+  safety:
+    read_only: false

@@ -44,3 +44,6 @@ MUJOCO_LOG.TXT
 /docs/plan
 /log
 /internal
+
+# Downloaded simulation models
+/assets/menagerie/

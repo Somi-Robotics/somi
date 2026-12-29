@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -12,12 +14,12 @@ from typing import Any
 from somi.contracts.body import BodyProfile
 from somi.contracts.brain import BrainConfig, BrainControl, RunResult
 from somi.contracts.control import Priority
+from somi.contracts.feedback import extract_reassessment_reason
 from somi.contracts.memory import BrainMemory
 from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core.errors import ConfigError, SomiError
-from somi.core.feedback import extract_reassessment_reason
-from somi.core.models import resolve
 from somi.core.registry.registry import CapabilityRegistry
+from somi.core.workspace.models import resolve
 from somi.plugins.brains.context import ObservationHistory, encode, provider_usage, request_sizes
 from somi.safety.guard.charter import Charter
 
@@ -33,6 +35,8 @@ Rules:
 6. If search_experience is available, search relevant topics before unfamiliar manipulation;
    only call propose_experience when a generalizable rule was learned (never for routine runs).
 7. Always think, explain your reasoning, and reply in the same language as the user's message.
+8. Installed cameras may be disabled. Check get_body_state.cameras for current access per robot.
+   Specify an allowed camera explicitly. If none are allowed, report the limitation.
 """
 
 _TASK_HINT_PICK_PLACE = (
@@ -59,6 +63,7 @@ class OpenAIBrain:
         session_description: str | None = None,
     ) -> None:
         self._config = config
+        self._planner = ThreadPoolExecutor(max_workers=1) if config.overlap_observation else None
         self._session_description = session_description
         self._registry = registry
         self._arbiter = arbiter
@@ -81,6 +86,8 @@ class OpenAIBrain:
             self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
     def close(self) -> None:
+        if self._planner:
+            self._planner.shutdown(wait=False, cancel_futures=True)
         if self._owns_client:
             self._owns_client = False
             self._client.close()
@@ -239,6 +246,21 @@ class OpenAIBrain:
         recorded_calls: list[dict[str, Any]] = []
         reply = ""
 
+        config = self._config
+        reads = (
+            {
+                spec.name
+                for spec in self._registry.list_tools()
+                if spec.safety.read_only
+                and spec.name.rsplit("__", 1)[-1] in {"get_body_state", "detect_objects_vision"}
+                and not (config.report_policy or config.action_review or config.reply_review)
+            }
+            if config.overlap_observation
+            else set()
+        )
+        read_tools = [t for t in tools if t["function"]["name"] in reads] if reads else []
+        reserved = 0
+        planned: tuple[str, str, list[Any]] | None = None
         revision = False
         for turn in range(1, self._config.max_turns + 1):
             policy = self._config.report_policy
@@ -269,9 +291,15 @@ class OpenAIBrain:
                 )
                 if on_event:
                     on_event("finalize", {"turn": turn, "reason": report_reason})
-            reasoning, raw_content, tool_calls = self._complete_turn(
-                messages, [] if report_reason or revision else tools, turn, token, on_event
-            )
+            if turn == reserved:
+                self._arbiter.ensure_active(token)
+                if planned is None:
+                    continue
+                reasoning, raw_content, tool_calls = planned
+            else:
+                reasoning, raw_content, tool_calls = self._complete_turn(
+                    messages, [] if report_reason or revision else tools, turn, token, on_event
+                )
             if (report_reason or revision) and tool_calls:
                 return RunResult(
                     "Unexpected tool request during final response.",
@@ -338,9 +366,70 @@ class OpenAIBrain:
                             "Skipped queued tool; reassess after " + interrupted,
                             failure_kind="batch_interrupted",
                         )
-                    result = self._arbiter.dispatch(
-                        name, args, actor="brain", priority=Priority.BRAIN, token=token
-                    )
+                    if (
+                        read_tools
+                        and len(tool_calls) == 1
+                        and name.rsplit("__", 1)[-1] == "move_to_pose"
+                        and turn + 1 < config.max_turns
+                    ):
+                        reserved = turn + 1
+                        planned = None
+                        pending = [
+                            *messages,
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": '{"status":"pending"}',
+                            },
+                            {
+                                "role": "user",
+                                "content": "Select one read-only observation for AFTER "
+                                "this motion succeeds. Do not assume success or issue any "
+                                "movement.",
+                            },
+                        ]
+
+                        # Keep motion on the caller thread. Never publish speculative text.
+                        def progress(kind: str, data: dict[str, Any]) -> None:
+                            if on_event and not token.is_set() and kind in {"turn", "usage"}:
+                                on_event(kind, data)
+
+                        assert self._planner is not None
+                        future = self._planner.submit(
+                            copy_context().run,
+                            self._complete_turn,
+                            pending,
+                            read_tools,
+                            reserved,
+                            token,
+                            progress,
+                        )
+                        try:
+                            result = self._arbiter.dispatch(
+                                name, args, actor="brain", priority=Priority.BRAIN, token=token
+                            )
+                            while not wait([future], timeout=0.05).done:
+                                self._arbiter.ensure_active(token)
+                            try:
+                                _, _, requests = future.result()
+                            except Exception:
+                                self._arbiter.ensure_active(token)
+                                requests = []
+                                if on_event:
+                                    on_event("observation_plan_failed", {"turn": reserved})
+                            self._arbiter.ensure_active(token)
+                            if (
+                                len(requests) == 1
+                                and requests[0].function.name in reads
+                                and extract_reassessment_reason(result) is None
+                            ):
+                                planned = ("", "", requests)
+                        finally:
+                            future.cancel()
+                    else:
+                        result = self._arbiter.dispatch(
+                            name, args, actor="brain", priority=Priority.BRAIN, token=token
+                        )
                     payload: dict[str, Any] = {"ok": True, "result": result}
                     fb_reason = extract_reassessment_reason(result)
                     if fb_reason is not None:

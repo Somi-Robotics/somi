@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from somi.core.permissions import Permission
+from somi.core.access.permissions import Permission
 
 
 class RobotContribution(BaseModel):
@@ -59,6 +59,11 @@ class SceneContribution(BaseModel):
     session_entrypoint: str | None = None
     launch_entrypoint: str | None = None
     check_entrypoint: str | None = None
+
+    @property
+    def interactive(self) -> bool:
+        """The v1 manifest switch applies to every live interface."""
+        return self.tui_supported and bool(self.session_entrypoint)
 
 
 class DemoContribution(BaseModel):

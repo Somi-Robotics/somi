@@ -202,4 +202,12 @@ def run(
         encoding="utf-8",
     )
 
+    (dest / "README.md").write_text(
+        f"# {plugin_id}\n\n"
+        "Edit `body.yaml` and `interface.yaml` alongside `backend.py`. "
+        "Run the following from the parent directory in a trusted local environment.\n\n"
+        f"```sh\nsomi plugin check {plugin_id}\nsomi plugin install {plugin_id}\n"
+        f"somi demo run {plugin_id}_demo\n```\n",
+        encoding="utf8",
+    )
     return dest

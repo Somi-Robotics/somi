@@ -18,7 +18,7 @@ from somi.contracts.note import ExperienceNote
 from somi.contracts.perception import RGBDDetector
 from somi.contracts.plugin import PluginManifest
 from somi.contracts.task import RecoverySnapshot, Subgoal, TaskPlan
-from somi.core.permissions import CapabilityGrant, Permission, PluginPolicy
+from somi.core.access.permissions import CapabilityGrant, Permission, PluginPolicy
 
 __all__ = [
     "BodyProfile",

@@ -31,7 +31,7 @@ dependencies = [
 mujoco = ["mujoco>=3.1"]
 llm = ["openai>=1.0"]
 tui = ["textual>=0.80"]
-studio = ["somi[mujoco]"]
+studio = []
 all = ["somi[mujoco,llm,tui]"]
 dev = ["somi[all]", "pytest>=7", "pytest-cov>=4", "ruff>=0.6", "mypy>=1.8", "types-PyYAML", "pre-commit>=3"]
 mcp = ["mcp>=1.0"]
@@ -39,24 +39,37 @@ mcp = ["mcp>=1.0"]
 [project.scripts]
 somi = "somi.cli.main:app"
 
+[project.entry-points."somi.brains"]
+default = "somi.plugins.brains.factory"
+
+[project.entry-points."somi.providers"]
+gl_backend_status = "somi.plugins.simulators.mujoco.viewer_support:gl_backend_status"
+maybe_reexec_under_mjpython = "somi.plugins.simulators.mujoco.viewer_support:maybe_reexec_under_mjpython"
+compile_and_step = "somi.plugins.simulators.mujoco.validation:compile_and_step"
+reflect_and_save = "somi.plugins.memory.reflect:reflect_and_save"
+replayable = "somi.plugins.memory.reflect.reflector:replayable"
+controller = "somi.plugins.controllers.waypoint:MotionController"
+telemetry = "somi.plugins.drivers.telemetry:TelemetryBackend"
+experience = "somi.plugins.memory.experience_engine:ExperienceEngine"
+memory = "somi.plugins.memory.store:MemoryStore"
+replay = "somi.plugins.memory.reflect:try_replay_cached"
+
 [project.urls]
 Homepage = "https://github.com/somi-robotics/somi"
 Issues = "https://github.com/somi-robotics/somi/issues"
 
 [tool.setuptools.package-dir]
 "" = "src"
-scripts = "scripts"
-
-[tool.setuptools.cmdclass]
-build_py = "scripts.build_resources.BuildWithResources"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false
 
 [tool.setuptools.package-data]
 somi = [
   "py.typed", "i18n/locales/*.json",
-  "plugins/studio/static/*",
+  "plugins/interfaces/studio/static/*", "plugins/*/*/*.yaml", "plugins/memory/*.yaml",
+  "plugins/simulators/mujoco/scenes/*.xml", "core/assets/*.json",
   "templates/workspace/*.yaml",
   "templates/workspace/**/*.md",
   "templates/workspace/**/.gitkeep",

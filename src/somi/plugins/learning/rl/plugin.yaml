@@ -1,0 +1,11 @@
+schema: somi.plugin/v1
+kind: service
+id: rl
+version: 0.1.0
+name: Offline tabular Q-learning from explicit transitions
+summary: Explicit local request only. No live control or network.
+service:
+  entrypoint: somi.plugins.learning.rl.service:service
+  commands: [train]
+  permissions: []
+  max_input_bytes: 1048576

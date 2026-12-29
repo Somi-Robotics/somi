@@ -45,7 +45,7 @@ From the repository root, `python -m pip install "."` installs the CLI and runti
 
 Use Python 3.10+ (Conda recommended). Linux is the tested baseline. Native Windows and macOS support is experimental pending desktop verification.
 
-Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. The Windows and macOS CI jobs report skipped rendering tests in its summary if the OpenGL probe fails.
+Run `somi doctor` to check graphics configuration. This check does not open a window. If a Linux graphics override was copied to another OS, run `unset MUJOCO_GL` on macOS or `Remove-Item Env:MUJOCO_GL` in PowerShell. Windows CI reports skipped rendering tests when the OpenGL probe fails. Hosted macOS checks are temporarily paused.
 
 ```bash
 conda env create -f environment.yml
@@ -75,7 +75,7 @@ somi demo run pick_place --body vx300s
 somi demo run dual_handover --gui
 ```
 
-Add `--gui` on a desktop. Headless Linux runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. The standalone scripts in `examples/` and `sim/mujoco/relay/fetch.py` remain available.
+Add `--gui` on a desktop. Headless Linux runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. Use `somi asset fetch all` for both models. Standalone examples live in `examples/`.
 
 For a natural-language run (configure the provider using `.env.example`):
 
@@ -104,16 +104,42 @@ The switch applies to new launches in this Somi home. It does not stop running r
 ## Local Studio
 
 ```bash
-python -m pip install -e ".[studio]"
+python -m pip install -e ".[studio,mujoco]"
 somi asset fetch vx300s
 somi studio
+somi studio --body cartesian
+somi studio --scene relay
 ```
 
-Studio opens a private loopback link for one live MuJoCo dual-arm session. Keep the link private. Use `--no-open` to open the printed link manually. Stop the server with Ctrl+C.
+Run one command at a time. Studio defaults to the dual-arm scene. Use either `--body ID` or `--scene ID`. Relay needs its own assets (see `somi asset list`). Devices without a view can display declared numeric signals with the base install. Studio opens a private loopback link. Keep the link private. Use `--no-open` to open the printed link manually. Stop the server with Ctrl+C.
 
 Try `/state` or `/move arm_left 0.18 0.15 0.24` (local base frame, metres). Only one tab can control the session. Losing its heartbeat for six seconds interrupts an active task and requests manual takeover. Chat groups share the simulation and are held in memory. Each task starts independently.
 
 Model access is off by default. With the `llm` extra and credentials configured, `somi studio --model flash` enables natural-language tasks. The provider receives task and tool context and may charge for requests.
+
+## Camera access and wrist survey
+
+```bash
+somi demo run wrist_survey
+somi studio --scene wrist_survey
+somi tui --scene dual_handover --cameras arm_left=wrist_cam --cameras arm_right=none
+```
+
+The survey moves the simulated arms in sequence and reports visible color and depth estimates in each arm's local frame. The 100° vertical wrist cameras are the only robot camera inputs enabled by default in this scene. Studio's overview is viewer-only.
+
+Use Studio's perception panel or the TUI command `/cameras arm_left=wrist_cam,side_cam`. Use `none` or `all` to block or restore that arm's cameras. Repeat `--cameras` for different robots. Changes apply to the current session and are audited. They cannot retract prior observations or prevent a shared coordinator from using another arm's observations. In Studio, `/look` observes without moving and `/survey` moves the arms.
+
+Use `--signals arm_left=joints,gripper` or TUI `/signals arm_left=none` to restrict body telemetry. The available groups are `end_effector`, `joints` and `gripper`. Studio's perception panel changes them per robot. Safety checks, fault feedback and operator displays retain access. This filters observations and selected motion results, and cannot prevent inference from other tools.
+
+Drag the Studio clock slider to inspect roughly two minutes of simulated history. Playback is read-only. Live work continues and takeover remains available. Select live before issuing commands. Set `SOMI_OVERLAP_OBSERVATION=1` to spend one model turn during a single move choosing a subsequent observation. This is off by default and can incur provider charges.
+
+## Relay and offline learning
+
+With VX300S and G1 assets installed, run `somi demo run relay --gui` for a continuous scripted simulation. The arms use calibrated pickup positions, the receiving arm uses a peer view of the cup rim, and the cart requires visual confirmation along its preset route. Both hands transfer the assembly after docking. See the [scenario and limits](src/somi/plugins/scenes/relay/README.md).
+
+For model coordination, run `somi demo run relay --llm --model flash --max-turns 100` with a configured API key. One model chooses station skills for four runtimes over the local bus. Each robot checks actions and records the shared task ID. Only the simulated contacts, alignment and support determine physical success. Model calls can incur charges.
+
+Run `somi demo run relay_learning` headlessly for an offline view selection comparison. The optional `rl` and `dream` services perform tabular Q-learning and empirical model planning. They run only on explicit invocation, require no model key, and return unverified candidates without executing them. Use `somi plugin disable dream` to block planning, or `somi plugin enable dream` to restore it. See [input format](src/somi/plugins/learning/README.md).
 
 ## Workspaces
 
@@ -274,15 +300,15 @@ suspends it for review. The model cannot submit verdicts.
 
 ```text
 src/somi/
-  core/               runtime, sessions, bus, audit, memory and plugin management
+  core/               runtime, sessions, access, bus, audit and plugin management
   safety/             arbitration, charter and safety checks
   contracts/          body, tool, control, memory and evaluation contracts
   sdk/                public extension API
-  plugins/            brains, simulators, perception, scenes and demos
-  cli/ i18n/          command line, TUI and localization
+  common/             geometry and spatial transforms
+  plugins/            built-in plugin packages and their manifests
+  cli/ i18n/          command line and localization
   templates/workspace/  template of a user's local vault
-plugins/              official & example plugins
-sim/mujoco/           simulation scenes
+assets/menagerie/     downloaded models for source checkouts (ignored)
 docs/en, docs/zh-CN   documentation (English is canonical)
 docs/rfcs/            spec change proposals
 tests/                unit & integration tests

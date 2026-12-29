@@ -12,9 +12,9 @@ import pytest
 from somi.contracts.brain import BrainConfig
 from somi.core.audit import AuditLogger
 from somi.core.errors import GuardRejectionError
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
 from somi.plugins.brains.openai_brain import OpenAIBrain
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
 from somi.safety.guard import AxisLimit, ForbiddenZone
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -173,7 +173,7 @@ def test_pick_place_demo_vx300s_end_to_end(tmp_path: Path) -> None:
 @pytest.mark.parametrize("missing_xml", [True, False])
 def test_vx300s_missing_assets_give_download_command(tmp_path, missing_xml):
     from somi.core.errors import ConfigError
-    from somi.plugins.mujoco.vx300s_model import _build_vx300s_tabletop_xml
+    from somi.plugins.drivers.mujoco_vx300s.model import _build_vx300s_tabletop_xml
 
     xml = tmp_path / "vx300s.xml"
     if not missing_xml:
@@ -187,7 +187,9 @@ def test_llm_gui_exit_status(monkeypatch, failure, capsys):
     from contextlib import nullcontext
     from unittest.mock import Mock
 
-    monkeypatch.setattr("somi.plugins.mujoco.viewer_support.maybe_reexec_under_mjpython", Mock())
+    monkeypatch.setattr(
+        "somi.plugins.simulators.mujoco.viewer_support.maybe_reexec_under_mjpython", Mock()
+    )
     spec = importlib.util.spec_from_file_location("llm_demo", ROOT / "examples/llm_pick_place.py")
     assert spec and spec.loader
     demo = importlib.util.module_from_spec(spec)

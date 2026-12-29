@@ -9,16 +9,16 @@ from somi.core.audit import AuditLogger
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
 from somi.plugins.brains.openai_brain import OpenAIBrain
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
-CART_BODY = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
-CART_IF = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
-ARM_BODY = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
-ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
+CART_BODY = ROOT / "src/somi/plugins" / "drivers" / "mujoco_tabletop" / "body.yaml"
+CART_IF = ROOT / "src/somi/plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+ARM_BODY = ROOT / "src/somi/plugins" / "drivers" / "mujoco_arm6dof" / "body.yaml"
+ARM_IF = ROOT / "src/somi/plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 

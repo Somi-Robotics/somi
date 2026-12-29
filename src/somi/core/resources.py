@@ -1,14 +1,18 @@
-"""Read-only built-ins and a writable asset store for installed wheels."""
+"""Read-only package resources and an independent writable model cache."""
 
 import os
 from pathlib import Path
 
-TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "workspace"
-_BUNDLED = Path(__file__).resolve().parents[1] / "_resources"
-RESOURCE_ROOT = _BUNDLED if _BUNDLED.is_dir() else Path(__file__).resolve().parents[3]
-RELAY_DIR = RESOURCE_ROOT / "sim" / "mujoco" / "relay"
+PACKAGE_DIR = Path(__file__).resolve().parents[1]
+TEMPLATE_DIR = PACKAGE_DIR / "templates" / "workspace"
+PLUGINS_DIR = PACKAGE_DIR / "plugins"
+_checkout = PACKAGE_DIR.parent.parent
+_source = PACKAGE_DIR.parent.name == "src" and (_checkout / "pyproject.toml").is_file()
+RESOURCE_ROOT = _checkout if _source else PACKAGE_DIR
 VENDOR_DIR = (
-    Path(os.environ.get("SOMI_HOME") or "~/.somi").expanduser().resolve() / "assets" / "menagerie"
-    if _BUNDLED.is_dir()
-    else RELAY_DIR / "vendor"
+    _checkout / "assets" / "menagerie"
+    if _source
+    else Path(os.environ.get("SOMI_HOME") or "~/.somi").expanduser().resolve()
+    / "assets"
+    / "menagerie"
 )

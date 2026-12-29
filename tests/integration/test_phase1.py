@@ -11,12 +11,12 @@ import pytest
 
 from somi.contracts.control import Priority
 from somi.core.errors import SomiError
-from somi.core.memory import MemoryStore
-from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.memory import MemoryStore
+from somi.plugins.memory.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def setup_robot(b, name="tabletop", charter=None):
     registry = CapabilityRegistry()
-    registry.load_yaml(ROOT / Path(f"plugins/drivers/mujoco_{name}/interface.yaml"))
+    registry.load_yaml(ROOT / Path(f"src/somi/plugins/drivers/mujoco_{name}/interface.yaml"))
     return Arbiter(b, Guard(charter or Charter.from_yaml(TEMPLATE_DIR / "charter.yaml")), registry)
 
 
@@ -170,7 +170,7 @@ def test_context(tmp_path):
 
 
 def test_note_collision(tmp_path):
-    with patch("somi.core.memory.store.datetime") as clock:
+    with patch("somi.plugins.memory.store.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
         for task in ["拿红块", "拿蓝块"]:
             reflect_and_save(task=task, embodiment_id="sim", space_dir=tmp_path, tool_calls=[])
@@ -179,7 +179,7 @@ def test_note_collision(tmp_path):
 
 def test_approval_binding(robot, tmp_path):
     kw = dict(embodiment_id=robot.embodiment_id, space_dir=tmp_path, task="pick")
-    with patch("somi.core.memory.store.datetime") as clock:
+    with patch("somi.plugins.memory.store.datetime") as clock:
         clock.now.side_effect = [
             datetime(2026, 1, 1, tzinfo=timezone.utc),
             datetime(2026, 1, 2, tzinfo=timezone.utc),
@@ -369,7 +369,7 @@ def test_audited_boundary_matrix(robot, tmp_path, case):
     )
     audit = AuditLogger(tmp_path / "checks.jsonl")
     registry = CapabilityRegistry()
-    registry.load_yaml(ROOT / "plugins/drivers/mujoco_tabletop/interface.yaml")
+    registry.load_yaml(ROOT / "src/somi/plugins/drivers/mujoco_tabletop/interface.yaml")
     a = Arbiter(robot, Guard(charter, audit=audit), registry, audit=audit)
     tool = "move_to_pose"
     args = dict(x=0.1, y=0.1, z=0.25, speed_scale=0.5)

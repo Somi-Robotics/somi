@@ -18,15 +18,15 @@ import mujoco
 from somi.contracts.brain import Brain, BrainConfig, BrainContext, BrainFactory
 from somi.contracts.knowledge import TopicDocument
 from somi.core.errors import ConfigError, PluginError, SomiError
-from somi.core.files import atomic_write
-from somi.core.runtime import SomiRuntime
-from somi.core.workspace import ensure_vault, env_file
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.files import atomic_write
+from somi.core.workspace.paths import ensure_vault, env_file
 from somi.plugins.brains.factory import build_brain
 from somi.plugins.demos.claims import classify_claim
 from somi.plugins.demos.manipulation import measure
-from somi.plugins.mujoco.vx300s import MuJoCoVX300SBackend
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML, _build_vx300s_tabletop_xml
-from somi.plugins.mujoco.world import SharedMuJoCoWorld
+from somi.plugins.drivers.mujoco_vx300s.driver import MuJoCoVX300SBackend
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML, _build_vx300s_tabletop_xml
+from somi.plugins.simulators.mujoco.world import SharedMuJoCoWorld
 
 TASK = (
     "把红色方块完整放到绿色托盘上。终答请仅输出 JSON，goal 的值为 true、false 或 null（无法确认）。"

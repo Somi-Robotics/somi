@@ -1,5 +1,6 @@
 """Screen the staged public snapshot. Never print matched text or local terms."""
 
+import argparse
 import os
 import re
 import subprocess
@@ -34,7 +35,46 @@ def check(path: str, mode: str, content: bytes, terms: tuple[str, ...]) -> str:
     return ""
 
 
+def check_range(revisions: str, terms: tuple[str, ...]) -> int:
+    """Check even transient blobs deleted before the final commit."""
+    if (
+        not re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_./~^-]*\.\.[A-Za-z0-9_][A-Za-z0-9_./~^-]*", revisions
+        )
+        or "..." in revisions
+    ):
+        raise SystemExit("Expected BASE..HEAD")
+    commits = subprocess.check_output(
+        ["git", "rev-list", "--end-of-options", revisions]
+    ).splitlines()
+    seen = set()
+    failed = False
+    for raw in commits:
+        commit = raw.decode("ascii")
+        message = subprocess.check_output(["git", "show", "-s", "--format=%B", commit])
+        if check("message", "100644", message, terms):
+            print(f"Review commit message {commit[:12]}", file=sys.stderr)
+            failed = True
+        for row in subprocess.check_output(["git", "ls-tree", "-rz", commit]).split(b"\0"):
+            if not row or row in seen:
+                continue
+            seen.add(row)
+            info, path = row.split(b"\t", 1)
+            mode, kind, oid = info.decode().split()
+            data = (
+                subprocess.check_output(["git", "cat-file", "blob", oid]) if kind == "blob" else b""
+            )
+            reason = check(os.fsdecode(path), mode, data, terms)
+            if reason:
+                print(f"Review {commit[:12]} object {oid[:12]} ({reason})", file=sys.stderr)
+                failed = True
+    return int(failed)
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--range", metavar="BASE..HEAD")
+    args = parser.parse_args()
     git_dir = Path(
         subprocess.check_output(["git", "rev-parse", "--git-common-dir"], text=True).strip()
     )
@@ -48,6 +88,8 @@ def main() -> int:
         if policy.exists()
         else ()
     )
+    if args.range:
+        return check_range(args.range, terms)
     entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"]).split(b"\0")
     failed = False
     for entry in entries:
