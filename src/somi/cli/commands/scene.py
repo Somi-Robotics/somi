@@ -10,6 +10,7 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_robot_id, complete_scene_id, console, get_catalog
+from somi.core.extensions.loader import builtin_provider
 
 app = typer.Typer(no_args_is_help=True, help="Scene plugins / 场景管理")
 
@@ -22,14 +23,14 @@ def list_scenes() -> None:
         table.add_column("SCENE", style="bold cyan")
         table.add_column("ROBOTS", justify="right")
         table.add_column("ENGINE")
-        table.add_column("TUI")
+        table.add_column("INTERACTIVE")
         table.add_column("STATUS")
         for scene_id, reg in sorted(cat.scenes.items()):
             table.add_row(
                 scene_id,
                 str(reg.spec.robots),
                 reg.spec.engine,
-                "yes" if reg.spec.tui_supported else "no",
+                "yes" if reg.spec.interactive else "no",
                 reg.status,
             )
         console.print(table)
@@ -45,7 +46,7 @@ def scene_info(
         table.add_row("aliases", ", ".join(reg.spec.aliases) or "-")
         table.add_row("robots", str(reg.spec.robots))
         table.add_row("engine", reg.spec.engine)
-        table.add_row("tui_supported", str(reg.spec.tui_supported))
+        table.add_row("interactive", str(reg.spec.interactive))
         table.add_row("assets", ", ".join(reg.spec.assets) or "-")
         table.add_row("plugin", f"{reg.plugin.id} ({reg.plugin.source})")
         table.add_row("status", reg.status)
@@ -99,9 +100,9 @@ def scene_launch(
             if not reg.spec.supports_drive or (drive and parked):
                 raise typer.BadParameter("Choose one supported driving layout")
             options = {"drive": drive, "parked": parked}
-        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
-        maybe_reexec_under_mjpython(gui=gui)
+        if gui:
+            builtin_provider("maybe_reexec_under_mjpython")(gui=True)
         rc = reg.launch(
             **options,
             gui=gui,

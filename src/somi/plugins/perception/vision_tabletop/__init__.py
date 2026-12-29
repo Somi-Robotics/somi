@@ -1,0 +1,1 @@
+"""Somi vision tabletop."""

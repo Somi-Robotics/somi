@@ -14,10 +14,10 @@ import mujoco
 import numpy as np
 
 from somi.core.errors import ConfigError, SomiError
-from somi.core.files import atomic_write
-from somi.core.runtime import SomiRuntime
-from somi.plugins.mujoco.base import MuJoCoBaseBackend
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.files import atomic_write
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.simulators.mujoco.base import MuJoCoBaseBackend
 
 
 def measure(b: MuJoCoBaseBackend) -> dict[str, Any]:

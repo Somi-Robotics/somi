@@ -59,13 +59,13 @@ from somi.cli.review import handle_review_command
 from somi.contracts.control import Priority
 from somi.core import logging as somi_logging
 from somi.core.assets.menagerie import list_assets
-from somi.core.config import Settings
 from somi.core.errors import SomiError
-from somi.core.models import complete_model, dotenv_values, effective_model, model_choice
-from somi.core.reflect import reflect_and_save, try_replay_cached
+from somi.core.extensions.loader import builtin_provider
 from somi.core.resources import TEMPLATE_DIR
-from somi.core.runtime import SomiRuntime
-from somi.core.workspace import env_file, resolve_space, scene_space
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.config import Settings
+from somi.core.workspace.models import complete_model, dotenv_values, effective_model, model_choice
+from somi.core.workspace.paths import env_file, resolve_space
 
 app = typer.Typer(no_args_is_help=True, add_completion=True)
 app.command("ext", add_help_option=False)(ext)
@@ -145,9 +145,8 @@ def doctor(
         table.add_column("DETAIL")
 
         table.add_row("python", "[green]OK[/green]", sys.version.split()[0])
-        from somi.plugins.mujoco.viewer_support import gl_backend_status
 
-        gl_status, gl_detail = gl_backend_status()
+        gl_status, gl_detail = builtin_provider("gl_backend_status")()
         from rich.text import Text
 
         try:
@@ -254,9 +253,8 @@ def run(
     ),
 ) -> None:
     with cli_errors(), model_choice(model):
-        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
-
-        maybe_reexec_under_mjpython(gui=gui)
+        if gui:
+            builtin_provider("maybe_reexec_under_mjpython")(gui=True)
         space = resolve_space(space)
         rt = SomiRuntime.build(
             space_dir=space,
@@ -373,7 +371,7 @@ def run(
                     corr = (
                         f"nudged by ({dx:+.3f}, {dy:+.3f}, {dz:+.3f})m -> {moved['reached_pos_m']}"
                     )
-                    reflect_and_save(
+                    builtin_provider("reflect_and_save")(
                         ids=ids,
                         task=interrupted_task,
                         embodiment_id=rt.backend.embodiment_id,
@@ -398,7 +396,7 @@ def run(
 
             with rt.identity.run() as ids:
                 try:
-                    replay = try_replay_cached(
+                    replay = builtin_provider("replay")(
                         user_input,
                         embodiment_id=rt.backend.embodiment_id,
                         space_dir=space,
@@ -437,7 +435,7 @@ def run(
                     f"\n[bold]Done[/bold] ({result.turns} LLM turns, {elapsed}s): {result.reply}"
                 )
                 if result.tool_calls:
-                    last_note_path = reflect_and_save(
+                    last_note_path = builtin_provider("reflect_and_save")(
                         ids=ids,
                         task=user_input,
                         embodiment_id=rt.backend.embodiment_id,
@@ -462,12 +460,13 @@ def run(
 @app.command(help="Local simulation workspace / 本地仿真工作台")
 def studio(
     signals: list[str] | None = typer.Option(  # noqa: B008
-        None, "--signals", help="ROBOT=end_effector,joints,gripper | ROBOT=none/all"
+        None, "--signals", help="ROBOT=group1,group2 | ROBOT=none/all"
     ),
     cameras: list[str] | None = typer.Option(  # noqa: B008
         None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
     ),
-    scene: str = typer.Option("dual_handover", "--scene"),
+    scene: str | None = typer.Option(None, "--scene", autocompletion=complete_scene_id),
+    body: str | None = typer.Option(None, "--body", autocompletion=complete_robot_id),
     port: int = typer.Option(8765, "--port", min=0, max=65535),
     browser: bool = typer.Option(True, "--open/--no-open"),
     space: Path | None = typer.Option(None, "--space"),  # noqa: B008
@@ -478,18 +477,25 @@ def studio(
     with cli_errors(), model_choice(model):
         cat = get_catalog()
         root = resolve_space(space)
-        with cat.open_interface("studio", root) as ui:
-            ui.provider(
+        if scene is not None and body is not None:
+            raise typer.BadParameter(i18n.t("cli.exclusive"))
+        from somi.cli.interactive import open_session
+
+        with (
+            cat.open_interface("studio", root) as ui,
+            open_session(
                 cat,
-                scene,
                 root,
-                port,
-                browser,
-                llm or model is not None,
-                max_turns,
-                cameras,
-                signals,
-            )
+                scene=scene or ("dual_handover" if body is None else None),
+                body=body,
+                max_turns=max_turns,
+                cameras=cameras,
+                signals=signals,
+                mode="required" if llm or model is not None else "disabled",
+                realtime=True,
+            ) as (session, config),
+        ):
+            ui.provider(session, cat, root, port, browser, config.model if config else None)
 
 
 def _tui_language(value: str | None) -> str | None:
@@ -504,7 +510,7 @@ def _tui_language(value: str | None) -> str | None:
 @app.command(cls=WorkspaceCommand, help="Interactive robot workspace / 机器人交互工作台")
 def tui(
     signals: list[str] | None = typer.Option(  # noqa: B008
-        None, "--signals", help="ROBOT=end_effector,joints,gripper | ROBOT=none/all"
+        None, "--signals", help="ROBOT=group1,group2 | ROBOT=none/all"
     ),
     cameras: list[str] | None = typer.Option(  # noqa: B008
         None, "--cameras", help="ROBOT=wrist_cam,side_cam | ROBOT=none/all (repeatable)"
@@ -541,57 +547,32 @@ def tui(
 ) -> None:
     from contextlib import ExitStack
 
-    from somi.core.session import SomiSession
+    from somi.cli.interactive import open_session
 
     if scene is not None and body is not None:
         raise typer.BadParameter(i18n.t("cli.exclusive"))
 
     with cli_errors(), model_choice(model), ExitStack() as stack:
-        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
-
         space = resolve_space(space)
         cat = get_catalog()
         ui = stack.enter_context(cat.open_interface("tui", space))
-        maybe_reexec_under_mjpython(gui=gui)
-        resolved_scene = cat.try_get_scene(scene) if scene is not None else None
-        if scene is not None and resolved_scene is None:
-            resolved_scene = cat.get_scene(scene)  # raises descriptive ConfigError
-        if resolved_scene is None and body is not None and body not in cat.robots:
-            # Support scene aliases passed via --body (e.g. --body dual_vx300s).
-            resolved_scene = cat.try_get_scene(body)
-
-        if resolved_scene is not None:
-            if not resolved_scene.spec.tui_supported:
-                raise typer.BadParameter(i18n.t("cli.unsupported", scene=resolved_scene.id))
-            if resolved_scene.spec.vision_required and not vision:
-                raise typer.BadParameter(i18n.t("cli.vision_required", scene=resolved_scene.id))
-            session, config = resolved_scene.build_session(
-                space_dir=scene_space(resolved_scene.id, space),
+        if gui:
+            builtin_provider("maybe_reexec_under_mjpython")(gui=True)
+        session, config = stack.enter_context(
+            open_session(
+                cat,
+                space,
+                scene=scene,
+                body=body,
                 gui=gui,
                 vision=vision,
                 max_turns=max_turns,
-                include_task_hints=task_hints,
-                dotenv_path=env_file(),
+                cameras=cameras,
+                signals=signals,
+                task_hints=task_hints,
+                mode="auto",
             )
-        else:
-            rt = SomiRuntime.build(
-                space_dir=space,
-                body=body or "arm6dof",
-                gui=gui,
-                vision=vision,
-                max_turns=max_turns,
-                include_task_hints=task_hints,
-                audit_filename="tui_session.jsonl",
-                dotenv_path=env_file(),
-                require_brain=False,
-                catalog=cat,
-            )
-            session = SomiSession.single(rt)
-            config = rt.brain_config
-
-        stack.callback(session.close)
-        session.configure_cameras(cameras or [])
-        session.configure_signals(signals or [])
+        )
         ui.provider(session, config.model if config else "unconfigured", vision)
 
 

@@ -4,7 +4,13 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Changed
+- Built-in manifests and code now live together under `src/somi/plugins/`. Reinstall editable builds with `python -m pip install -e .` to refresh provider metadata. Internal module paths changed. External plugins should import `somi.sdk`.
+- Source checkouts use `assets/menagerie/` for downloaded models. Move the former `sim/mujoco/relay/vendor/` there if the destination is absent, or run `somi asset fetch all`. Installed wheels continue to use the Somi home.
+
 ### Added
+- Shared Studio and TUI sessions, driver-defined telemetry, standalone simulation replay and Relay sessions. Studio reports motion and readback separately.
+- Independent memory, experience and reflection switches and an injectable controller factory. Refresh editable installs for new provider metadata. Geometry moved to `somi.common`, feedback to `somi.contracts`, and controller, telemetry, memory and reflection implementations to `somi.plugins`.
 - Driver-only runtime mode via `SomiRuntime.build(minimal=True, ...)` and a dedicated CI check for dependency boundaries and offline startup. Refresh editable installations to register the default brain entry point.
 - Four Relay runtimes with local arbitration, shared task audit and optional model coordination.
 - Optional discrete offline learning and empirical planning services with a Relay view-selection comparison.
@@ -48,7 +54,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - `check_reachability` across MuJoCo backends (`vx300s`, `arm6dof`, `cartesian`) now reports
   `orientation_error_rad` and structured `failure_kind` (`position_unreachable`,
   `orientation_unreachable`, `ik_not_converged`).
-- `plugins/drivers/mujoco_vx300s/body.yaml` now documents recommended grip forces (`>= 22 N`)
+- `src/somi/plugins/drivers/mujoco_vx300s/body.yaml` now documents recommended grip forces (`>= 22 N`)
   and near-field `wrist_cam` occlusion guidance.
 - Updated bilingual READMEs to reflect Phase 1 status, architecture models, and quick-start
   pick-and-place commands (including on-demand `vx300s` asset fetching).
@@ -81,11 +87,11 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - Multi-robot instance identity schema (`robot_id`, `world_id`, `mount_pose`), `IdentityScope`,
   and scoped `task_id` / `run_id` / `action_id` correlation across runtime, CLI, TUI, and audit logs
 - Relay-aligned Trossen ViperX 300S backend (`sim_vx300s_v1`, `body="vx300s"`): uses unmodified
-  pinned Menagerie meshes with on-demand `sim/mujoco/relay/fetch.py --model vx300s`, optional
+  pinned Menagerie meshes with on-demand `somi asset fetch vx300s`, optional
   gripper `yaw_rad` rotation, static gravity feedforward, swept-link forbidden-zone preflight,
   9-pad `holding_object` contact detection, and first-person `wrist_cam` (+ `top_cam`, `side_cam`)
 - Standalone `vx300s` GitHub Actions CI job with cached Menagerie arm assets and OSMesa rendering
-- Somi Relay four-robot static & S-curve transport scene (`sim/mujoco/relay/`), pinned Menagerie
+- Somi Relay four-robot static & S-curve transport scene (`src/somi/plugins/scenes/relay/`), pinned Menagerie
   asset lock/verification, parameterized solid-bottom cup/peg fixtures (`fixture.py`), and
   rendering quality presets (`--quality fast | balanced | high`)
 - Public repository boundary guard (`scripts/check_public_tree.py`) integrated into CI

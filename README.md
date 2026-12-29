@@ -75,7 +75,7 @@ somi demo run pick_place --body vx300s
 somi demo run dual_handover --gui
 ```
 
-Add `--gui` on a desktop. Headless Linux runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. The standalone scripts in `examples/` and `sim/mujoco/relay/fetch.py` remain available.
+Add `--gui` on a desktop. Headless Linux runs can use `MUJOCO_GL=egl` or `osmesa` with the corresponding driver or library. Use `somi asset fetch all` for both models. Standalone examples live in `examples/`.
 
 For a natural-language run (configure the provider using `.env.example`):
 
@@ -104,12 +104,14 @@ The switch applies to new launches in this Somi home. It does not stop running r
 ## Local Studio
 
 ```bash
-python -m pip install -e ".[studio]"
+python -m pip install -e ".[studio,mujoco]"
 somi asset fetch vx300s
 somi studio
+somi studio --body cartesian
+somi studio --scene relay
 ```
 
-Studio opens a private loopback link for one live MuJoCo dual-arm session. Keep the link private. Use `--no-open` to open the printed link manually. Stop the server with Ctrl+C.
+Run one command at a time. Studio defaults to the dual-arm scene. Use either `--body ID` or `--scene ID`. Relay needs its own assets (see `somi asset list`). Devices without a view can display declared numeric signals with the base install. Studio opens a private loopback link. Keep the link private. Use `--no-open` to open the printed link manually. Stop the server with Ctrl+C.
 
 Try `/state` or `/move arm_left 0.18 0.15 0.24` (local base frame, metres). Only one tab can control the session. Losing its heartbeat for six seconds interrupts an active task and requests manual takeover. Chat groups share the simulation and are held in memory. Each task starts independently.
 
@@ -133,11 +135,11 @@ Drag the Studio clock slider to inspect roughly two minutes of simulated history
 
 ## Relay and offline learning
 
-With VX300S and G1 assets installed, run `somi demo run relay --gui` for a continuous scripted simulation. The arms use calibrated pickup positions, the receiving arm uses a peer view of the cup rim, and the cart requires visual confirmation along its preset route. Both hands transfer the assembly after docking. See the [scenario and limits](sim/mujoco/relay/README.md).
+With VX300S and G1 assets installed, run `somi demo run relay --gui` for a continuous scripted simulation. The arms use calibrated pickup positions, the receiving arm uses a peer view of the cup rim, and the cart requires visual confirmation along its preset route. Both hands transfer the assembly after docking. See the [scenario and limits](src/somi/plugins/scenes/relay/README.md).
 
 For model coordination, run `somi demo run relay --llm --model flash --max-turns 100` with a configured API key. One model chooses station skills for four runtimes over the local bus. Each robot checks actions and records the shared task ID. Only the simulated contacts, alignment and support determine physical success. Model calls can incur charges.
 
-Run `somi demo run relay_learning` headlessly for an offline view selection comparison. The optional `rl` and `dream` services perform tabular Q-learning and empirical model planning. They run only on explicit invocation, require no model key, and return unverified candidates without executing them. Use `somi plugin disable dream` to block planning, or `somi plugin enable dream` to restore it. See [input format](plugins/services/README.md).
+Run `somi demo run relay_learning` headlessly for an offline view selection comparison. The optional `rl` and `dream` services perform tabular Q-learning and empirical model planning. They run only on explicit invocation, require no model key, and return unverified candidates without executing them. Use `somi plugin disable dream` to block planning, or `somi plugin enable dream` to restore it. See [input format](src/somi/plugins/learning/README.md).
 
 ## Workspaces
 
@@ -298,15 +300,15 @@ suspends it for review. The model cannot submit verdicts.
 
 ```text
 src/somi/
-  core/               runtime, sessions, bus, audit, memory and plugin management
+  core/               runtime, sessions, access, bus, audit and plugin management
   safety/             arbitration, charter and safety checks
   contracts/          body, tool, control, memory and evaluation contracts
   sdk/                public extension API
-  plugins/            brains, simulators, perception, scenes and demos
-  cli/ i18n/          command line, TUI and localization
+  common/             geometry and spatial transforms
+  plugins/            built-in plugin packages and their manifests
+  cli/ i18n/          command line and localization
   templates/workspace/  template of a user's local vault
-plugins/              official & example plugins
-sim/mujoco/           simulation scenes
+assets/menagerie/     downloaded models for source checkouts (ignored)
 docs/en, docs/zh-CN   documentation (English is canonical)
 docs/rfcs/            spec change proposals
 tests/                unit & integration tests

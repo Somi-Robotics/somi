@@ -30,9 +30,9 @@ def main() -> None:
         os.environ["SOMI_HOME"] = str(root / "home")
         os.environ.pop("SOMI_PLUGIN_PATH", None)
         os.environ["SOMI_LLM_API_KEY"] = "dummy"
+        from somi.common.station import StationPose
         from somi.core.errors import GuardRejectionError
         from somi.core.extensions import PluginCatalog, install_plugin, scaffold_plugin
-        from somi.core.station import StationPose
         from somi.safety.guard.shared_zone import SharedZoneCoordinator
         from somi.sdk import SomiRuntime
 
@@ -43,7 +43,7 @@ def main() -> None:
         assert "mujoco" in PluginCatalog.discover().get_robot("cartesian").status
         assert "handover" in PluginCatalog.discover().benchmarks
         assert PluginCatalog.discover().get_plugin("tui").missing_modules == ["textual"]
-        assert "somi.plugins.tui.app" not in sys.modules
+        assert "somi.plugins.interfaces.tui.app" not in sys.modules
         install_plugin(scaffold_plugin(root / "source", "minimal_arm"))
         rt = SomiRuntime.build(space_dir=root / "space", body="minimal_arm", minimal=True)
         try:

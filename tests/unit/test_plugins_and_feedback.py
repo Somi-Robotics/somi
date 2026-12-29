@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from somi.contracts.feedback import extract_reassessment_reason, make_feedback
 from somi.core.errors import ConfigError
 from somi.core.extensions.catalog import PluginCatalog, validate_plugin_dir
 from somi.core.extensions.loader import load_entrypoint
 from somi.core.extensions.scaffold import scaffold_plugin
-from somi.core.feedback import extract_reassessment_reason, make_feedback
 
 
 def test_execution_feedback_extraction() -> None:

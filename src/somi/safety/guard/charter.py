@@ -8,7 +8,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from somi.core.permissions import PluginPolicy
+from somi.core.access.permissions import PluginPolicy
 from somi.core.schema import VersionedModel
 from somi.core.units import Quantity, Unit
 

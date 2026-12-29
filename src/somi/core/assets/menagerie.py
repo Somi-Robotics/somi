@@ -12,9 +12,9 @@ from typing import Any
 from urllib.request import urlopen
 
 from somi.core.errors import ConfigError
-from somi.core.resources import RELAY_DIR, VENDOR_DIR
+from somi.core.resources import VENDOR_DIR
 
-LOCK_FILE = RELAY_DIR / "menagerie.lock.json"
+LOCK_FILE = Path(__file__).with_name("menagerie.lock.json")
 MENAGERIE_RAW_BASE = "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/"
 
 _MODEL_META: dict[str, dict[str, str]] = {

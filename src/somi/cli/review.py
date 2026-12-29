@@ -2,16 +2,15 @@
 
 from pathlib import Path
 
+from somi.contracts.memory import Experience
 from somi.core.errors import PluginError
-from somi.core.files import atomic_write
-from somi.core.memory import ExperienceEngine, MemoryStore
-from somi.core.reflect import approve_experience
-from somi.core.reflect.reflector import replayable
+from somi.core.extensions.loader import builtin_provider
+from somi.core.workspace.files import atomic_write
 
 
 def handle_review_command(
     raw_cmd: str,
-    exp_engine: ExperienceEngine,
+    exp_engine: Experience,
     last_note_path: Path | None,
 ) -> tuple[list[str], Path | None]:
     """Resolve reviews from disk across sessions. A short ID must be unique."""
@@ -19,7 +18,8 @@ def handle_review_command(
     verb = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
     root = exp_engine.experience_dir.parent
-    store = MemoryStore(root, exp_dir=root / "cache" / "trajectories")
+    replayable = builtin_provider("replayable")
+    store = builtin_provider("memory")(root, exp_dir=root / "cache" / "trajectories")
     caches = {
         n.path: n for n in store.list_experiences() if n.path and n.meta.status != "deprecated"
     }
@@ -102,6 +102,8 @@ def handle_review_command(
         if approving:
             if path not in drafts:
                 raise PluginError("Only replayable drafts may be approved")
+            from somi.plugins.memory.reflect import approve_experience
+
             approve_experience(path)
         else:
             note.meta = note.meta.model_copy(update={"status": "deprecated", "reviewed_digest": ""})

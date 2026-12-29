@@ -4,8 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from somi.core import GuardRejectionError, Quantity, SchemaError, SchemaId, Unit, VersionedModel
-from somi.core.config import Settings
 from somi.core.errors import ConfigError
+from somi.core.workspace.config import Settings
 
 
 class Charter(VersionedModel):

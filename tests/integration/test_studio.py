@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from somi.core.extensions.catalog import PluginCatalog
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
-from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes, handover_session
-from somi.plugins.studio.server import Handler, Studio
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
+from somi.plugins.interfaces.studio.server import Handler, Studio
+from somi.plugins.scenes.dual_handover.world import build_dual_vx300s_runtimes, handover_session
 
 pytestmark = pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="VX300S assets missing")
 
@@ -139,7 +139,7 @@ def test_partial_content_before_completion(ui):
 
 
 def test_workspace_scopes_and_pending_review(ui):
-    from somi.plugins.studio.library import library_items
+    from somi.plugins.interfaces.studio.library import library_items
 
     left, right = ui.session.members.values()
     engine = right.exp_engine
@@ -175,11 +175,11 @@ def test_timeline_isolated_and_takeover_available(ui):
     import numpy as np
 
     ui.state("a")
-    ui.history.capacity = 3
+    ui.frames.history.capacity = 3
     world = ui.world
-    step = ui.history.stride
+    step = ui.frames.history.stride
     world.step(step * 3)
-    assert len(ui.history.frames) == 3
+    assert len(ui.frames.history.frames) == 3
     for invalid in (0, True, 0.5, -1, "1", step + 1):
         with pytest.raises(ValueError):
             ui.seek("a", invalid)
@@ -190,15 +190,17 @@ def test_timeline_isolated_and_takeover_available(ui):
     assert snapshot["sim_time"] < world.data.time
     assert set(snapshot["robots"]) == set(ui.session.members)
     scratch = mujoco.MjData(world.model)
-    ui.history.get(step).project(scratch)
+    ui.frames.history.get(step).project(scratch)
     assert scratch.time == snapshot["sim_time"]
     assert np.array_equal(before, world.data.qpos)
     with pytest.raises(ValueError):
         ui.command("a", dict(action="task", text="/state", channel="c", revision=ui.revision))
     ui.command("a", dict(action="takeover", revision=ui.revision))
     assert ui.session.human_active
-    ui.seek("a", None)
-    assert not ui.replaying
+    live = ui.seek("a", None)
+    assert not ui.replaying and live["revision"] == ui.revision > snapshot["revision"]
+    ui.command("a", dict(action="release", revision=live["revision"]))
+    assert not ui.session.human_active
 
 
 def test_signal_grants_through_arbiter(ui):
@@ -217,3 +219,75 @@ def test_signal_grants_through_arbiter(ui):
     assert "joints" not in robot.arbiter.dispatch("get_body_state", {})
     session.configure_signals(["arm_left=all"])
     assert "gripper" in robot.arbiter.dispatch("get_body_state", {})
+
+
+@pytest.mark.parametrize("grant", ["joints", "none", "end_effector"])
+def test_partial_state_and_motion_receipt(ui, grant, monkeypatch):
+    ui.session.configure_signals(["arm_left=" + grant])
+
+    def send(cmd):
+        old = len(ui.messages)
+        ui.command(
+            "a", dict(action="task", channel="chat", text=cmd, revision=ui.state("a")["revision"])
+        )
+        ui.job.join(5)
+        return list(ui.messages)[old + 1 :]
+
+    replies = send("/state")
+    assert len(replies) == 2 and all(r["role"] == "reply" for r in replies)
+    assert "arm_right" in replies[1]["text"]
+    original = ui.session.dispatch
+    calls = []
+
+    def dispatch(name, *args, **kwargs):
+        calls.append(name)
+        if name.endswith("get_body_state") and grant == "end_effector":
+            raise TimeoutError
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(ui.session, "dispatch", dispatch)
+    reply = send("/move arm_left 0.25 0.12 0.23")
+    assert "已执行" in reply[0]["text"] and "未验证" in reply[0]["text"]
+    assert calls.count("arm_left__move_to_pose") == 1
+    assert (
+        sum(
+            e.tool == "move_to_pose" and e.event_type == "tool_call" and e.outcome == "ok"
+            for e in ui.session.current.arbiter._audit.read_all()
+        )
+        == 1
+    )
+    rejected = send("/move arm_left 99 0 0")
+    assert rejected[0]["role"] == "error"
+    assert calls.count("arm_left__move_to_pose") == 2
+
+
+def test_motion_response_lost_does_not_retry(ui, monkeypatch):
+    original = ui.session.dispatch
+    calls = []
+
+    def lose_response(name, *args, **kwargs):
+        calls.append(name)
+        original(name, *args, **kwargs)
+        raise TimeoutError
+
+    monkeypatch.setattr(ui.session, "dispatch", lose_response)
+    ui.command(
+        "a",
+        dict(
+            action="task",
+            channel="chat",
+            text="/move arm_left 0.25 0.12 0.23",
+            revision=ui.state("a")["revision"],
+        ),
+    )
+    ui.job.join(5)
+    assert calls == ["arm_left__move_to_pose"]
+    assert "结果未知" in ui.messages[-1]["text"]
+    events = ui.session.current.arbiter._audit.read_all()
+    assert (
+        sum(
+            e.tool == "move_to_pose" and e.event_type == "tool_call" and e.outcome == "ok"
+            for e in events
+        )
+        == 1
+    )

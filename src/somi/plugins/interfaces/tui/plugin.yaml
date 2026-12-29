@@ -1,0 +1,11 @@
+schema: somi.plugin/v1
+kind: interface
+id: tui
+version: 0.1.0
+name: Somi Terminal UI
+summary: Interactive single and multi-robot terminal workspace
+requires_modules: [textual]
+service:
+  entrypoint: somi.plugins.interfaces.tui:interface
+  commands: [tui]
+  permissions: []

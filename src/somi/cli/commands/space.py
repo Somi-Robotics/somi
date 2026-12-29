@@ -6,8 +6,8 @@ from typing import Optional
 import typer
 
 from somi.cli.context import cli_errors
-from somi.core.models import dotenv_values
-from somi.core.workspace import (
+from somi.core.workspace.models import dotenv_values
+from somi.core.workspace.paths import (
     ensure_vault,
     env_file,
     home,

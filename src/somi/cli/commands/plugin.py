@@ -171,7 +171,7 @@ def run_service(
 ) -> None:
     import json
 
-    from somi.core.workspace import resolve_space
+    from somi.core.workspace.paths import resolve_space
 
     with cli_errors():
         try:

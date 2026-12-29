@@ -10,13 +10,13 @@ from typing import Annotated
 import typer
 
 from somi.cli.context import cli_errors, get_catalog
+from somi.core.access.permissions import CapabilityGrant
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, SomiError
 from somi.core.extensions.permissions import authorize, load_grants
 from somi.core.extensions.process import process_handlers
-from somi.core.permissions import CapabilityGrant
 from somi.core.registry import CapabilityRegistry
-from somi.core.workspace import resolve_space
+from somi.core.workspace.paths import resolve_space
 from somi.i18n import get_lang
 from somi.safety.guard import Charter, Guard
 

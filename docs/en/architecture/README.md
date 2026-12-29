@@ -44,7 +44,7 @@ Somi separates high-level task reasoning, verifiable closed-loop capabilities, d
 | Layer | Responsibility | Package |
 | :-- | :-- | :-- |
 | L5 Interaction | CLI, full-screen Textual TUI, human takeover, granular review | `somi.cli`, `somi.cli.review` |
-| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.plugins.brains`, `somi.core.memory`, `somi.core.reflect` |
+| L4 Cognition | LLM brain, Experience Engine (`somi.topic/v1`), trajectory cache | `somi.plugins.brains`, `somi.plugins.memory`, `somi.plugins.memory.reflect` |
 | L3 Interface & Contracts | Capability registry, `interface.yaml`, runtime-bound contracts, OpenAI / MCP schema export | `somi.contracts`, `somi.core.registry` |
 | L2 Safety & Arbitration | Deterministic Guard, control arbiter, JSONL audit black-box | `somi.safety.guard`, `somi.safety.arbiter`, `somi.core.audit` |
 | L1 Execution & Control | Drivers, `body.yaml`, proprioception, vision, Controller boundary, MuJoCo HAL, optional `SomiBus` | `somi.plugins`, `somi.contracts.driver`, `somi.core.bus` |
@@ -168,9 +168,9 @@ Use `rt.revoke_capability(cap_id)` for a local external capability. Active handl
 
 ## Simulation drivers and scenes
 
-The root `plugins/drivers/` and `plugins/scenes/` directories contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover.py) assembles station poses, scene XML, bus and runtimes.
+The `src/somi/plugins/drivers/` and `src/somi/plugins/scenes/` packages contain discoverable manifests and factory entrypoints. The Python package ships the optional [MuJoCo implementations](../../../src/somi/plugins/simulators/mujoco/). Cartesian, Arm6DOF and VX300S share tabletop tool dispatch. VX300S handles its own yaw arguments. The [dual-arm scene](../../../src/somi/plugins/scenes/dual_handover/world.py) assembles station poses, scene XML, bus and runtimes.
 
-Minimal installations can use `somi.core.station.StationPose` for static translation and yaw and `somi.safety.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
+Minimal installations can use `somi.common.station.StationPose` for static translation and yaw and `somi.safety.guard.shared_zone.SharedZoneCoordinator` for reservations. Supply endpoints and bounds in the same frame. The coordinator checks closed segments against axis-aligned boxes, including boundary contact. The legacy `samples` argument is accepted and ignored. This check covers only the supplied segments. Link volumes and dynamic collisions require separate checks.
 
 ## Custom capability permissions
 
@@ -269,7 +269,7 @@ To reproduce independently, install the minimal wheel in a fresh Linux environme
 
 ## Python import migration
 
-The old forwarding modules have been removed. Use the public imports below. Select a driver by passing its body name to SomiRuntime.build. Tests requiring direct simulator access can import the implementation from its specific module under somi.plugins.mujoco. CLI commands, workspace layout and note formats are unchanged.
+The old forwarding modules have been removed. Use the public imports below. Select a driver by passing its body name to SomiRuntime.build. Tests requiring direct simulator access can import the implementation from its specific module under somi.plugins.drivers or somi.plugins.simulators.mujoco. CLI commands, workspace layout and note formats are unchanged.
 
 ```python
 from somi.contracts import BodyProfile, BrainConfig, InterfaceSpec, Priority
@@ -299,9 +299,9 @@ Hardware profiles allow read-only commissioning via a host-injected `TelemetryBa
 
 ## Local services, notifications and body history
 
-Vault initialization lives in `somi.core.workspace`, human review commands in `somi.cli.review`, idle work and leases in `somi.core.scheduler`, and clock domains and event delivery in `somi.core.events`. Internal imports have moved without forwarding modules.
+Vault initialization lives in `somi.core.workspace.paths`, human review commands in `somi.cli.review`, idle work and leases in `somi.core.scheduler`, and clock domains and event delivery in `somi.core.events`. Internal imports have moved without forwarding modules.
 
-PluginCatalog discovers manifests in `plugins/services/` and loads trusted built-in providers from `src/somi/plugins/`. Only built-in services run in the host. External stateless services require isolated execution and a separate grant. Only switchable services support enable and disable. Sleep starts off. Enabling it runs offline review only. TUI idle review requires a separate `somi sleep on --idle-after 300`.
+PluginCatalog discovers each service manifest alongside its implementation under `src/somi/plugins/`. Only built-in services run in the host. External stateless services require isolated execution and a separate grant. Only switchable services support enable and disable. Sleep starts off. Enabling it runs offline review only. TUI idle review requires a separate `somi sleep on --idle-after 300`.
 
 ```bash
 somi plugin info sleep
@@ -359,3 +359,19 @@ somi plugin run count_local count --args '{"values":[1,2]}'
 Connected nodes forward notifications on an independent thread to `worlds/<world_id>/robots/<robot_id>/events`. Payloads contain event, generation, dropped and errors. Use node generation and event sequence to identify reconnects and gaps. Delivery is best effort. Authorization and coordinated stops use separate paths. Tests use the in-memory bus.
 
 Reviewed MotionSkill recipes may opt into `history_speed=True` for built-in unloaded simulation only. Within each PerformanceKey and 10 cm target cell, take the worst residual from each of the latest five distinct runs. With at least three runs and a median at or above 75% of tolerance, halve the speed with a floor of 0.05. Preflight and execution use the same speed. Preflight checkpoints retain the evidence. This experimental heuristic has no demonstrated benefit yet. Direct tool calls remain unchanged.
+
+## Optional providers and operator displays
+
+`SomiRuntime.build(brain_mode="disabled", experience=False, memory_enabled=False)`
+keeps driver arbitration and audit. Reflection defaults to the conjunction of
+experience and memory. Set `reflection=False` to disable replay while keeping both.
+`minimal=True` selects driver-only mode. Inject a trusted `controller_factory(runtime)`
+to replace the lazy default. Built-in provider names resolve from host distribution metadata.
+
+Use [the SDK device fixture](../../../scripts/check_device.py) as a minimal example.
+Return a tuple of `somi.sdk.Signal` from `display_signals()` and a nonblocking snapshot
+from `display_state()`. Each group names a top-level state field. Use key for nested
+values, scale for display units and axes for vectors. Never advance the device to read it.
+An optional `ViewSource` supplies frames and its own clock. Without one Studio samples
+host elapsed time and disables replay. Robot signal grants filter tool feedback.
+Operator views are privileged and must never be fed back into the model.

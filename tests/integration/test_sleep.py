@@ -5,7 +5,7 @@ from typer.testing import CliRunner
 
 from somi.cli.main import app
 from somi.core.errors import ConfigError
-from somi.plugins import sleep
+from somi.plugins.learning.sleep import service as sleep
 
 
 @pytest.fixture
@@ -135,10 +135,10 @@ def test_idle_timer_interrupt_and_deadline():
 def test_idle_review_real_session(tmp_path, monkeypatch):
     import time
 
-    from somi.core.runtime import SomiRuntime
-    from somi.core.session import SomiSession
-    from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
-    from somi.plugins.tui.idle_review import IdleReview
+    from somi.core.runtime.assembly import SomiRuntime
+    from somi.core.runtime.session import SomiSession
+    from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
+    from somi.plugins.interfaces.tui.idle_review import IdleReview
 
     if not VX300S_VENDOR_XML.exists():
         pytest.skip("VX300S assets required")

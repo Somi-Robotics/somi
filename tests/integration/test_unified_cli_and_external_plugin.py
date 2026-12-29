@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from somi.cli.main import app
 from somi.core.errors import GuardRejectionError
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
 
 runner = CliRunner()
 
@@ -250,7 +250,7 @@ def test_capability_permissions(tmp_path, sensor_plugin, case):
     from somi.core.audit import AuditLogger
     from somi.core.errors import ConfigError, PluginError
     from somi.core.extensions.catalog import install_plugin
-    from somi.core.workspace import ensure_vault
+    from somi.core.workspace.paths import ensure_vault
 
     vault = tmp_path / "vault"
     ensure_vault(vault)
@@ -381,7 +381,7 @@ def test_audit_failure_blocks_capability(tmp_path, sensor_plugin, monkeypatch):
 def test_plugin_activation_policy(tmp_path, sensor_plugin, case):
     import yaml
 
-    from somi.core.workspace import ensure_vault
+    from somi.core.workspace.paths import ensure_vault
     from somi.sdk import ConfigError, install_plugin
 
     path = sensor_plugin / "plugin.yaml"

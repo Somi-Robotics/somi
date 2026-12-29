@@ -15,11 +15,11 @@ import mujoco
 from somi.contracts.evaluation import Evaluation
 from somi.contracts.skill import MotionSkill
 from somi.core.errors import ConfigError, PluginError
-from somi.core.files import atomic_write
-from somi.core.runtime import SomiRuntime
-from somi.core.tasks import Task
-from somi.core.workspace import home
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.runtime.tasks import Task
+from somi.core.workspace.files import atomic_write
+from somi.core.workspace.paths import home
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
 
 CASES = ("clean", "bias", "load", "weak")
 MODES = ("normal", "adaptive", "slow")

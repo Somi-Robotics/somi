@@ -2,15 +2,15 @@ from math import pi
 
 import pytest
 
+from somi.common.station import StationPose
 from somi.contracts.evaluation import Evaluation
 from somi.contracts.observation import Observation
 from somi.core.errors import GuardRejectionError
 from somi.core.events.timeline import CLOCK_DOMAIN
-from somi.core.evidence import Anchor, EvidenceStore
 from somi.core.identity import RunIds
+from somi.core.runtime.evidence import Anchor, EvidenceStore
+from somi.core.runtime.tasks import Task
 from somi.core.scheduler.leases import Leases
-from somi.core.station import StationPose
-from somi.core.tasks import Task
 
 
 def test_peer_snapshot_alignment_and_revocation():
@@ -135,7 +135,7 @@ def test_recovery_no_automatic_replay(tmp_path):
 
 def test_calibration_held_out_payload_and_body_isolation():
     from somi.contracts.skill import PerformanceKey, PerformanceSample
-    from somi.core.skills import Skills
+    from somi.core.runtime.skills import Skills
 
     book = Skills()
     sample = PerformanceSample(
@@ -322,7 +322,7 @@ import sys
 from pathlib import Path
 from somi.contracts import Subgoal, TaskPlan
 from somi.core.identity import RunIds
-from somi.core.tasks import Task
+from somi.core.runtime.tasks import Task
 task=Task(Path(sys.argv[1]), RunIds.model_validate_json(sys.argv[2]))
 task.propose(TaskPlan(version="1",objective="pass",steps=(
     Subgoal(key="release",owner="left",target="released"),)))
@@ -343,7 +343,7 @@ task.begin_step("release","left","open-once")
 
 
 def test_same_label_crossing_and_explicit_release():
-    from somi.core.evidence import ObjectRelations
+    from somi.core.runtime.evidence import ObjectRelations
 
     now = 100
     store = EvidenceStore("lab", "coordinator", lambda: now, run_id="r")

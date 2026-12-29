@@ -14,12 +14,12 @@ from typing import Any
 from somi.contracts.body import BodyProfile
 from somi.contracts.brain import BrainConfig, BrainControl, RunResult
 from somi.contracts.control import Priority
+from somi.contracts.feedback import extract_reassessment_reason
 from somi.contracts.memory import BrainMemory
 from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core.errors import ConfigError, SomiError
-from somi.core.feedback import extract_reassessment_reason
-from somi.core.models import resolve
 from somi.core.registry.registry import CapabilityRegistry
+from somi.core.workspace.models import resolve
 from somi.plugins.brains.context import ObservationHistory, encode, provider_usage, request_sizes
 from somi.safety.guard.charter import Charter
 

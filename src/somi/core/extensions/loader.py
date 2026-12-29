@@ -7,6 +7,8 @@ import importlib
 import importlib.util
 import sys
 from collections.abc import Callable
+from functools import cache
+from importlib.metadata import distribution
 from pathlib import Path
 from threading import RLock
 from types import ModuleType
@@ -102,3 +104,14 @@ def load_entrypoint(plugin_dir: Path, plugin_id: str, spec: str) -> Callable[...
             entrypoint=spec,
         )
     return obj  # type: ignore[no-any-return]
+
+
+@cache
+def builtin_provider(name: str) -> Callable[..., Any]:
+    """Only load defaults owned by the installed host, never a namesake distribution."""
+    for entry in distribution("somi").entry_points:
+        if entry.group == "somi.providers" and entry.name == name:
+            factory: Callable[..., Any] = entry.load()
+            if callable(factory):
+                return factory
+    raise ConfigError(f"Missing built-in provider {name}. Reinstall Somi.")

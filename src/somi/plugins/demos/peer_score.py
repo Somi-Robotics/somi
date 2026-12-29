@@ -6,8 +6,8 @@ import math
 from statistics import mean
 from typing import Any
 
-from somi.plugins.mujoco.world import SharedMuJoCoWorld
-from somi.plugins.scenes.dual_handover import RIGHT_STATION
+from somi.plugins.scenes.dual_handover.world import RIGHT_STATION
+from somi.plugins.simulators.mujoco.world import SharedMuJoCoWorld
 
 Row = dict[str, Any]
 

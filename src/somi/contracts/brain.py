@@ -14,7 +14,7 @@ from somi.contracts.control import Priority
 from somi.contracts.memory import BrainMemory
 from somi.core.errors import ConfigError
 from somi.core.identity import IdentityScope
-from somi.core.models import dotenv_values, model_from_file
+from somi.core.workspace.models import dotenv_values, model_from_file
 
 if TYPE_CHECKING:
     from somi.core.registry.registry import CapabilityRegistry

@@ -5,7 +5,7 @@ from statistics import median
 from threading import Event
 from typing import Any
 
-from somi.core.session import SomiSession
+from somi.core.runtime.session import SomiSession
 
 LABELS = {
     "red_cube": "红色块体",

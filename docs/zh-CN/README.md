@@ -69,7 +69,7 @@ somi demo run pick_place --body vx300s
 somi demo run dual_handover --gui
 ```
 
-桌面环境可加 `--gui`，无窗口 Linux 环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。原有的 `examples/` 脚本和 `sim/mujoco/relay/fetch.py` 继续保留兼容。
+桌面环境可加 `--gui`，无窗口 Linux 环境可设置 `MUJOCO_GL=egl` 或 `osmesa`（需相应驱动或库）。用 `somi asset fetch all` 获取两套模型。独立示例保留在 `examples/`。
 
 运行大模型抓放示例（按 `.env.example` 配置模型服务）：
 
@@ -98,12 +98,14 @@ somi tui --body cartesian
 ## 本地 Studio
 
 ```bash
-python -m pip install -e ".[studio]"
+python -m pip install -e ".[studio,mujoco]"
 somi asset fetch vx300s
 somi studio
+somi studio --body cartesian
+somi studio --scene relay
 ```
 
-启动后自动打开双臂共享 MuJoCo 仿真。使用 `--no-open` 可手动打开终端打印的完整链接。链接包含临时访问凭据，请勿分享。终端按 Ctrl+C 停止服务。
+每次选一条启动命令。默认打开双臂仿真，也可以用 `--body ID` 或 `--scene ID` 二选一。四机 Relay 需另备资产，见 `somi asset list`。只展示数值的设备可用基础安装，无需 MuJoCo。使用 `--no-open` 可手动打开终端打印的完整链接。链接包含临时访问凭据，请勿分享。终端按 Ctrl+C 停止服务。
 
 输入 `/state` 查询状态，或用 `/move arm_left 0.18 0.15 0.24` 移动左臂（本机基座坐标系，单位米）。同一时间只有一个标签页能控制。控制页心跳中断 6 秒时，系统会中断进行中的任务并接管双臂。会话分组共享同一个仿真，消息仅在内存保留，每条任务独立执行。
 
@@ -127,11 +129,11 @@ Studio 中打开「感知权限」，或在 TUI 输入 `/cameras arm_left=wrist_
 
 ## 四机接力与离线学习
 
-安装 VX300S 和 G1 资产后运行 `somi demo run relay --gui`。脚本使用标定取料位，右臂根据左臂拍到的筒口插装，小车在预设路线获得同伴视觉许可后行驶，停稳后由半身机器人双手接力。[场景和限制](../../sim/mujoco/relay/README.md)
+安装 VX300S 和 G1 资产后运行 `somi demo run relay --gui`。脚本使用标定取料位，右臂根据左臂拍到的筒口插装，小车在预设路线获得同伴视觉许可后行驶，停稳后由半身机器人双手接力。[场景和限制](../../src/somi/plugins/scenes/relay/README.md)
 
 配置模型密钥后可运行 `somi demo run relay --llm --model flash --max-turns 100`。一个模型通过本地总线选择四台机器人的工位技能，每台机器人独立仲裁并记录同一任务 ID。仿真根据接触、装配和支撑情况判分。在线调用可能产生费用。
 
-运行 `somi demo run relay_learning` 可离线比较不同选相机策略。可选服务 `rl` 提供表格 Q 学习，`dream` 用观测到的状态转移做虚拟推演。只有显式调用才运行，无需模型密钥，输出的候选策略未经验证，不会自动执行。可用 `somi plugin disable dream` 停用，`somi plugin enable dream` 恢复。[输入格式](../../plugins/services/README.md)
+运行 `somi demo run relay_learning` 可离线比较不同选相机策略。可选服务 `rl` 提供表格 Q 学习，`dream` 用观测到的状态转移做虚拟推演。只有显式调用才运行，无需模型密钥，输出的候选策略未经验证，不会自动执行。可用 `somi plugin disable dream` 停用，`somi plugin enable dream` 恢复。[输入格式](../../src/somi/plugins/learning/README.md)
 
 ## 工作空间
 
@@ -299,15 +301,15 @@ somi demo run my_robot_demo
 
 ```text
 src/somi/
-  core/               运行时、会话、总线、审计、记忆与插件管理
+  core/               运行时、会话、权限、总线、审计与插件管理
   safety/             控制权仲裁、宪章与安全检查
   contracts/          身体、工具、控制、记忆与评价契约
   sdk/                第三方开发入口
-  plugins/            大脑、仿真驱动、感知、场景与演示实现
-  cli/ i18n/          命令行、TUI 与本地化
+  common/             几何与空间变换
+  plugins/            内置插件包及其清单
+  cli/ i18n/          命令行与本地化
   templates/workspace/  用户本地 Vault 模板
-plugins/              官方与示例插件
-sim/mujoco/           仿真场景
+assets/menagerie/     源码环境按需下载的模型（Git 忽略）
 docs/en, docs/zh-CN   文档（以英文为准）
 docs/rfcs/            规范变更提案
 tests/                测试

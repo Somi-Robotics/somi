@@ -8,8 +8,8 @@ import pytest
 from somi.cli.review import handle_review_command
 from somi.contracts import TopicDocument
 from somi.core.errors import PluginError
-from somi.core.memory import ExperienceEngine
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
+from somi.plugins.memory import ExperienceEngine
 
 
 class InMemoryTopics:

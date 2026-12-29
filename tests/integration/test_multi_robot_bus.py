@@ -14,8 +14,8 @@ import pytest
 from somi.contracts.capability import ToolSpec
 from somi.core.bus import BusToolRouter, InMemoryBus, parse_namespaced_tool
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.core.runtime import SomiRuntime
-from somi.core.workspace import ensure_vault
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.paths import ensure_vault
 from somi.safety.guard import Charter, CoordinationPolicy
 
 
@@ -25,7 +25,9 @@ def make_runtime(tmp_path: Path):
     ensure_vault(space)
     with (
         ExitStack() as stack,
-        patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")),
+        patch(
+            "somi.core.runtime.assembly.BrainConfig.from_env", side_effect=ConfigError("offline")
+        ),
     ):
 
         def create(
@@ -458,7 +460,7 @@ def test_real_mujoco_dual_arm_motion_chained_pause(make_runtime) -> None:
 def test_shared_brain_factory_without_model_config(make_runtime):
     from unittest.mock import Mock
 
-    from somi.core.session import SomiSession
+    from somi.core.runtime.session import SomiSession
 
     bus = InMemoryBus()
     members = [make_runtime("arm_left"), make_runtime("arm_right")]

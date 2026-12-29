@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from somi.plugins.studio import browser
+from somi.plugins.interfaces.studio import browser
 
 
 @pytest.mark.parametrize("wsl", [True, False])

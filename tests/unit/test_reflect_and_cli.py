@@ -6,16 +6,16 @@ from typer.testing import CliRunner
 
 from somi.cli.main import app
 from somi.core.audit import AuditLogger
-from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.memory.reflect import approve_experience, reflect_and_save, try_replay_cached
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
-INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
-VISION_YAML = ROOT / "plugins" / "capabilities" / "vision_tabletop" / "interface.yaml"
+INTERFACE_YAML = ROOT / "src/somi/plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+VISION_YAML = ROOT / "src/somi/plugins" / "perception" / "vision_tabletop" / "interface.yaml"
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 

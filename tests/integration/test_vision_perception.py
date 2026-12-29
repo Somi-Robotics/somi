@@ -43,7 +43,7 @@ def test_snapshot_views_and_ambiguous_pixels_do_not_move(tmp_path, require_offsc
 
     import numpy as np
 
-    from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+    from somi.plugins.perception.vision_tabletop.vision import detect_tabletop_objects_from_rgbd
 
     with closing(
         SomiRuntime.build(space_dir=tmp_path / "v", body="cartesian", brain_mode="disabled")
@@ -73,7 +73,7 @@ def test_snapshot_views_and_ambiguous_pixels_do_not_move(tmp_path, require_offsc
 def test_rotated_tray_center_with_one_occluded_corner():
     import numpy as np
 
-    from somi.plugins.vision import detect_tabletop_objects_from_rgbd
+    from somi.plugins.perception.vision_tabletop.vision import detect_tabletop_objects_from_rgbd
 
     height, width = 240, 320
     v, u = np.indices((height, width))

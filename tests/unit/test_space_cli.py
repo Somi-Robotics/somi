@@ -6,9 +6,9 @@ import pytest
 from typer.testing import CliRunner
 
 from somi.cli.main import app
-from somi.core import workspace
-from somi.core.models import effective_model
-from somi.core.workspace import ensure_vault, scene_space
+from somi.core.workspace import paths as workspace
+from somi.core.workspace.models import effective_model
+from somi.core.workspace.paths import ensure_vault, scene_space
 
 runner = CliRunner()
 

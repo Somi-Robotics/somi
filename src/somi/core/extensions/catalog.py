@@ -27,14 +27,14 @@ from somi.contracts.plugin import (
     SceneContribution,
 )
 from somi.core.assets.menagerie import is_asset_ready
-from somi.core.config import Settings
 from somi.core.errors import ConfigError
 from somi.core.extensions.lifecycle import Handlers, ManagedCapability
 from somi.core.extensions.loader import forget_plugin, load_entrypoint
 from somi.core.registry.registry import CapabilityRegistry
-from somi.core.resources import RESOURCE_ROOT
+from somi.core.resources import PLUGINS_DIR
+from somi.core.workspace.config import Settings
 
-BUILTIN_PLUGINS_DIR = RESOURCE_ROOT / "plugins"
+BUILTIN_PLUGINS_DIR = PLUGINS_DIR
 PluginSource = Literal["builtin", "env", "user"]
 
 
@@ -190,9 +190,9 @@ class RegisteredScene:
         return "Preview" if self.spec.stage == "preview" else "Ready"
 
     def build_session(self, **kwargs: Any) -> Any:
-        if not self.spec.session_entrypoint:
+        if not self.spec.interactive or not self.spec.session_entrypoint:
             raise ConfigError(
-                f"Scene {self.id!r} does not expose an interactive TUI session",
+                f"Scene {self.id!r} does not expose an interactive session",
                 scene=self.id,
             )
         self.plugin.require_dependencies()

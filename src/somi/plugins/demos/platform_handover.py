@@ -7,12 +7,12 @@ from time import monotonic_ns
 from typing import Any
 from uuid import uuid4
 
+from somi.common.spatial import Platform
 from somi.contracts.observation import Observation
 from somi.contracts.spatial import Displacement
 from somi.core.bus import BusToolRouter
 from somi.core.errors import GuardRejectionError, PluginError
 from somi.core.identity import RunIds
-from somi.core.spatial import Platform
 from somi.safety.guard.shared_zone import SharedZoneCoordinator
 
 Row = dict[str, Any]

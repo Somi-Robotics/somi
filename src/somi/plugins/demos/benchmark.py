@@ -21,16 +21,16 @@ from somi.contracts.brain import BrainConfig
 from somi.contracts.evaluation import Evaluation, Evaluator, TaskOutcome, require_all
 from somi.contracts.knowledge import TopicDocument
 from somi.core.errors import ConfigError, SomiError
-from somi.core.files import atomic_write
 from somi.core.identity import RunIds
-from somi.core.memory.experience_engine import ExperienceEngine
-from somi.core.tasks import Task
-from somi.core.workspace import ensure_vault, env_file
+from somi.core.runtime.tasks import Task
+from somi.core.workspace.files import atomic_write
+from somi.core.workspace.paths import ensure_vault, env_file
 from somi.plugins.demos.claims import read_claim as read_claim
 from somi.plugins.demos.completion import confirmation_trace, report_reason
 from somi.plugins.demos.handover import run_scripted_handover
 from somi.plugins.demos.handover_score import HandoverJudge
-from somi.plugins.scenes.dual_handover import (
+from somi.plugins.memory.experience_engine import ExperienceEngine
+from somi.plugins.scenes.dual_handover.world import (
     DualVX300SSession,
     HandoverLayout,
     build_dual_vx300s_runtimes,

@@ -11,7 +11,7 @@ from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, GuardRejectionError
 from somi.core.events import EventStream
 from somi.core.extensions.catalog import PluginCatalog, RegisteredPlugin
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
 
 
 def test_services_are_discovered_but_not_granted_to_external_code(tmp_path, monkeypatch):
@@ -115,7 +115,7 @@ def test_measured_history_groups_and_deduplicates(tmp_path: Path):
 
 
 def test_standalone_history_survives_shutdown(tmp_path):
-    from somi.plugins.body_history import history
+    from somi.plugins.services.body_history.service import history
 
     root = tmp_path / "arm"
     for _ in range(2):
@@ -159,7 +159,7 @@ def test_managed_builtin_rolls_back_and_closes_once(tmp_path, monkeypatch):
 @pytest.fixture
 def external_service(tmp_path, monkeypatch):
     from somi.core.extensions import install_plugin
-    from somi.core.workspace import ensure_vault
+    from somi.core.workspace.paths import ensure_vault
 
     root = tmp_path / "external"
     root.mkdir()
@@ -217,6 +217,10 @@ def test_external_no_fallback_or_revoked(external_service, monkeypatch):
         cat.open_service("count_local", space) as session,
         pytest.raises(ConfigError, match="revoked"),
     ):
+        for value in [float("nan"), "x" * (1024**2 + 1)]:
+            with pytest.raises(ConfigError, match=r"finite|budget"):
+                session.call("count", {"value": value})
+            assert grant.exists()
         session.call("count", {})
 
 

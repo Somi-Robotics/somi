@@ -17,8 +17,8 @@ from somi.core.extensions.catalog import PluginCatalog, RegisteredPlugin, valida
 from somi.core.extensions.lifecycle import prepare_provider
 from somi.core.extensions.permissions import load_grants
 from somi.core.extensions.process import worker_handlers
-from somi.core.files import atomic_write
-from somi.core.workspace import home
+from somi.core.workspace.files import atomic_write
+from somi.core.workspace.paths import home
 from somi.safety.guard import Charter
 
 
@@ -143,17 +143,20 @@ class ServiceSession:
             ):
                 raise PluginError("Unknown offline service operation")
             require_enabled(self.reg)
-            try:
-                size = len(json.dumps(args, allow_nan=False).encode())
-            except (TypeError, ValueError, RecursionError) as exc:
-                raise ConfigError("Expected finite JSON input") from exc
-            if size > (spec.max_input_bytes or 1024**2):
-                raise ConfigError("Input exceeds plugin budget")
             self._audit = AuditLogger(self.space / "audit" / "services.jsonl")
         elif command not in self._handlers:
             raise PluginError("Unknown isolated operation")
         else:
             self._check()
+        spec = self.reg.manifest.service
+        if not spec:
+            raise PluginError("Missing service declaration")
+        try:
+            size = len(json.dumps(args, allow_nan=False).encode())
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ConfigError("Expected finite JSON input") from exc
+        if size > (spec.max_input_bytes or 1024**2):
+            raise ConfigError("Input exceeds plugin budget")
         success = False
         try:
             if builtin:

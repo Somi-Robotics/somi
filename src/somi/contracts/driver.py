@@ -7,10 +7,11 @@ from collections.abc import Callable
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
+from somi.contracts.view import Signal, ViewSource
 from somi.core.identity import IdentityScope
 
 if TYPE_CHECKING:
-    from somi.core.sensor_access import CameraAccess, SignalAccess
+    from somi.core.access.sensor_access import CameraAccess, SignalAccess
 
 
 class RobotBackend(ABC):
@@ -27,6 +28,16 @@ class RobotBackend(ABC):
     check_point: Callable[[list[float]], None] | None = None
     watchdog: Callable[[], None] | None = None
     cancel_event: Event | None = None
+
+    def view_source(self) -> ViewSource | None:
+        return None
+
+    def display_signals(self) -> tuple[Signal, ...]:
+        return ()
+
+    def display_state(self) -> dict[str, Any]:
+        """Nonblocking operator snapshot. Never execute tools or advance the device."""
+        return {}
 
     def check_cancelled(self) -> None:
         if self.watchdog is not None:

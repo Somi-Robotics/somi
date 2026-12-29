@@ -12,16 +12,16 @@ from somi.contracts.control import Priority
 from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core import GuardRejectionError
 from somi.core.audit import AuditLogger
-from somi.core.memory import MemoryStore
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
 from somi.plugins.brains.openai_brain import OpenAIBrain
-from somi.plugins.mujoco.cartesian import MuJoCoTabletopBackend
+from somi.plugins.drivers.mujoco_tabletop.driver import MuJoCoTabletopBackend
+from somi.plugins.memory import MemoryStore
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
-INTERFACE_YAML = ROOT / "plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
+INTERFACE_YAML = ROOT / "src/somi/plugins" / "drivers" / "mujoco_tabletop" / "interface.yaml"
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 
@@ -244,7 +244,7 @@ def test_tip_warning_skips_queued_release_and_allows_reassessment() -> None:
     from threading import Event
     from unittest.mock import MagicMock
 
-    from somi.core.feedback import make_feedback
+    from somi.contracts.feedback import make_feedback
 
     brain_src = inspect.getsource(inspect.getmodule(OpenAIBrain))
     for hw_token in ("tip_only", "grasp_lost", "grasp_state", "peer_collision_risk"):

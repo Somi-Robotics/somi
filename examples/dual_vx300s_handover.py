@@ -3,9 +3,9 @@
 import argparse
 from pathlib import Path
 
-from somi.core.workspace import env_file, scene_space
+from somi.core.workspace.paths import env_file, scene_space
 from somi.plugins.demos.handover import run_llm_handover, run_scripted_handover
-from somi.plugins.scenes.dual_handover import build_dual_vx300s_runtimes
+from somi.plugins.scenes.dual_handover.world import build_dual_vx300s_runtimes
 
 
 def main() -> int:
@@ -21,7 +21,7 @@ def main() -> int:
     )
     parser.add_argument("--space", type=Path, default=None, help="Base vault directory")
     args = parser.parse_args()
-    from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
+    from somi.plugins.simulators.mujoco.viewer_support import maybe_reexec_under_mjpython
 
     maybe_reexec_under_mjpython(gui=args.gui, script_path=Path(__file__).resolve())
 

@@ -10,8 +10,8 @@ from somi.contracts.brain import BrainContext, RunResult
 from somi.core.bus import BusToolRouter, InMemoryBus
 from somi.core.errors import GuardRejectionError
 from somi.core.extensions import install_plugin, scaffold_plugin
-from somi.core.runtime import SomiRuntime
-from somi.core.session import SomiSession
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.runtime.session import SomiSession
 
 
 class PositionPolicy:

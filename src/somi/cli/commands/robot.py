@@ -11,8 +11,8 @@ from rich.table import Table
 
 from somi.cli.context import cli_errors, complete_robot_id, console, get_catalog
 from somi.contracts.body import BodyProfile
-from somi.core.runtime import SomiRuntime
-from somi.core.workspace import resolve_space
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.workspace.paths import resolve_space
 
 app = typer.Typer(no_args_is_help=True, help="Robot body plugins / 机器人管理")
 

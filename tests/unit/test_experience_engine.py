@@ -6,16 +6,16 @@ import pytest
 
 from somi.contracts.note import ExperienceMeta, ExperienceNote
 from somi.core.errors import PluginError
-from somi.core.memory import ExperienceEngine, MemoryStore
 from somi.core.registry import CapabilityRegistry
 from somi.core.resources import TEMPLATE_DIR
-from somi.plugins.mujoco.arm6dof import MuJoCoArm6DOFBackend
+from somi.plugins.drivers.mujoco_arm6dof.driver import MuJoCoArm6DOFBackend
+from somi.plugins.memory import ExperienceEngine, MemoryStore
 from somi.safety.arbiter import Arbiter
 from somi.safety.guard import Charter, Guard
 
 ROOT = Path(__file__).resolve().parents[2]
-ARM_IF = ROOT / "plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
-EXP_IF = ROOT / "plugins" / "capabilities" / "experience_engine" / "interface.yaml"
+ARM_IF = ROOT / "src/somi/plugins" / "drivers" / "mujoco_arm6dof" / "interface.yaml"
+EXP_IF = ROOT / "src/somi/plugins" / "memory" / "interface.yaml"
 CHARTER_YAML = TEMPLATE_DIR / "charter.yaml"
 
 

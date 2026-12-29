@@ -12,10 +12,10 @@ from somi import i18n
 from somi.cli.main import app
 from somi.contracts.brain import BrainConfig
 from somi.core.extensions.catalog import RegisteredDemo
-from somi.core.models import effective_model
-from somi.core.runtime import SomiRuntime
-from somi.core.session import SomiSession
-from somi.plugins.tui.app import SomiTUI
+from somi.core.runtime.assembly import SomiRuntime
+from somi.core.runtime.session import SomiSession
+from somi.core.workspace.models import effective_model
+from somi.plugins.interfaces.tui.app import SomiTUI
 
 runner = CliRunner()
 

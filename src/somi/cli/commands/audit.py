@@ -10,7 +10,7 @@ import typer
 from rich.table import Table
 
 from somi.cli.context import cli_errors, console
-from somi.core.workspace import resolve_space
+from somi.core.workspace.paths import resolve_space
 
 app = typer.Typer(no_args_is_help=True, help="Audit logs / 审计记录")
 

@@ -9,8 +9,8 @@ import pytest
 
 from somi.cli.review import handle_review_command
 from somi.core.errors import GuardRejectionError
-from somi.core.memory.experience_engine import ExperienceEngine, _slugify
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
+from somi.plugins.memory.experience_engine import ExperienceEngine, _slugify
 from somi.safety.guard import AxisLimit, ForbiddenZone
 
 

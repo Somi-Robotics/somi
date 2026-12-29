@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from somi.core.errors import PluginError
-from somi.plugins.mujoco import viewer_support
+from somi.plugins.simulators.mujoco import viewer_support
 
 
 def test_reexec_noop_on_non_darwin_or_headless(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,7 +111,7 @@ def test_gl_backend_status_per_platform(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_tui_copy_text_darwin_pbcopy_and_windows_clip(monkeypatch: pytest.MonkeyPatch) -> None:
-    from somi.plugins.tui import app as tui_mod
+    from somi.plugins.interfaces.tui import app as tui_mod
 
     copied: list[str] = []
     runs: list[tuple[list[str], bytes]] = []

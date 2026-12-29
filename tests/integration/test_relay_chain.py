@@ -6,7 +6,6 @@ import os
 import pytest
 
 from somi.core.extensions.catalog import PluginCatalog
-from somi.core.resources import RELAY_DIR
 
 
 def test_relay_offline_registration():
@@ -14,7 +13,7 @@ def test_relay_offline_registration():
     assert demo.spec.robots == 4
     assert demo.spec.supports_llm
     for name in ("assembly.py", "delivery.py", "guidance.py", "relay_control.py"):
-        assert (RELAY_DIR / name).is_file()
+        assert (demo.plugin.plugin_dir / name).is_file()
 
 
 @pytest.mark.skipif(os.getenv("SOMI_TEST_RELAY") != "1", reason="Needs G1, VX300S and offscreen GL")
@@ -38,16 +37,15 @@ def test_relay_interlocks(tmp_path, monkeypatch):
 
     from somi.core.errors import GuardRejectionError, PluginError, SomiError
     from somi.core.resources import VENDOR_DIR
-
-    monkeypatch.syspath_prepend(str(RELAY_DIR))
-    import assemble
-    import assembly
-    import relay_control
+    from somi.plugins.scenes.relay import assemble, assembly, relay_control
 
     monkeypatch.setattr(assemble, "VENDOR_DIR", VENDOR_DIR)
     session, cell = assembly.build(tmp_path)
     try:
         before = cell.world.tick
+        for arm in ("arm_left", "arm_right"):
+            tools = {t.name for t in cell.members[arm].registry.list_tools()}
+            assert "search_experience" in tools and "move_to_pose" not in tools
         session.brain = SimpleNamespace(
             run=lambda *a, **kw: SimpleNamespace(turns=1, completed=True), close=lambda: None
         )
@@ -58,7 +56,17 @@ def test_relay_interlocks(tmp_path, monkeypatch):
         with session.task(ids, token):
             with pytest.raises(GuardRejectionError):
                 session.dispatch("cart_01__drive_to_dock", {}, token=token)
-            session.set_cameras("arm_left", [])
+            with monkeypatch.context() as stage:
+                stage.setitem(cell.status, "arm_right", "holding")
+                cell.target = (0, 0)
+                cell.rim_version = cell.members["arm_left"].cameras.require("load")
+                cell.rim_time = cell.world.data.time - 31
+                with pytest.raises(GuardRejectionError, match="Expired rim"):
+                    session.dispatch("arm_right__insert_peg", {}, token=token)
+                cell.rim_time = cell.world.data.time
+                session.set_cameras("arm_left", [])
+                with pytest.raises(GuardRejectionError, match="Camera unavailable"):
+                    session.dispatch("arm_right__insert_peg", {}, token=token)
             assert cell.observe_cart(None, "arm_left__load") is None
             session.set_cameras("arm_right", [])
             session.set_cameras("torso_hand_01", [])

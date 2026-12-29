@@ -10,8 +10,8 @@ import pytest
 from somi.core.errors import GuardRejectionError, PluginError
 from somi.core.identity import RunIds
 from somi.plugins.demos.platform_handover import LEFT, PLATE, RIGHT, Transfer
-from somi.plugins.mujoco.vx300s_model import VX300S_VENDOR_XML
-from somi.plugins.scenes.dual_handover import HandoverLayout, build_dual_vx300s_runtimes
+from somi.plugins.drivers.mujoco_vx300s.model import VX300S_VENDOR_XML
+from somi.plugins.scenes.dual_handover.world import HandoverLayout, build_dual_vx300s_runtimes
 
 pytestmark = pytest.mark.skipif(not VX300S_VENDOR_XML.exists(), reason="Requires VX300S assets")
 
@@ -33,7 +33,7 @@ def rig(tmp_path, require_offscreen_gl):
 
 def test_rotated_station_without_map(tmp_path: Path, require_offscreen_gl, monkeypatch):
     from somi.plugins.demos.platform_benchmark import trial
-    from somi.plugins.mujoco.world import SharedMuJoCoWorld
+    from somi.plugins.simulators.mujoco.world import SharedMuJoCoWorld
 
     def no_truth(*args, **kwargs):
         raise AssertionError("No world body lookup during transfer")

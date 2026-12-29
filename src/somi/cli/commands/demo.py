@@ -16,7 +16,8 @@ from somi.cli.context import (
     console,
     get_catalog,
 )
-from somi.core.models import complete_model, model_choice
+from somi.core.extensions.loader import builtin_provider
+from somi.core.workspace.models import complete_model, model_choice
 from somi.i18n import t
 
 app = typer.Typer(no_args_is_help=True, help="Demo plugins / 演示与实验")
@@ -115,9 +116,9 @@ def demo_run(
             raise typer.BadParameter(
                 t("cli.unavailable", demo=demo_id, options=sorted(unsupported))
             )
-        from somi.plugins.mujoco.viewer_support import maybe_reexec_under_mjpython
 
-        maybe_reexec_under_mjpython(gui=gui)
+        if gui:
+            builtin_provider("maybe_reexec_under_mjpython")(gui=True)
         rc = reg.run(
             **options,
             body=body or reg.spec.default_body,

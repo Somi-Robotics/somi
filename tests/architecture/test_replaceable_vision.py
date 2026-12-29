@@ -6,7 +6,7 @@ import pytest
 
 from somi.core.bus import InMemoryBus
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
 
 
 def test_frame_detector_and_revocation(tmp_path):

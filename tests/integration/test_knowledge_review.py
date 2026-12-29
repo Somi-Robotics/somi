@@ -8,14 +8,16 @@ import pytest
 from somi.cli.review import handle_review_command
 from somi.contracts.note import ExperienceNote
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
-from somi.core.memory import ExperienceEngine
-from somi.core.reflect import approve_experience, reflect_and_save, try_replay_cached
-from somi.core.runtime import SomiRuntime
+from somi.core.runtime.assembly import SomiRuntime
+from somi.plugins.memory import ExperienceEngine
+from somi.plugins.memory.reflect import approve_experience, reflect_and_save, try_replay_cached
 
 
 @pytest.fixture
 def runtime(tmp_path):
-    with patch("somi.core.runtime.BrainConfig.from_env", side_effect=ConfigError("offline")):
+    with patch(
+        "somi.core.runtime.assembly.BrainConfig.from_env", side_effect=ConfigError("offline")
+    ):
         rt = SomiRuntime.build(space_dir=tmp_path / "space", body="cartesian", require_brain=False)
     try:
         yield rt

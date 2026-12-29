@@ -23,7 +23,7 @@ def test_dependency_direction():
         if relative.parts[0] != "sdk":
             forbidden.append("somi.sdk")
         if relative.parts[0] in ("contracts", "safety"):
-            forbidden.extend(("somi.core.runtime", "somi.core.session"))
+            forbidden.append("somi.core.runtime")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
             if isinstance(node, ast.Import):
                 names = [item.name for item in node.names]
@@ -54,7 +54,7 @@ def test_transitive_public_imports_without_providers():
     import subprocess
     import sys
 
-    for entry in ("somi.contracts", "somi.sdk", "somi.core.runtime"):
+    for entry in ("somi.contracts", "somi.sdk", "somi.core.runtime.assembly"):
         subprocess.run(
             [
                 sys.executable,
@@ -103,13 +103,13 @@ def test_retired_modules_are_absent():
 def test_minimal_driver_does_not_construct_optional_services(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
-    from somi.core import runtime
-    from somi.core.session import SomiSession
+    from somi.core.runtime import assembly as runtime
+    from somi.core.runtime.session import SomiSession
 
     def unavailable(*args, **kwargs):
         raise AssertionError("Optional service initialized in minimal mode")
 
-    for factory in ("ExperienceEngine", "MemoryStore", "default_brain_provider"):
+    for factory in ("builtin_provider", "default_brain_provider"):
         monkeypatch.setattr(runtime, factory, unavailable)
     backend = Mock(embodiment_id="sim_arm6dof_v1")
     rt = runtime.SomiRuntime.build(
