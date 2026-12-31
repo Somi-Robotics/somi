@@ -4,7 +4,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-Permission = Literal["robot.observe", "audit.read", "experience.propose"]
+Permission = Literal[
+    "robot.observe",
+    "audit.read",
+    "experience.propose",
+    "config.read",
+    "cache.read",
+    "cache.write",
+    "storage.read",
+    "storage.write",
+]
 
 
 class PluginPolicy(BaseModel):

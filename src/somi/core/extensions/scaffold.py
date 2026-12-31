@@ -210,4 +210,6 @@ def run(
         f"somi demo run {plugin_id}_demo\n```\n",
         encoding="utf8",
     )
+    (dest / "resources").mkdir()
+    (dest / "resources" / "defaults.yaml").write_text("{}\n", encoding="utf8")
     return dest

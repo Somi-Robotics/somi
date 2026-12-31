@@ -4,7 +4,8 @@ import json
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Any, NoReturn
+from types import SimpleNamespace
+from typing import NoReturn
 
 
 def unavailable(*args: object, **kwargs: object) -> NoReturn:
@@ -28,22 +29,17 @@ def main() -> None:
         request = json.load(sys.stdin)
         if sys.argv[1:] == ["isolated"]:
             import runpy
-            from types import SimpleNamespace
 
             resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
             factory = runpy.run_path("/plugin.py")[request["entrypoint"].split(":")[1]]
-            context: Any = SimpleNamespace(
-                observe=unavailable, read_audit=unavailable, propose=unavailable
-            )
         else:
             sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
             from somi.core.extensions.loader import load_entrypoint
-            from somi.core.extensions.permissions import CapabilityContext
 
             factory = load_entrypoint(
                 Path(request["root"]), request["plugin"], request["entrypoint"]
             )
-            context = CapabilityContext(unavailable, unavailable, unavailable)
+        context = SimpleNamespace(observe=unavailable, read_audit=unavailable, propose=unavailable)
         handlers = factory(context=context)
         if (
             not isinstance(handlers, dict)

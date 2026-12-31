@@ -11,12 +11,15 @@ from rich.table import Table
 from somi.cli.context import cli_errors, complete_plugin_id, console, get_catalog
 from somi.core.errors import ConfigError
 from somi.core.extensions.catalog import (
+    RegisteredPlugin,
     install_plugin,
     remove_plugin,
     validate_plugin_dir,
 )
+from somi.core.extensions.files import PluginFiles
 from somi.core.extensions.scaffold import scaffold_plugin
 from somi.core.extensions.services import disabled_marker, set_enabled
+from somi.core.workspace.paths import resolve_space
 
 app = typer.Typer(no_args_is_help=True, help="Plugin management / 插件管理")
 
@@ -94,20 +97,45 @@ def plugin_check(path: Path = typer.Argument(..., help="Plugin directory")) -> N
 
 
 @app.command("doctor", help="Inspect files and dependencies without starting / 静态诊断插件")
-def plugin_doctor(plugin_id: str = typer.Argument(..., autocompletion=complete_plugin_id)) -> None:
+def plugin_doctor(
+    plugin_id: str | None = typer.Argument(None, autocompletion=complete_plugin_id),
+) -> None:
     with cli_errors():
-        reg = get_catalog().get_plugin(plugin_id)
-        manifest = validate_plugin_dir(reg.plugin_dir)
-        if manifest != reg.manifest:
-            raise ConfigError("Plugin changed during discovery")
-        if reg.source != "builtin" and manifest.service:
-            from somi.core.extensions.services import validate_external
+        cat = get_catalog()
+        if plugin_id:
+            cat.get_plugin(plugin_id)
+    failed = False
+    for key in [plugin_id] if plugin_id else sorted(cat.plugins):
+        reg = cat.get_plugin(key)
+        try:
+            inspect_plugin(reg)
+        except ConfigError as exc:
+            failed = True
+            typer.echo(f"{key}: {exc}", err=True)
+    if failed:
+        raise typer.Exit(1)
 
-            validate_external(manifest)
-        reg.require_dependencies()
-        typer.echo(f"{plugin_id} OK · manifest, files, dependencies / 声明、文件、依赖")
-        if manifest.service and not manifest.service.switchable and disabled_marker(reg).exists():
-            typer.echo("Disabled / 已停用")
+
+def inspect_plugin(reg: RegisteredPlugin) -> None:
+    plugin_id = reg.id
+    manifest = validate_plugin_dir(reg.plugin_dir)
+    if manifest != reg.manifest:
+        raise ConfigError("Plugin changed during discovery")
+    if reg.source != "builtin" and manifest.service:
+        from somi.core.extensions.services import validate_external
+
+        validate_external(manifest)
+    plan = reg.plan()
+    plan.check()
+    for warning in plan.warnings:
+        typer.echo(warning)
+    for demo in manifest.demos:
+        report = reg.plan(demo)
+        for issue in [*report.errors, *report.warnings]:
+            typer.echo(f"{demo.id}: {issue}")
+    typer.echo(f"{plugin_id} OK · manifest, files, dependencies / 声明、文件、依赖")
+    if manifest.service and not manifest.service.switchable and disabled_marker(reg).exists():
+        typer.echo("Disabled / 已停用")
 
 
 @app.command("create", help="Scaffold a new external robot plugin / 生成插件模板")
@@ -183,3 +211,70 @@ def run_service(
             raise typer.BadParameter("Expected JSON object") from None
         with get_catalog().open_service(plugin_id, resolve_space(space)) as session:
             typer.echo(json.dumps(session.call(command, data), ensure_ascii=True, allow_nan=False))
+
+
+@app.command("deps", help="Check plugin or demo dependencies / 检查插件或演示依赖")
+def deps(plugin_id: str) -> None:
+    with cli_errors():
+        cat = get_catalog()
+        demo = None if plugin_id in cat.plugins else cat.get_demo(plugin_id)
+        reg = demo.plugin if demo else cat.get_plugin(plugin_id)
+        plan = reg.plan(demo.spec if demo else None)
+        typer.echo(plugin_id + " · " + reg.id + " " + reg.manifest.version)
+        for line in [*plan.lines, *plan.warnings]:
+            typer.echo(line)
+        if demo:
+            for asset in demo.spec.assets:
+                typer.echo(f"  asset · {asset}")
+            for missing in demo.missing_assets:
+                plan.errors.append(f"Missing asset {missing}")
+        plan.check()
+        typer.echo(" → ".join(plan.order))
+
+
+@app.command("tree", help="Dependency trees / 插件依赖树")
+def tree() -> None:
+    with cli_errors():
+        for reg in sorted(get_catalog().plugins.values(), key=lambda r: r.id):
+            typer.echo(reg.id + " " + reg.manifest.version)
+            for line in reg.plan().lines:
+                typer.echo(line)
+            for demo in reg.manifest.demos:
+                if demo.dependencies.plugins or demo.dependencies.optional:
+                    typer.echo("  " + demo.id)
+                    for line in reg.plan(demo).lines:
+                        typer.echo("  " + line)
+
+
+@app.command("resources", help="List package resources and data locations / 查看资源和数据目录")
+def resources(plugin_id: str) -> None:
+    with cli_errors():
+        files = PluginFiles(get_catalog().get_plugin(plugin_id), resolve_space())
+        for name, area in (
+            ("resources", files.resources),
+            ("config", files.config),
+            ("cache", files.cache),
+            ("data", files.storage),
+        ):
+            typer.echo(f"{name} · {area.root}")
+        folder = files.resources.root
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                typer.echo("  " + path.relative_to(folder).as_posix())
+
+
+@app.command("config", help="Show configuration directory / 查看配置目录")
+def config_path(plugin_id: str) -> None:
+    with cli_errors():
+        typer.echo(PluginFiles(get_catalog().get_plugin(plugin_id), resolve_space()).config.root)
+
+
+cache_app = typer.Typer(no_args_is_help=True)
+app.add_typer(cache_app, name="cache", help="Plugin cache / 插件缓存")
+
+
+@cache_app.command("clean", help="Clear only this plugin's cache / 仅清空指定插件缓存")
+def clean_cache(plugin_id: str) -> None:
+    with cli_errors():
+        PluginFiles(get_catalog().get_plugin(plugin_id), resolve_space()).clean_cache()
+        typer.echo(f"Cache cleared / 缓存已清理 · {plugin_id}")

@@ -900,6 +900,7 @@ function management() {
                     "来源 · " + p.source,
                     "依赖 · " + (p.requires.join(", ") || "无"),
                     "缺失依赖 · " + (p.missing.join(", ") || "无"),
+                    ...(p.dependencies || []),
                 ],
             })),
         );

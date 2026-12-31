@@ -14,7 +14,7 @@ def test_dependency_direction():
         for folder in ("sdk", "contracts", "core", "safety")
         for path in (ROOT / folder).rglob("*.py")
     ]
-    allowed = sys.stdlib_module_names | {"somi", "numpy", "pydantic", "yaml", "rich"}
+    allowed = sys.stdlib_module_names | {"somi", "numpy", "pydantic", "yaml", "rich", "packaging"}
     errors = []
     for path in paths:
         relative = path.relative_to(ROOT)
@@ -132,7 +132,7 @@ def test_base_distribution_dependencies():
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 
-    allowed = {"numpy", "pydantic", "pyyaml", "typer", "rich"}
+    allowed = {"numpy", "pydantic", "pyyaml", "typer", "rich", "packaging"}
     for raw in requires("somi") or []:
         requirement = Requirement(raw)
         if requirement.marker and not requirement.marker.evaluate({"extra": ""}):

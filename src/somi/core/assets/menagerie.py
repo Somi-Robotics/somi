@@ -68,6 +68,13 @@ def _select_files(model: str, lock: dict[str, Any]) -> list[str]:
     return files
 
 
+def asset_files(model: str) -> tuple[str, ...]:
+    """Pinned paths relative to the model cache, without any network access."""
+    if model not in _MODEL_META:
+        raise ConfigError(f"Unknown asset model: {model!r}")
+    return tuple(_select_files(model, _load_lock()))
+
+
 def _git_blob_sha1(data: bytes) -> str:
     header = f"blob {len(data)}\0".encode()
     return hashlib.sha1(header + data).hexdigest()

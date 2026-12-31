@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Event
 from types import TracebackType
@@ -14,6 +15,7 @@ from somi.contracts.plugin import PluginManifest
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, PluginError
 from somi.core.extensions.catalog import PluginCatalog, RegisteredPlugin, validate_plugin_dir
+from somi.core.extensions.dependencies import protect
 from somi.core.extensions.lifecycle import prepare_provider
 from somi.core.extensions.permissions import load_grants
 from somi.core.extensions.process import worker_handlers
@@ -36,6 +38,8 @@ def set_enabled(cat: PluginCatalog, plugin_id: str, enabled: bool) -> bool:
     spec = reg.manifest.service
     if not spec:
         raise ConfigError("Not a managed service or interface / 仅支持服务或界面")
+    if not enabled:
+        protect(cat, plugin_id)
     if spec.switchable:
         with cat.open_service(plugin_id, home()) as host:
             provider = host.provider
@@ -68,8 +72,42 @@ def validate_external(manifest: PluginManifest) -> None:
         raise ConfigError("External services require single-file commands and permissions: []")
 
 
+@contextmanager
+def demo_services(
+    cat: PluginCatalog, demo_id: str, space: Path
+) -> Iterator[dict[str, ServiceSession]]:
+    demo = cat.demos[demo_id]
+    plan = demo.plugin.plan(demo.spec)
+    plan.check()
+    with ExitStack() as stack:
+        yield start_dependencies(stack, cat, demo.plugin, plan.order[:-1], space)
+
+
+def start_dependencies(
+    stack: ExitStack, cat: PluginCatalog, root: RegisteredPlugin, order: list[str], space: Path
+) -> dict[str, ServiceSession]:
+    result = {}
+    for name in order:
+        reg = cat.get_plugin(name)
+        if reg.manifest.kind != "service":
+            continue
+        if reg.source == "builtin" and (
+            root.source != "builtin"
+            or not reg.manifest.service
+            or reg.manifest.service.permissions
+            or reg.manifest.service.switchable
+        ):
+            raise ConfigError(f"Explicit activation required for {name}")
+        result[name] = stack.enter_context(ServiceSession(cat, name, space, resolved=True))
+    return result
+
+
 class ServiceSession:
-    def __init__(self, catalog: PluginCatalog, plugin_id: str, space: Path):
+    def __init__(
+        self, catalog: PluginCatalog, plugin_id: str, space: Path, *, resolved: bool = False
+    ):
+        self.dependencies: dict[str, ServiceSession] = {}
+        self.resolved = resolved
         self.catalog = catalog
         self.reg = catalog.get_plugin(plugin_id)
         self.space = space
@@ -83,6 +121,12 @@ class ServiceSession:
             raise PluginError("Service already started or closed")
         try:
             require_enabled(self.reg)
+            if not self.resolved:
+                plan = self.reg.plan()
+                plan.check()
+                self.dependencies = start_dependencies(
+                    self._cleanup, self.catalog, self.reg, plan.order[:-1], self.space
+                )
             if self.reg.source == "builtin":
                 self.provider = self.catalog.service(self.reg.id)
                 start = prepare_provider(self._cleanup, self.provider)
@@ -130,6 +174,10 @@ class ServiceSession:
     def call(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
         if not self._active:
             raise PluginError("Inactive service")
+        self.reg.require_dependencies()
+        for dep in self.dependencies.values():
+            if dep.reg.source != "builtin":
+                dep._check()
         builtin = self.reg.source == "builtin"
         if builtin:
             spec = self.reg.manifest.service

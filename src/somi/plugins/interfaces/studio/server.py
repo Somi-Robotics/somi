@@ -21,7 +21,7 @@ from somi.plugins.interfaces.studio.commands import execute_local, tools
 from somi.plugins.interfaces.studio.library import library_items
 from somi.plugins.interfaces.studio.telemetry import TelemetryOnly, read_signals
 
-STATIC = Path(__file__).with_name("static")
+STATIC = Path(__file__).with_name("resources")
 FILES = {
     "/": ("index.html", "text/html"),
     "/studio.js": ("studio.js", "text/javascript"),
@@ -94,6 +94,7 @@ class Studio:
                     name=r.manifest.name,
                     summary=r.manifest.summary,
                     requires=r.manifest.requires_modules,
+                    dependencies=r.dependency_summary(),
                     version=r.manifest.version,
                     source=r.source,
                     missing=r.missing_modules,

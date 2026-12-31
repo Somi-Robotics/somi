@@ -257,6 +257,14 @@ class SomiRuntime:
                 )
             )
 
+        active = {tool.capability for tool in registry.list_tools()}
+        for owner in [robot.plugin, *(cap.plugin for cap in selected)]:
+            owner.require_dependencies()
+            if missing_capabilities := set(owner.manifest.requires_capabilities) - active:
+                raise ConfigError(
+                    f"{owner.id} requires active capabilities: {sorted(missing_capabilities)}"
+                )
+
         charter = Charter.from_yaml(space_dir / "charter.yaml")
         base_identity = RobotIdentity.load(
             space_dir, body_profile.identity.embodiment_id, robot_id=robot_id, world_id=world_id
@@ -338,7 +346,7 @@ class SomiRuntime:
                 elif cap.spec.permissions is not None:
                     if exp_engine is None and "experience.propose" in cap.spec.permissions:
                         raise ConfigError("Capability requires experience")
-                    host = CapabilityHost(cap, backend, audit, exp_engine)
+                    host = CapabilityHost(cap, backend, audit, exp_engine, space_dir)
                     if grants[cap.id].execution in ("process", "isolated"):
                         instance = process_handlers(
                             cap,

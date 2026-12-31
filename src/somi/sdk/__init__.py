@@ -9,6 +9,7 @@ from somi.contracts.view import Signal, View, ViewSource
 from somi.core.errors import ConfigError, GuardRejectionError, PluginError
 from somi.core.events import EventStream, Subscription
 from somi.core.extensions import PluginCatalog, install_plugin, scaffold_plugin, validate_plugin_dir
+from somi.core.extensions.files import Assets, PluginFiles, Resources, Storage
 from somi.core.extensions.lifecycle import ManagedCapability
 from somi.core.extensions.loader import builtin_provider
 from somi.core.extensions.permissions import CapabilityContext
@@ -20,6 +21,7 @@ SDK_API = "somi.sdk/v1"
 
 __all__ = [
     "SDK_API",
+    "Assets",
     "CapabilityContext",
     "ConfigError",
     "EventStream",
@@ -30,11 +32,14 @@ __all__ = [
     "ManagedCapability",
     "PluginCatalog",
     "PluginError",
+    "PluginFiles",
+    "Resources",
     "RobotBackend",
     "RuntimeEvent",
     "Signal",
     "SomiRuntime",
     "SomiSession",
+    "Storage",
     "Subscription",
     "TelemetryBackend",
     "View",
