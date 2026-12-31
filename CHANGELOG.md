@@ -9,6 +9,7 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 - Source checkouts use `assets/menagerie/` for downloaded models. Move the former `sim/mujoco/relay/vendor/` there if the destination is absent, or run `somi asset fetch all`. Installed wheels continue to use the Somi home.
 
 ### Added
+- Offline plugin dependency checks, demo-scoped requirements, managed service ordering and plugin-owned resources. See the [plugin specification](docs/en/specs/plugins.md).
 - Shared Studio and TUI sessions, driver-defined telemetry, standalone simulation replay and Relay sessions. Studio reports motion and readback separately.
 - Independent memory, experience and reflection switches and an injectable controller factory. Refresh editable installs for new provider metadata. Geometry moved to `somi.common`, feedback to `somi.contracts`, and controller, telemetry, memory and reflection implementations to `somi.plugins`.
 - Driver-only runtime mode via `SomiRuntime.build(minimal=True, ...)` and a dedicated CI check for dependency boundaries and offline startup. Refresh editable installations to register the default brain entry point.

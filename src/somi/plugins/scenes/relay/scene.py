@@ -113,11 +113,10 @@ def learning(*, gui: bool = False, space: Any = None, **_: Any) -> int:
 
     catalog = PluginCatalog.discover()
     root = scene_space("relay_learning", space)
-    with (
-        catalog.open_service("rl", root) as learner,
-        catalog.open_service("dream", root) as planner,
-    ):
-        selection.compare(learner, planner)
+    from somi.core.extensions.services import demo_services
+
+    with demo_services(catalog, "relay_learning", root) as services:
+        selection.compare(services["rl"], services["dream"])
     return 0
 
 

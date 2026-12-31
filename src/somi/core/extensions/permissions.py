@@ -17,6 +17,7 @@ from somi.core.access.permissions import CapabilityGrant, Permission, PluginPoli
 from somi.core.audit import AuditEvent, AuditLogger
 from somi.core.errors import ConfigError, PluginError
 from somi.core.extensions.catalog import RegisteredCapability
+from somi.core.extensions.files import Assets, PluginFiles, Resources, Storage
 from somi.core.extensions.lifecycle import Handlers
 
 
@@ -84,6 +85,11 @@ def authorize(
 
 @dataclass(frozen=True)
 class CapabilityContext:
+    assets: Assets
+    resources: Resources
+    config: Resources
+    cache: Storage
+    storage: Storage
     observe: Callable[[], dict[str, Any]]
     read_audit: Callable[[], list[dict[str, Any]]]
     propose: Callable[[str, str, str], dict[str, Any]]
@@ -96,6 +102,7 @@ class CapabilityHost:
         backend: RobotBackend,
         audit: AuditLogger,
         engine: ExperienceProposer | None,
+        space: Path,
     ):
         self.cap = cap
         self.audit = audit
@@ -108,7 +115,10 @@ class CapabilityHost:
                 active
                 and not self.closed
                 and permission in (cap.spec.permissions or ())
-                and (permission != "experience.propose" or not self._call.read_only)
+                and (
+                    permission not in {"experience.propose", "cache.write", "storage.write"}
+                    or not self._call.read_only
+                )
             )
             if not allowed:
                 record(audit, cap, permission, True)
@@ -138,7 +148,19 @@ class CapabilityHost:
                 raise PluginError("Experience disabled")
             return engine.propose(topic=topic, title=title, lesson=lesson)
 
-        self.context = CapabilityContext(observe, read_audit, propose)
+        files = PluginFiles(cap.plugin, space)
+        self.context = CapabilityContext(
+            files.assets,
+            files.resources,
+            Resources(files.config.root, lambda: check("config.read")),
+            Storage(files.cache.root, lambda: check("cache.read"), lambda: check("cache.write")),
+            Storage(
+                files.storage.root, lambda: check("storage.read"), lambda: check("storage.write")
+            ),
+            observe,
+            read_audit,
+            propose,
+        )
 
     def wrap(self, handlers: Handlers, read_only: set[str]) -> Handlers:
         def bind(name: str) -> Callable[[dict[str, Any]], dict[str, Any]]:

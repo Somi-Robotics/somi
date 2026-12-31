@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from somi.core.access.permissions import Permission
@@ -66,7 +68,32 @@ class SceneContribution(BaseModel):
         return self.tui_supported and bool(self.session_entrypoint)
 
 
+PluginId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+Distribution = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
+CapabilityName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_]+(?:[.][a-zA-Z0-9_]+)+$")]
+
+
+class Dependencies(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    plugins: dict[PluginId, str] = Field(default_factory=dict)
+    optional: dict[PluginId, str] = Field(default_factory=dict)
+    python: dict[Distribution, str] = Field(default_factory=dict)
+    runtime: dict[Literal["somi"], str] = Field(default_factory=dict)
+    assets: list[PluginId] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def constraints(self) -> Dependencies:
+        if self.plugins.keys() & self.optional.keys():
+            raise ValueError("Duplicate required and optional dependency")
+        for group in (self.plugins, self.optional, self.python, self.runtime):
+            for constraint in group.values():
+                SpecifierSet(constraint)
+        return self
+
+
 class DemoContribution(BaseModel):
+    dependencies: Dependencies = Field(default_factory=Dependencies)
+    requires_capabilities: list[CapabilityName] = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
@@ -126,10 +153,19 @@ class PluginManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
     sdk_api: Literal["somi.sdk/v1"] = "somi.sdk/v1"
-    schema_id: Literal["somi.plugin/v1"] = Field(alias="schema")
+    schema_id: Literal["somi.plugin/v1", "somi.plugin/v2"] = Field(alias="schema")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     kind: Literal["driver", "capability", "scene", "bundle", "service", "interface"]
     version: str
+    dependencies: Dependencies = Field(default_factory=Dependencies)
+    requires_capabilities: list[CapabilityName] = Field(default_factory=list)
+
+    @field_validator("version")
+    @classmethod
+    def valid_version(cls, value: str) -> str:
+        Version(value)
+        return value
+
     name: str
     summary: str = ""
     requires_modules: list[Annotated[str, Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")]] = Field(

@@ -4,6 +4,7 @@
 
 | 规范 | Schema 标识 | 存放位置 | 状态 |
 | :-- | :-- | :-- | :-- |
+| [插件依赖与文件](plugins.md) | `somi.plugin/v2` | `plugin.yaml` | 草案 |
 | 接口描述 | `somi.interface/v1` | `src/somi/plugins/**/interface.yaml` | 草案 |
 | 静态身体描述 | `somi.body/v1` | `src/somi/plugins/drivers/*/body.yaml` | 草案 |
 | 安全宪章 | `somi.charter/v1` | `somi_space/charter.yaml` | 草案 |

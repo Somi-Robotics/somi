@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -28,6 +28,7 @@ from somi.contracts.plugin import (
 )
 from somi.core.assets.menagerie import is_asset_ready
 from somi.core.errors import ConfigError
+from somi.core.extensions.dependencies import Plan, protect, resolve
 from somi.core.extensions.lifecycle import Handlers, ManagedCapability
 from somi.core.extensions.loader import forget_plugin, load_entrypoint
 from somi.core.registry.registry import CapabilityRegistry
@@ -97,14 +98,37 @@ class RegisteredPlugin:
     manifest: PluginManifest
     plugin_dir: Path
     source: PluginSource
+    catalog: PluginCatalog | None = field(default=None, repr=False, compare=False)
 
     @property
     def id(self) -> str:
         return self.manifest.id
 
-    def require_dependencies(self) -> None:
-        if missing := self.missing_modules:
-            raise ConfigError(f"Plugin {self.id!r} missing dependencies: {', '.join(missing)}")
+    def plan(self, demo: DemoContribution | None = None) -> Plan:
+        return resolve(self.catalog or PluginCatalog([self]), self.id, demo)
+
+    def dependency_summary(self) -> list[str]:
+        lines = []
+        plan = self.plan()
+        lines.extend([*plan.lines, *plan.warnings, *plan.errors])
+        for demo in self.manifest.demos:
+            if (
+                demo.dependencies.plugins
+                or demo.dependencies.optional
+                or demo.requires_capabilities
+                or demo.dependencies.python
+                or demo.dependencies.assets
+                or demo.dependencies.runtime
+            ):
+                report = self.plan(demo)
+                lines.extend(
+                    f"{demo.id} · {item.strip()}"
+                    for item in [*report.lines, *report.errors, *report.warnings]
+                )
+        return lines
+
+    def require_dependencies(self, demo: DemoContribution | None = None) -> None:
+        self.plan(demo).check()
 
     @property
     def missing_modules(self) -> list[str]:
@@ -136,6 +160,8 @@ class RegisteredRobot:
     def status(self) -> str:
         if missing_modules := self.plugin.missing_modules:
             return f"Missing dependency: {', '.join(missing_modules)}"
+        if errors := self.plugin.plan().errors:
+            return ", ".join(errors)
         missing = self.missing_assets
         return f"Missing assets: {', '.join(missing)}" if missing else "Ready"
 
@@ -184,6 +210,8 @@ class RegisteredScene:
     def status(self) -> str:
         if missing_modules := self.plugin.missing_modules:
             return f"Missing dependency: {', '.join(missing_modules)}"
+        if errors := self.plugin.plan().errors:
+            return ", ".join(errors)
         missing = self.missing_assets
         if missing:
             return f"Missing assets: {', '.join(missing)}"
@@ -236,6 +264,8 @@ class RegisteredDemo:
     def status(self) -> str:
         if missing_modules := self.plugin.missing_modules:
             return f"Missing dependency: {', '.join(missing_modules)}"
+        if errors := self.plugin.plan(self.spec).errors:
+            return ", ".join(errors)
         missing = self.missing_assets
         return f"Missing assets: {', '.join(missing)}" if missing else "Ready"
 
@@ -243,11 +273,11 @@ class RegisteredDemo:
         spec = self.spec.benchmark_entrypoint
         if not spec:
             raise ConfigError(f"No benchmark registered for {self.id}")
-        self.plugin.require_dependencies()
+        self.plugin.require_dependencies(self.spec)
         return int(load_entrypoint(self.plugin.plugin_dir, self.plugin.id, spec)(**kwargs))
 
     def run(self, **kwargs: Any) -> int:
-        self.plugin.require_dependencies()
+        self.plugin.require_dependencies(self.spec)
         fn = load_entrypoint(self.plugin.plugin_dir, self.plugin.id, self.spec.entrypoint)
         return int(fn(**kwargs) or 0)
 
@@ -265,6 +295,7 @@ class PluginCatalog:
         self.benchmarks: dict[str, RegisteredDemo] = {}
 
         for reg in plugins:
+            reg = replace(reg, catalog=self)
             if reg.id in self.plugins:
                 raise ConfigError(
                     f"Duplicate plugin id {reg.id!r} in {reg.plugin_dir} "
@@ -590,7 +621,9 @@ def install_plugin(
         catalog = PluginCatalog.discover(extra_roots=[root])
         existing = [r for r in catalog.plugins.values() if r.plugin_dir != dest]
         reg = RegisteredPlugin(candidate, dest, "user")
-        PluginCatalog([*existing, reg])
+        proposed = PluginCatalog([*existing, reg])
+        resolve(proposed, reg.id, structural=True).check()
+        protect(proposed, reg.id, candidate.version)
         # Keep backups outside discovery and outside temporary cleanup on rollback failure.
         backup = None
         if dest.exists():
@@ -606,7 +639,7 @@ def install_plugin(
         if backup is not None:
             forget_plugin(dest)
             shutil.rmtree(backup.parent)
-        return reg
+        return proposed.get_plugin(reg.id)
 
 
 def remove_plugin(plugin_id: str, *, dest_root: Path | None = None) -> Path:
@@ -615,6 +648,7 @@ def remove_plugin(plugin_id: str, *, dest_root: Path | None = None) -> Path:
     if not dest.is_dir():
         raise ConfigError(f"User plugin {plugin_id!r} is not installed")
     _reject_symlinks(dest)
+    protect(PluginCatalog.discover(extra_roots=[dest.parent]), plugin_id)
     shutil.rmtree(dest)
     forget_plugin(dest)
     return dest

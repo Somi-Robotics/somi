@@ -26,6 +26,8 @@ demos:
     entrypoint: scene.py:demo
     summary: Scripted or model-coordinated cup assembly, peer-guided delivery and two-hand transfer
   - id: relay_learning
+    dependencies:
+      plugins: {rl: ">=0.1,<0.2", dream: ">=0.1,<0.2"}
     robots: 4
     supports_llm: false
     assets: [vx300s, g1]
